@@ -33,6 +33,11 @@ public class GrammarEvents {
         return events.request(VisibleLessonsRequested::new);
     }
 
+    /** Every visible topic and every visible lesson, for learner progress aggregation. */
+    public VisibleCatalog visibleCatalog() {
+        return events.request(reply -> new VisibleCatalogRequested(reply));
+    }
+
     public record PublishedLessonRef(UUID lessonId, UUID revisionId) {}
 
     public record VisibleTopicView(
@@ -49,4 +54,13 @@ public class GrammarEvents {
     public record VisibleTopicsRequested(EventReply<List<VisibleTopicView>> reply) {}
 
     public record VisibleLessonsRequested(EventReply<List<VisibleLessonView>> reply) {}
+
+    /** Visible topics and lessons; a lesson is listed only when its topic is visible too. */
+    public record VisibleCatalog(List<VisibleTopic> topics, List<VisibleLesson> lessons) {}
+
+    public record VisibleTopic(UUID topicId, String name, int sortOrder) {}
+
+    public record VisibleLesson(UUID lessonId, UUID topicId, UUID revisionId) {}
+
+    public record VisibleCatalogRequested(EventReply<VisibleCatalog> reply) {}
 }
