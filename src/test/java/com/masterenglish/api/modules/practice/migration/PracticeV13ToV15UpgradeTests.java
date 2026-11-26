@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.practice.migration;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.masterenglish.api.modules.practice.service.PracticeService;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -11,9 +12,15 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -21,11 +28,14 @@ import org.testcontainers.utility.DockerImageName;
 
 /**
  * Upgrades a V13 database that holds GRAMMAR attempts to V15 (brief T1 §11.2). Runs once per class:
- * fixture at V13, then migrate to the latest version. V15 is re-run with Statement.execute because
- * ScriptUtils does not understand dollar-quoted DO blocks.
+ * fixture at V13, then migrate to the latest version before Spring starts. V15 is re-run with
+ * Statement.execute because ScriptUtils does not understand dollar-quoted DO blocks.
  */
+@SpringBootTest
 @Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PracticeV13ToV15UpgradeTests {
+    static final String USER = "e5200000-0000-4000-8000-000000000001";
     static final String A1 = "e5200000-0040-4000-8000-000000000001";
     static final String A2 = "e5200000-0040-4000-8000-000000000002";
     static final String TOPIC = "e5200000-0050-4000-8000-000000000001";
@@ -34,22 +44,46 @@ class PracticeV13ToV15UpgradeTests {
     static final PostgreSQLContainer postgres =
             new PostgreSQLContainer(DockerImageName.parse("postgres:17"));
 
-    @BeforeAll
-    static void upgradeFixture() throws Exception {
-        Flyway.configure()
-                .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                .locations("classpath:db/migration")
-                .target("13")
-                .load()
-                .migrate();
-        try (Connection c = connect()) {
-            execute(c, resource("db/m05-upgrade/v13_grammar_fixture.sql"));
+    private static volatile boolean upgraded;
+
+    @Autowired private PracticeService practiceService;
+    @Autowired private JdbcTemplate jdbc;
+
+    @DynamicPropertySource
+    static void upgradeAndConfigureDatasource(DynamicPropertyRegistry registry) {
+        if (!postgres.isRunning()) {
+            postgres.start();
         }
-        Flyway.configure()
-                .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                .locations("classpath:db/migration")
-                .load()
-                .migrate();
+        if (!upgraded) {
+            upgradeFixture();
+            upgraded = true;
+        }
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
+    }
+
+    static void upgradeFixture() {
+        try {
+            Flyway.configure()
+                    .dataSource(
+                            postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                    .locations("classpath:db/migration")
+                    .target("13")
+                    .load()
+                    .migrate();
+            try (Connection c = connect()) {
+                execute(c, resource("db/m05-upgrade/v13_grammar_fixture.sql"));
+            }
+            Flyway.configure()
+                    .dataSource(
+                            postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to prepare V13->V15 upgrade fixture", e);
+        }
     }
 
     static Connection connect() throws SQLException {
@@ -221,38 +255,35 @@ class PracticeV13ToV15UpgradeTests {
     }
 
     @Test
-    void v13StyleWritesStillAccepted() throws SQLException {
-        String attempt = UUID.randomUUID().toString();
-        try (Connection c = connect()) {
-            execute(
-                    c,
-                    "INSERT INTO attempts (id, user_id, category, source_type, source_topic_id, request_id,"
-                            + " request_hash, status, total_count) VALUES ('"
-                            + attempt
-                            + "', 'e5200000-0000-4000-8000-000000000001', 'GRAMMAR', 'GRAMMAR_TOPIC', '"
-                            + TOPIC
-                            + "', gen_random_uuid(), repeat('c', 64), 'IN_PROGRESS', 1)");
-            execute(
-                    c,
-                    "INSERT INTO attempt_question_snapshots (attempt_id, position, question_id, topic_id,"
-                            + " question_type_code, practice_mode, prompt, explanation) VALUES ('"
-                            + attempt
-                            + "', 1, 'e5200000-0010-4000-8000-000000000001', '"
-                            + TOPIC
-                            + "', 'SINGLE_CHOICE', 'STANDARD', 'p', 'e')");
-            execute(
-                    c,
-                    "INSERT INTO attempt_snapshot_options (id, attempt_id, question_position, position, body,"
-                            + " is_correct) VALUES (gen_random_uuid(), '"
-                            + attempt
-                            + "', 1, 1, 'x', TRUE)");
-            assertThat(
-                            row(
-                                    c,
-                                    "SELECT schema_version FROM attempt_question_snapshots WHERE attempt_id = '"
-                                            + attempt
-                                            + "'"))
-                    .containsEntry("schema_version", null);
-        }
+    @Transactional
+    void v13CodeStillWorksAfterUpgrade() {
+        UUID userId = UUID.fromString(USER);
+        UUID a2Id = UUID.fromString(A2);
+        // Change existing answer on q1 to correct, answer q2 correctly, and submit backfilled A2.
+        practiceService.saveAnswer(
+                userId, a2Id, 1, UUID.fromString("e5200000-0061-4000-8000-000000000102"));
+        practiceService.saveAnswer(
+                userId, a2Id, 2, UUID.fromString("e5200000-0061-4000-8000-000000000203"));
+        var submittedOld = practiceService.submit(userId, a2Id);
+        assertThat(submittedOld.status()).isEqualTo("SUBMITTED");
+        assertThat(submittedOld.correctCount()).isEqualTo(2);
+        assertThat(submittedOld.score()).isEqualTo(67);
+
+        // Start a brand-new attempt with V13 PracticeService, answer q1, and submit.
+        var started =
+                practiceService.startTopicAttempt(
+                        userId, UUID.fromString(TOPIC), UUID.randomUUID(), 2);
+        UUID newAttemptId = started.attempt().id();
+        UUID firstOptionId = started.attempt().questions().getFirst().options().getFirst().id();
+        practiceService.saveAnswer(userId, newAttemptId, 1, firstOptionId);
+        var submittedNew = practiceService.submit(userId, newAttemptId);
+        assertThat(submittedNew.status()).isEqualTo("SUBMITTED");
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT count(*) FROM attempt_question_snapshots"
+                                        + " WHERE attempt_id = ? AND schema_version IS NULL",
+                                Long.class,
+                                newAttemptId))
+                .isEqualTo(2L);
     }
 }

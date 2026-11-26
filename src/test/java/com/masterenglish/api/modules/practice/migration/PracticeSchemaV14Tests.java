@@ -382,6 +382,20 @@ class PracticeSchemaV14Tests {
     void scoringVersion2SubmitRules() throws SQLException {
         try (Connection c = connect()) {
             rejects(c, submittedV2(UUID.randomUUID().toString(), "0", "'MANUAL'"), "attempts_c23");
+            // IN_PROGRESS with score set and correct_count NULL must still fail c23.
+            rejects(
+                    c,
+                    "INSERT INTO attempts (id, user_id, category, source_type, source_topic_id,"
+                            + " request_id, request_hash, status, total_count, scoring_version,"
+                            + " score, correct_count) VALUES ('"
+                            + UUID.randomUUID()
+                            + "', '"
+                            + USER
+                            + "', 'GRAMMAR', 'GRAMMAR_TOPIC', '"
+                            + TOPIC
+                            + "', gen_random_uuid(), repeat('a', 64), 'IN_PROGRESS', 2, 2, 5,"
+                            + " NULL)",
+                    "attempts_c23");
             rejects(c, submittedV2(UUID.randomUUID().toString(), "1", "NULL"), "attempts_c26");
             execute(c, submittedV2(UUID.randomUUID().toString(), "1", "'MANUAL'"));
         }

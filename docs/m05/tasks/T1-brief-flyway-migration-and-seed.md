@@ -237,6 +237,7 @@ T1 chốt `data` cho ba loại TOEIC mới (validator ở task projection phải
 
 | `content_type` | Trường `data` |
 |---|---|
+| `QUESTION` (GRAMMAR) | Giữ đúng 13 trường của hợp đồng M04 (`CONTRACT §6.1` / `QuestionSnapshotValidator`): `category`, `part_number`, `question_type_code`, `practice_mode`, `difficulty`, `prompt`, `group`, `options[{id, position, body}]`, `answer_key{correctOptionId}`, `explanation`, `materials[]`, `topic_ids[]`, `word_sense_ids[]` (không thêm trường mở rộng TOEIC). |
 | `QUESTION` (TOEIC/VOCABULARY) | `category`, `part_number`, `question_type_code`, `practice_mode`, `difficulty`, `question_kind`, `option_order`, `prompt`, `prompt_transcript` (`{speaker,text}` hoặc null), `insert_sentence`, `blank_key`, `group` (`{group_id, group_position}` hoặc null), `options[{id, position, body, speaker?}]`, `answer_key{correctOptionId}`, `explanation`, `refs[]`, `evidence[]`, `materials[]` (MaterialV1, 02 §3), `topic_ids[]`, `word_sense_ids[]` |
 | `QUESTION_GROUP` | `category`, `part_number`, `group_type`, `title`, `materials[]` (MaterialV1, gồm cả `AFTER_SUBMIT`) |
 | `PRACTICE_SET` | `category`, `title`, `part_number`, `selection_mode`, `selection_config`, `time_limit_seconds`, `deck_id`, `topic_id`, `items[{position, question_id \| group_id}]` |
@@ -320,10 +321,11 @@ ALTER TABLE questions
         AND btrim(explanation) <> '' AND char_length(explanation) <= 20000),
     ADD CONSTRAINT questions_c10 CHECK (category = 'TOEIC' OR prompt IS NOT NULL OR practice_mode = 'LISTEN_AND_CHOOSE'),
     ADD CONSTRAINT questions_c11 CHECK (
-        (category = 'TOEIC' AND part_number BETWEEN 1 AND 7) OR (category <> 'TOEIC' AND part_number IS NULL)),
+        (category = 'TOEIC' AND part_number IS NOT NULL AND part_number BETWEEN 1 AND 7)
+        OR (category <> 'TOEIC' AND part_number IS NULL)),
     ADD CONSTRAINT questions_c12 CHECK (
         (group_id IS NULL AND group_position IS NULL AND blank_key IS NULL)
-        OR (group_id IS NOT NULL AND group_position BETWEEN 1 AND 10)),
+        OR (group_id IS NOT NULL AND group_position IS NOT NULL AND group_position BETWEEN 1 AND 10)),
     ADD CONSTRAINT questions_c13 CHECK (category <> 'TOEIC' OR (part_number IN (3,4,6,7)) = (group_id IS NOT NULL)),
     ADD CONSTRAINT questions_c14 CHECK ((blank_key IS NOT NULL) = (category = 'TOEIC' AND part_number = 6)
                                         AND (blank_key IS NULL OR blank_key ~ '^b[1-9]$')),
@@ -514,7 +516,7 @@ ALTER TABLE attempts
     ADD CONSTRAINT attempts_c22 CHECK (scoring_version IN (1, 2)),
     ADD CONSTRAINT attempts_c23 CHECK (
         (scoring_version = 1 AND (score IS NULL OR score BETWEEN 0 AND 100))
-        OR (scoring_version = 2 AND (score IS NULL OR score = correct_count))),
+        OR (scoring_version = 2 AND (score IS NULL OR score IS NOT DISTINCT FROM correct_count))),
     ADD CONSTRAINT attempts_c24 CHECK (submit_reason IS NULL OR submit_reason IN ('MANUAL','TIME_LIMIT')),
     ADD CONSTRAINT attempts_c25 CHECK (submit_reason IS DISTINCT FROM 'TIME_LIMIT'
         OR (deadline_at IS NOT NULL AND effective_finished_at IS NOT DISTINCT FROM deadline_at)),
@@ -566,11 +568,11 @@ CREATE TABLE attempt_group_snapshots (
     CONSTRAINT attempt_group_snapshots_c8 CHECK (part_number <> 7 OR expected_question_count BETWEEN 2 AND 5),
     CONSTRAINT attempt_group_snapshots_c9 CHECK (jsonb_typeof(public_snapshot) = 'object'
         AND octet_length(public_snapshot::text) <= 1048576
-        AND (public_snapshot->>'schema_version')::int = schema_version
-        AND (public_snapshot->>'part_number')::int = part_number),
+        AND (public_snapshot->>'schema_version')::int IS NOT DISTINCT FROM schema_version
+        AND (public_snapshot->>'part_number')::int IS NOT DISTINCT FROM part_number),
     CONSTRAINT attempt_group_snapshots_c10 CHECK (private_snapshot IS NULL OR (
         jsonb_typeof(private_snapshot) = 'object' AND octet_length(private_snapshot::text) <= 1048576
-        AND jsonb_typeof(private_snapshot->'materials') = 'array'
+        AND jsonb_typeof(private_snapshot->'materials') IS NOT DISTINCT FROM 'array'
         AND jsonb_array_length(private_snapshot->'materials') >= 1)),
     CONSTRAINT fk_attempt_group_snapshots_source_revision
         FOREIGN KEY (source_group_id, source_revision_id) REFERENCES content_revisions (content_item_id, id) ON DELETE RESTRICT
@@ -609,20 +611,21 @@ ALTER TABLE attempt_question_snapshots
             AND category IS NOT NULL AND display_number IS NOT NULL
             AND grading_policy_version IS NOT NULL AND option_order IS NOT NULL
             AND ((prompt IS NULL AND explanation IS NULL AND source_revision_id IS NOT NULL)
-                 OR (question_snapshot->>'legacy_backfill') = 'true'))),
+                 OR (question_snapshot->>'legacy_backfill') IS NOT DISTINCT FROM 'true'))),
     ADD CONSTRAINT attempt_question_snapshots_c11 CHECK (schema_version IS NULL OR (
-        (category = 'TOEIC' AND part_number BETWEEN 1 AND 7 AND topic_id IS NULL)
+        (category = 'TOEIC' AND part_number IS NOT NULL AND part_number BETWEEN 1 AND 7 AND topic_id IS NULL)
         OR (category = 'GRAMMAR' AND part_number IS NULL AND topic_id IS NOT NULL)
         OR (category = 'VOCABULARY' AND part_number IS NULL AND topic_id IS NULL))),
     ADD CONSTRAINT attempt_question_snapshots_c12 CHECK (question_snapshot IS NULL OR (
         jsonb_typeof(question_snapshot) = 'object' AND octet_length(question_snapshot::text) <= 1048576
-        AND (question_snapshot->>'schema_version')::int = schema_version
-        AND question_snapshot->>'category' = category
+        AND (question_snapshot->>'schema_version')::int IS NOT DISTINCT FROM schema_version
+        AND question_snapshot->>'category' IS NOT DISTINCT FROM category
         AND (question_snapshot->>'part_number')::int IS NOT DISTINCT FROM part_number
-        AND question_snapshot->>'option_order' = option_order)),
+        AND question_snapshot->>'option_order' IS NOT DISTINCT FROM option_order)),
     ADD CONSTRAINT attempt_question_snapshots_c13 CHECK (answer_key_snapshot IS NULL OR (
         jsonb_typeof(answer_key_snapshot) = 'object' AND octet_length(answer_key_snapshot::text) <= 1048576
-        AND (answer_key_snapshot->>'schema_version')::int = schema_version)),
+        AND (answer_key_snapshot->>'schema_version')::int IS NOT DISTINCT FROM schema_version
+        AND (answer_key_snapshot->>'correct_option_snapshot_id') IS NOT NULL)),
     ADD CONSTRAINT fk_attempt_question_snapshots_group
         FOREIGN KEY (attempt_id, group_snapshot_id) REFERENCES attempt_group_snapshots (attempt_id, id) ON DELETE RESTRICT,
     ADD CONSTRAINT fk_attempt_question_snapshots_source_revision

@@ -9,7 +9,9 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.TestcontainersConfiguration;
+import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.infrastructure.runner.LocalM05SeedRunner;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
 import com.masterenglish.api.modules.identity.entity.Role;
@@ -53,6 +55,9 @@ class M05SeedIntegrationTests {
     @Autowired private WebApplicationContext context;
     @Autowired private UserRepository userRepository;
     @Autowired private EntityManager entityManager;
+    @Autowired private ContentEvents contentEvents;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void seed() {
@@ -201,6 +206,23 @@ class M05SeedIntegrationTests {
                                         + SEED
                                         + "' AND visibility <> 'AFTER_SUBMIT'"))
                 .isZero();
+    }
+
+    @Test
+    void grammarSeedSnapshotsPassValidator() throws Exception {
+        var rows =
+                jdbc.queryForList(
+                        "SELECT content_item_id, snapshot::text AS snapshot FROM content_revisions"
+                                + " WHERE content_item_id IN ("
+                                + "'e5000000-0010-4000-8000-000000000041',"
+                                + "'e5000000-0010-4000-8000-000000000042',"
+                                + "'e5000000-0010-4000-8000-000000000043')");
+        assertThat(rows).hasSize(3);
+        for (var row : rows) {
+            UUID itemId = (UUID) row.get("content_item_id");
+            var data = objectMapper.readTree((String) row.get("snapshot")).path("data");
+            contentEvents.validateSnapshot(itemId, "QUESTION", data);
+        }
     }
 
     @Test

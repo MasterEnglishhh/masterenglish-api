@@ -255,7 +255,7 @@ ALTER TABLE attempts
     ADD CONSTRAINT attempts_c22 CHECK (scoring_version IN (1, 2)),
     ADD CONSTRAINT attempts_c23 CHECK (
         (scoring_version = 1 AND (score IS NULL OR score BETWEEN 0 AND 100))
-        OR (scoring_version = 2 AND (score IS NULL OR score = correct_count))),
+        OR (scoring_version = 2 AND (score IS NULL OR score IS NOT DISTINCT FROM correct_count))),
     ADD CONSTRAINT attempts_c24 CHECK (submit_reason IS NULL OR submit_reason IN ('MANUAL','TIME_LIMIT')),
     ADD CONSTRAINT attempts_c25 CHECK (submit_reason IS DISTINCT FROM 'TIME_LIMIT'
         OR (deadline_at IS NOT NULL AND effective_finished_at IS NOT DISTINCT FROM deadline_at)),
