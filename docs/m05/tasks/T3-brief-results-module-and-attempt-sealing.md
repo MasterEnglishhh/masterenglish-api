@@ -311,7 +311,7 @@ Xáo lựa chọn (`option_order = SHUFFLED`, không áp dụng cho TOEIC):
 
 ### M8. V17: hoàn tất bàn giao T1
 
-Xem 4.1. Thực hiện đủ 6 điểm của T1 §3.M1. V17 chạy cùng đợt deploy với code T3. Sau T3 không còn code ghi dòng định dạng V13.
+Xem 4.1. Thực hiện đủ 7 điểm của T1 §3.M1. V17 chạy cùng đợt deploy với code T3. Sau T3 không còn code ghi dòng định dạng V13.
 
 ### M9. Lưu đáp án, nộp bài, media, thống kê
 
@@ -335,7 +335,31 @@ Xem 4.1. Thực hiện đủ 6 điểm của T1 §3.M1. V17 chạy cùng đợt 
 -- 1. Chạy lại NGUYÊN VĂN khối 0–5 của V15 (sao chép từ V15__practice_backfill_v13_attempts.sql),
 --    để bắt dòng do code V13 ghi trong cửa sổ T1→T3.
 
--- 2. Slot rỗng cho câu V13 chưa có attempt_answers
+-- 2. Cập nhật bổ sung cho cửa sổ T1→T3 (chạy sau bước 1, trước khi xóa is_correct lựa chọn và tạo trigger):
+-- 2a. Tính is_correct cho mọi dòng attempt_answers của lượt SUBMITTED còn is_correct IS NULL
+--     (lượt IN_PROGRESS lúc chạy V15 đã có snapshot_id, sau đó được code V13 nộp bài). Câu bỏ trống là FALSE.
+UPDATE attempt_answers aa
+SET is_correct = COALESCE(
+    aa.selected_option_id = (s.answer_key_snapshot->>'correct_option_snapshot_id')::uuid,
+    FALSE)
+FROM attempt_question_snapshots s
+JOIN attempts a ON a.id = s.attempt_id
+WHERE s.attempt_id = aa.attempt_id
+  AND s.position = aa.question_position
+  AND a.status = 'SUBMITTED'
+  AND aa.is_correct IS NULL;
+
+-- 2b. Cập nhật last_active_at cho mọi lượt IN_PROGRESS (code V13 không ghi attempts.last_active_at
+--     và chỉ cập nhật attempt_answers.answered_at khi lưu đáp án; không làm lùi last_active_at).
+UPDATE attempts a
+SET last_active_at = GREATEST(
+    a.last_active_at,
+    a.updated_at,
+    COALESCE((SELECT max(aa.answered_at) FROM attempt_answers aa WHERE aa.attempt_id = a.id), a.last_active_at)
+)
+WHERE a.status = 'IN_PROGRESS';
+
+-- 3. Slot rỗng cho câu V13 chưa có attempt_answers
 INSERT INTO attempt_answers (attempt_id, question_position, snapshot_id, selected_option_id, answered_at,
                              version, is_correct, last_request_id, updated_at)
 SELECT s.attempt_id, s.position, s.id, NULL, NULL, 0,
@@ -345,10 +369,10 @@ JOIN attempts a ON a.id = s.attempt_id
 WHERE NOT EXISTS (SELECT 1 FROM attempt_answers aa
                   WHERE aa.attempt_id = s.attempt_id AND aa.question_position = s.position);
 
--- 3. Đáp án chỉ còn trong answer_key_snapshot
+-- 4. Đáp án chỉ còn trong answer_key_snapshot
 UPDATE attempt_snapshot_options SET is_correct = NULL WHERE is_correct IS NOT NULL;
 
--- 4. NOT NULL
+-- 5. NOT NULL
 ALTER TABLE attempt_question_snapshots
     ALTER COLUMN schema_version SET NOT NULL,
     ALTER COLUMN question_snapshot SET NOT NULL,
@@ -363,7 +387,7 @@ ALTER TABLE attempt_snapshot_options
 ALTER TABLE attempt_answers
     ALTER COLUMN snapshot_id SET NOT NULL;
 
--- 5. Bỏ vế "dòng V13"; khóa is_correct của lựa chọn
+-- 6. Bỏ vế "dòng V13"; khóa is_correct của lựa chọn
 ALTER TABLE attempt_question_snapshots
     DROP CONSTRAINT attempt_question_snapshots_c10,
     ADD CONSTRAINT attempt_question_snapshots_c14 CHECK (schema_version = 1
@@ -372,7 +396,7 @@ ALTER TABLE attempt_question_snapshots
 ALTER TABLE attempt_snapshot_options
     ADD CONSTRAINT attempt_snapshot_options_c9 CHECK (is_correct IS NULL);
 
--- 6. Snapshot append-only (hàm của V7)
+-- 7. Snapshot append-only (hàm của V7)
 CREATE TRIGGER attempt_group_snapshots_append_only BEFORE UPDATE OR DELETE ON attempt_group_snapshots
     FOR EACH ROW EXECUTE FUNCTION me_history_append_only();
 CREATE TRIGGER attempt_question_snapshots_append_only BEFORE UPDATE OR DELETE ON attempt_question_snapshots
@@ -381,7 +405,7 @@ CREATE TRIGGER attempt_snapshot_options_append_only BEFORE UPDATE OR DELETE ON a
     FOR EACH ROW EXECUTE FUNCTION me_history_append_only();
 ```
 
-Thứ tự bắt buộc: bước 1 (dựng `answer_key_snapshot` từ `is_correct`) phải chạy **trước** bước 3 (xóa `is_correct`).
+Thứ tự bắt buộc: bước 1 (dựng `answer_key_snapshot` từ `is_correct`) và bước 2 (điền `is_correct` còn `NULL` của bài đã nộp, nâng `last_active_at` của bài đang làm) phải chạy **trước** bước 4 (xóa `is_correct` trên lựa chọn) và bước 7 (tạo trigger).
 
 ### 4.2. Cấu trúc `results`
 
@@ -969,6 +993,8 @@ Bước 3 phải gộp V17 với việc gỡ code V13 trong cùng một commit. 
 | `MediaRedirectTests.redirect302WhenStorageMocked` / `unknownMedia404` / `storageOff503` | 4.8 |
 | `StatisticsTests.allocationMatchesV13Semantics` | — |
 | `V17UpgradeTests.v13AttemptsFinalized` | Migrate tới V16, chèn dữ liệu V13 cùng dòng code V13 ghi sau T1, migrate V17. Kết quả: mọi slot có mặt, `is_correct` của lựa chọn NULL, cột NOT NULL, trigger chặn UPDATE. |
+| `V17UpgradeTests.inProgressDuringV15ThenSubmittedByV13GetsIsCorrect` | Bài đang `IN_PROGRESS` lúc chạy V15 (đã gán `snapshot_id`, `is_correct IS NULL`) rồi được code V13 nộp, có cả câu đã chọn và câu bỏ trống → sau V17, mọi `attempt_answers` đều có `is_correct` không NULL (`TRUE`/`FALSE`, câu bỏ trống là `FALSE`), khớp `correct_count`. |
+| `V17UpgradeTests.inProgressAnsweredAfterV15RefreshesLastActiveAt` | Bài `IN_PROGRESS` tiếp tục được lưu đáp án sau V15 (`attempt_answers.answered_at` mới hơn `started_at`/`updated_at`) → sau V17, `last_active_at` đạt ít nhất `MAX(answered_at)` (không bị lùi) và không bị lazy cleanup coi là quá hạn 7 ngày không hoạt động. |
 | `M05SeedIntegrationTests.grammarSeedWorksWithNewEndpoint` | Thay test cũ (T3-D13) |
 | `GlobalErrorDetailsTests.nullUuidSerializesAsJsonNull` | 3.M2 |
 | `ErrorHandlingTests` (10 ca hiện có) | Xanh, không sửa |

@@ -2,7 +2,7 @@
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Trạng thái | **ĐÃ DUYỆT** 26/11/2026. O1–O4 theo đề xuất ở 12.2: O1 media thật để T6; O2 giữ cả hai FK; O3 quyết định sau Q7; O4 chấp nhận. Rà soát chéo T0–T7 (duyệt 26/11/2026): bỏ 3 cột ước tính 990 khỏi V14 (AD-1); tên file seed là `V1__m05_local_seed.sql`; thêm test `seedRunnerNotLoadedWithoutLocalProfile`. |
+| Trạng thái | **ĐÃ DUYỆT** 26/11/2026. O1–O4 theo đề xuất ở 12.2: O1 media thật để T6; O2 giữ cả hai FK; O3 quyết định sau Q7; O4 chấp nhận. Rà soát chéo T0–T7 (duyệt 26/11/2026): bỏ 3 cột ước tính 990 khỏi V14 (AD-1); tên file seed là `V1__m05_local_seed.sql`; thêm test `seedRunnerNotLoadedWithoutLocalProfile`. **Triển khai (26/11/2026, nhánh `feat/m05-toeic`, chưa commit):** V14, V15, seed, runner và 4 lớp test đã có. `spotlessCheck` xanh. Nhóm test T1 cùng test hiện có (practice, vocabulary migration/upgrade, ErrorHandling, ArchUnit): 112/112 xanh. Lệch so với brief: (a) user seed có thêm `first_name`/`last_name` vì `ck_users_verified_profile`; (b) `questions_c12` thêm `group_position IS NOT NULL` vì CHECK bỏ qua NULL; (c) `grammarSeedWorksWithExistingEndpoint` dùng endpoint V13 (§11.2 đã sửa); (d) `v13CodeStillWorksAfterUpgrade` thay bằng `v13StyleWritesStillAccepted` ở mức DB, vì các test V13 hiện có chạy trên schema mới; (e) test precheck nằm ở lớp riêng `PracticeV15PrecheckTests` vì cần container riêng. Chưa làm: DoD 9 (chạy Q7 trên production) là việc người vận hành. |
 | Ngày | 26/11/2026 |
 | Commit nền | `4afb631` cộng các tài liệu T0 (chưa commit) |
 | Phụ thuộc | T0 đã duyệt: [brief T0](T0-brief-contract-freeze.md), [00](../00-toeic-research-and-gap-report.md), [01](../01-adrs-07-to-13.md), [02](../02-snapshot-json-schemas-v1.md), [CONTRACT](../../practice/CONTRACT.md) |
@@ -101,17 +101,20 @@ Nhãn: `[CREATE]`, `[MODIFY]`, `[DO NOT TOUCH]`. SQL trong brief là đặc tả
 - Vì vậy, các cột chỉ bắt buộc cho v1 là **nullable ở T1**. `NOT NULL` và trigger append-only thuộc migration của T3.
 
 **Hợp đồng bàn giao cho T3** (bắt buộc, kiểm ở DoD của T3). Migration đầu tiên của T3 phải:
-1. Chạy lại nguyên văn khối 1–4 của V15, để bắt các dòng code cũ ghi giữa T1 và T3.
-2. Chèn slot rỗng cho mọi câu chưa có `attempt_answers`.
-3. `UPDATE attempt_snapshot_options SET is_correct = NULL`.
-4. `SET NOT NULL`:
+1. Chạy lại nguyên văn khối 1–4 của V15 (cùng kiểm tra khối 0 và 5), để bắt các dòng code cũ ghi giữa T1 và T3.
+2. Cập nhật bổ sung cho dữ liệu phát sinh trong cửa sổ T1→T3:
+   - `attempt_answers.is_correct`: với mọi dòng thuộc lượt `SUBMITTED` còn `is_correct IS NULL` (do V15 đã gán `snapshot_id` khi bài còn `IN_PROGRESS` rồi code V13 mới nộp), gán `COALESCE(selected_option_id = (answer_key_snapshot->>'correct_option_snapshot_id')::uuid, FALSE)` (câu bỏ trống là `FALSE`).
+   - `attempts.last_active_at`: với mọi lượt `IN_PROGRESS`, nâng lên bằng giá trị lớn nhất của `last_active_at` hiện tại, `attempts.updated_at` và `MAX(attempt_answers.answered_at)` (không làm lùi `last_active_at`, vì code V13 chỉ cập nhật `attempt_answers.answered_at` khi lưu đáp án).
+3. Chèn slot rỗng cho mọi câu chưa có `attempt_answers`.
+4. `UPDATE attempt_snapshot_options SET is_correct = NULL`.
+5. `SET NOT NULL`:
    - `attempt_question_snapshots`: `schema_version`, `question_snapshot`, `answer_key_snapshot`, `display_number`, `category`, `grading_policy_version`, `option_order`;
    - `attempt_snapshot_options`: `snapshot_id`, `label`;
    - `attempt_answers`: `snapshot_id`.
-5. Bỏ vế "dòng V13" của `attempt_question_snapshots_c10`.
-6. Tạo 3 trigger `me_history_append_only()` trên bảng snapshot.
+6. Bỏ vế "dòng V13" của `attempt_question_snapshots_c10`.
+7. Tạo 3 trigger `me_history_append_only()` trên bảng snapshot.
 
-T1 không tạo trigger vì bước 1 và 3 của T3 cần `UPDATE` trên bảng snapshot.
+T1 không tạo trigger vì bước 1 và 4 của T3 cần `UPDATE` trên bảng snapshot.
 
 ### M2. Backfill V13 → JSON v1
 
@@ -514,7 +517,7 @@ ALTER TABLE attempts
         OR (scoring_version = 2 AND (score IS NULL OR score = correct_count))),
     ADD CONSTRAINT attempts_c24 CHECK (submit_reason IS NULL OR submit_reason IN ('MANUAL','TIME_LIMIT')),
     ADD CONSTRAINT attempts_c25 CHECK (submit_reason IS DISTINCT FROM 'TIME_LIMIT'
-        OR (deadline_at IS NOT NULL AND effective_finished_at = deadline_at)),
+        OR (deadline_at IS NOT NULL AND effective_finished_at IS NOT DISTINCT FROM deadline_at)),
     ADD CONSTRAINT attempts_c26 CHECK (scoring_version = 1 OR status <> 'SUBMITTED' OR (
         submit_reason IS NOT NULL AND answered_count IS NOT NULL AND effective_finished_at IS NOT NULL
         AND duration_seconds IS NOT NULL AND snapshot_sealed_at IS NOT NULL)),
@@ -1291,7 +1294,7 @@ Commit chỉ khi người dùng yêu cầu. Mỗi bước chạy được độc
 | `submittedAndInProgressGrammarAttemptsAreBackfilled` | Lượt SUBMITTED và lượt IN_PROGRESS (mỗi lượt 3 câu, có trả lời và bỏ trống):<br>• mọi snapshot `schema_version = 1`; `question_snapshot ->> 'legacy_backfill' = 'true'`;<br>• `answer_key_snapshot ->> 'correct_option_snapshot_id'` = `id` của lựa chọn `is_correct`;<br>• options có `label` A–D, `snapshot_id` đúng; answers có `snapshot_id`;<br>• lượt SUBMITTED: `is_correct` khớp, `answered_count`, `submit_reason = 'MANUAL'`, `duration_seconds ≥ 0`;<br>• lượt IN_PROGRESS: `is_correct IS NULL`;<br>• `prompt`, `explanation` cũ giữ nguyên. |
 | `legacyRowsKeepScoringVersion1` | `scoring_version = 1`, `score` không đổi |
 | `backfillIsRerunnable` | Chạy lại khối 1–4 bằng JDBC → 0 dòng bị cập nhật |
-| `precheckAbortsOnMissingCorrectOption` | DB thứ hai: snapshot V13 có 0 lựa chọn đúng → migrate V15 ném `FlywayException`, message chứa `V15:` |
+| `precheckAbortsOnMissingCorrectOption` | DB thứ hai: snapshot V13 có 0 lựa chọn đúng → migrate V15 ném `FlywayException`, message chứa `không có đúng một lựa chọn đúng` |
 | `v13CodeStillWorksAfterUpgrade` | Sau upgrade, gọi `PracticeService` hiện có (start GRAMMAR, save, submit) → thành công; dòng mới có `schema_version IS NULL` |
 
 **`M05SeedIntegrationTests`** (Testcontainers, nạp seed bằng `ScriptUtils`):
@@ -1307,7 +1310,7 @@ Commit chỉ khi người dùng yêu cầu. Mỗi bước chạy được độc
 | `part7InsertPositionsComplete` | V-04: `memo` của G05 có đủ `insert.position` 1–4 |
 | `chatAnchorsResolve` | V-05: mọi `refs`/`evidence` có `anchor` đều trỏ tới `messages[].anchor` tồn tại |
 | `everyTranscriptIsAfterSubmit` | `group_materials WHERE material_type = 'TRANSCRIPT'` → mọi `visibility = 'AFTER_SUBMIT'` |
-| ~~`grammarSeedWorksWithExistingEndpoint`~~ (thay bởi T3 §4.10, vì T3 gỡ endpoint cũ) `grammarSeedWorksWithNewEndpoint` | ~~`POST /api/v1/grammar/topics/{T01}/attempts` với `questionCount = 3` → 201 (endpoint cũ vẫn chạy trên dữ liệu seed)~~ `POST /api/v1/attempts` với `{"source":{"type":"GRAMMAR_TOPIC","topicId":"{T01}"},"questionCount":3}` và `Idempotency-Key` → 201. Test này viết ở T1 với endpoint cũ, rồi chuyển sang endpoint mới ở commit T3 gỡ endpoint cũ. |
+| `grammarSeedWorksWithExistingEndpoint` (T1; T3 thay bằng `grammarSeedWorksWithNewEndpoint`) | `POST /api/v1/grammar/topics/{T01}/attempts` với `questionCount = 3` → 201. Endpoint V13 còn tồn tại đến T3. Sửa rà soát ultra: bản trước ghi endpoint mới `POST /api/v1/attempts`, endpoint này chưa có ở T1 nên test không thể xanh. T3 gỡ endpoint cũ và chuyển test sang `POST /api/v1/attempts` với `GRAMMAR_TOPIC`. |
 
 Cách đếm:
 - `question_options`: P1 2×4 + P2 2×3 + 20 câu TOEIC khác ×4 + VOCAB 3×4 + GRAMMAR 3×4 = 8 + 6 + 80 + 12 + 12 = **118**.

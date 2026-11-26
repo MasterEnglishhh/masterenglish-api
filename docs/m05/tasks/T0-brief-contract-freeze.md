@@ -285,7 +285,7 @@ ALTER TABLE attempts
         OR (scoring_version = 2 AND (score IS NULL OR score = correct_count))),
     ADD CONSTRAINT attempts_c24 CHECK (submit_reason IS NULL OR submit_reason IN ('MANUAL','TIME_LIMIT')),
     ADD CONSTRAINT attempts_c25 CHECK (submit_reason IS DISTINCT FROM 'TIME_LIMIT'
-        OR (deadline_at IS NOT NULL AND effective_finished_at = deadline_at)),
+        OR (deadline_at IS NOT NULL AND effective_finished_at IS NOT DISTINCT FROM deadline_at)),
     ADD CONSTRAINT attempts_c26 CHECK (scoring_version = 1 OR status <> 'SUBMITTED' OR (
         submit_reason IS NOT NULL AND answered_count IS NOT NULL AND effective_finished_at IS NOT NULL
         AND duration_seconds IS NOT NULL AND snapshot_sealed_at IS NOT NULL)),
