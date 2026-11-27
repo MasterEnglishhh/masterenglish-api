@@ -226,7 +226,7 @@ class M05SeedIntegrationTests {
     }
 
     @Test
-    void grammarSeedWorksWithExistingEndpoint() throws Exception {
+    void grammarSeedWorksWithNewEndpoint() throws Exception {
         jdbc.update(
                 "INSERT INTO user_roles(user_id, role_id) VALUES (?, 1) ON CONFLICT DO NOTHING",
                 UUID.fromString(USER));
@@ -235,14 +235,15 @@ class M05SeedIntegrationTests {
         User seed = userRepository.findById(UUID.fromString(USER)).orElseThrow();
         seed.addRole(entityManager.find(Role.class, (short) 1));
         mockMvc.perform(
-                        post("/api/v1/grammar/topics/" + TOPIC + "/attempts")
+                        post("/api/v1/attempts")
                                 .with(csrf())
                                 .with(user(UserPrincipal.create(seed)))
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
                                 .contentType("application/json")
                                 .content(
-                                        "{\"requestId\":\""
-                                                + UUID.randomUUID()
-                                                + "\",\"questionCount\":3}"))
+                                        "{\"source\":{\"type\":\"GRAMMAR_TOPIC\",\"topicId\":\""
+                                                + TOPIC
+                                                + "\"},\"questionCount\":3}"))
                 .andExpect(status().isCreated());
     }
 

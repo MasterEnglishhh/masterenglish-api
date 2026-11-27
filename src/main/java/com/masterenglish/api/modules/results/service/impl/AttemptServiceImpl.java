@@ -1,0 +1,618 @@
+package com.masterenglish.api.modules.results.service.impl;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.error.BusinessException;
+import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.ContentEvents;
+import com.masterenglish.api.common.events.IdentityEvents;
+import com.masterenglish.api.common.events.PracticeEvents;
+import com.masterenglish.api.common.events.PracticeEvents.PracticeSetSeal;
+import com.masterenglish.api.common.events.PracticeEvents.SealRequest;
+import com.masterenglish.api.common.events.PracticeEvents.SealSource;
+import com.masterenglish.api.common.events.PracticeEvents.TopicSeal;
+import com.masterenglish.api.modules.results.dto.request.SaveAnswerRequest;
+import com.masterenglish.api.modules.results.dto.request.SourceRequest;
+import com.masterenglish.api.modules.results.dto.request.StartAttemptRequest;
+import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
+import com.masterenglish.api.modules.results.dto.response.AttemptResultResponse;
+import com.masterenglish.api.modules.results.dto.response.AttemptSubmitResponse;
+import com.masterenglish.api.modules.results.dto.response.SaveAnswerResponse;
+import com.masterenglish.api.modules.results.repository.AttemptRepository;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.AnswerSlotRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.AttemptHeaderRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.LockAttemptRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.OpenAttemptRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.PartBreakdownRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.PublicGroupRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.PublicOptionRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.PublicQuestionRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.ReplayRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultAnswerRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultGroupRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultHeaderRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultOptionRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultQuestionRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.SavedAnswerRow;
+import com.masterenglish.api.modules.results.service.AttemptService;
+import com.masterenglish.api.modules.results.service.GradingOutcome;
+import com.masterenglish.api.modules.results.service.LockedAttempt;
+import com.masterenglish.api.modules.results.service.StartResult;
+import com.masterenglish.api.modules.results.service.SubmitReason;
+import java.net.URI;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Service
+public class AttemptServiceImpl implements AttemptService {
+
+    private static final int MIN_QUESTION_COUNT = 1;
+    private static final int MAX_QUESTION_COUNT = 100;
+    private static final int MIN_MIXED_TOPICS = 2;
+    private static final int MAX_MIXED_TOPICS = 10;
+    private static final int MAX_ACTIVE_IDS_IN_ERROR = 10;
+
+    private final IdentityEvents identityEvents;
+    private final PracticeEvents practiceEvents;
+    private final ContentEvents contentEvents;
+    private final AttemptRepository attempts;
+    private final AttemptGradingEngine gradingEngine;
+    private final TransactionTemplate tx;
+    private final ObjectMapper objectMapper;
+    private final Clock clock;
+
+    public AttemptServiceImpl(
+            IdentityEvents identityEvents,
+            PracticeEvents practiceEvents,
+            ContentEvents contentEvents,
+            AttemptRepository attempts,
+            AttemptGradingEngine gradingEngine,
+            PlatformTransactionManager transactionManager,
+            ObjectMapper objectMapper,
+            Clock clock) {
+        this.identityEvents = identityEvents;
+        this.practiceEvents = practiceEvents;
+        this.contentEvents = contentEvents;
+        this.attempts = attempts;
+        this.gradingEngine = gradingEngine;
+        this.tx = new TransactionTemplate(transactionManager);
+        this.objectMapper = objectMapper;
+        this.clock = clock;
+    }
+
+    @Override
+    public StartResult start(UUID userId, String idempotencyKey, StartAttemptRequest request) {
+        UUID requestId = parseIdempotencyKey(idempotencyKey);
+        validateStartRequest(request);
+        String mode =
+                request.mode() == null || request.mode().isBlank() ? "PRACTICE" : request.mode();
+        String requestHash = RequestHasher.hash(request);
+
+        try {
+            return tx.execute(status -> doStart(userId, requestId, requestHash, mode, request));
+        } catch (DataIntegrityViolationException ex) {
+            if (isAttemptsC2Violation(ex)) {
+                return tx.execute(status -> replay(userId, requestId, requestHash));
+            }
+            throw ex;
+        }
+    }
+
+    @Override
+    @Transactional
+    public ActiveAttemptResponse get(UUID userId, UUID attemptId) {
+        AttemptHeaderRow header =
+                attempts.findHeader(attemptId, userId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Attempt not found."));
+        Instant now = now();
+        if ("IN_PROGRESS".equals(header.getStatus())
+                && header.getDeadlineAt() != null
+                && !header.getDeadlineAt().isAfter(now)) {
+            gradeOverdueIfStillOpen(attemptId, userId, now);
+            header =
+                    attempts.findHeader(attemptId, userId)
+                            .orElseThrow(
+                                    () ->
+                                            new BusinessException(
+                                                    ErrorCode.RESOURCE_NOT_FOUND,
+                                                    "Attempt not found."));
+        }
+        return loadActiveAttempt(header);
+    }
+
+    @Override
+    public SaveAnswerResponse saveAnswer(
+            UUID userId,
+            UUID attemptId,
+            UUID snapshotId,
+            String idempotencyKey,
+            SaveAnswerRequest request) {
+        UUID requestId = parseIdempotencyKey(idempotencyKey);
+        if (request == null || request.expectedVersion() == null || request.expectedVersion() < 0) {
+            throw validation("expectedVersion must be a non-negative integer.");
+        }
+        SaveAnswerOutcome outcome =
+                tx.execute(
+                        status -> doSaveAnswer(userId, attemptId, snapshotId, requestId, request));
+        if (outcome.closedStatus() != null) {
+            throw new BusinessException(
+                    ErrorCode.ATTEMPT_NOT_OPEN,
+                    "The attempt is no longer open.",
+                    Map.of("attemptStatus", outcome.closedStatus()));
+        }
+        return outcome.response();
+    }
+
+    private SaveAnswerOutcome doSaveAnswer(
+            UUID userId,
+            UUID attemptId,
+            UUID snapshotId,
+            UUID requestId,
+            SaveAnswerRequest request) {
+        LockAttemptRow locked =
+                attempts.lockAttemptForUpdate(attemptId, userId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Attempt not found."));
+        Instant now = now();
+        if ("IN_PROGRESS".equals(locked.getStatus())
+                && locked.getDeadlineAt() != null
+                && !locked.getDeadlineAt().isAfter(now)) {
+            gradingEngine.grade(toLockedAttempt(locked), SubmitReason.TIME_LIMIT, now);
+            return SaveAnswerOutcome.closed("SUBMITTED");
+        }
+        if (!"IN_PROGRESS".equals(locked.getStatus())) {
+            return SaveAnswerOutcome.closed(locked.getStatus());
+        }
+
+        String selectedOptionStr =
+                request.selectedOptionId() == null ? null : request.selectedOptionId().toString();
+        AnswerSlotRow slot =
+                attempts.lockAnswerSlot(attemptId, snapshotId, selectedOptionStr)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Question snapshot not found in attempt."));
+        if (!slot.getOptionOk()) {
+            throw new BusinessException(
+                    ErrorCode.OPTION_NOT_IN_SNAPSHOT,
+                    "Selected option does not belong to this question snapshot.");
+        }
+
+        int expectedVersion = request.expectedVersion();
+        if (requestId.equals(slot.getLastRequestId())) {
+            if (Objects.equals(request.selectedOptionId(), slot.getSelectedOptionId())
+                    && slot.getVersion() == expectedVersion + 1) {
+                return SaveAnswerOutcome.saved(
+                        new SaveAnswerResponse(
+                                snapshotId,
+                                slot.getSelectedOptionId(),
+                                slot.getVersion(),
+                                slot.getAnsweredAt()));
+            }
+            throw new BusinessException(
+                    ErrorCode.IDEMPOTENCY_CONFLICT,
+                    "Idempotency-Key was already used with a different answer payload.");
+        }
+
+        if (slot.getVersion() != expectedVersion) {
+            Map<String, Object> details = new HashMap<>();
+            details.put("currentVersion", slot.getVersion());
+            details.put("currentSelectedOptionId", slot.getSelectedOptionId());
+            throw new BusinessException(
+                    ErrorCode.VERSION_CONFLICT,
+                    "The answer was changed by another request.",
+                    details);
+        }
+
+        int updated =
+                attempts.updateAnswerCas(
+                        attemptId, snapshotId, selectedOptionStr, requestId, expectedVersion, now);
+        if (updated != 1) {
+            throw new IllegalStateException(
+                    "Expected 1 updated answer slot for attempt "
+                            + attemptId
+                            + " snapshot "
+                            + snapshotId
+                            + ", got "
+                            + updated);
+        }
+        attempts.touchLastActiveAt(attemptId, now);
+
+        Instant answeredAt = request.selectedOptionId() == null ? null : now;
+        return SaveAnswerOutcome.saved(
+                new SaveAnswerResponse(
+                        snapshotId, request.selectedOptionId(), expectedVersion + 1, answeredAt));
+    }
+
+    @Override
+    @Transactional
+    public AttemptSubmitResponse submit(UUID userId, UUID attemptId) {
+        LockAttemptRow locked =
+                attempts.lockAttemptForUpdate(attemptId, userId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Attempt not found."));
+        String status = locked.getStatus();
+        if ("ABANDONED".equals(status)) {
+            throw new BusinessException(
+                    ErrorCode.ATTEMPT_NOT_OPEN,
+                    "The attempt is no longer open.",
+                    Map.of("attemptStatus", status));
+        }
+        if ("SUBMITTED".equals(status)) {
+            ResultHeaderRow header =
+                    attempts.findHeaderForResult(attemptId, userId)
+                            .orElseThrow(
+                                    () ->
+                                            new BusinessException(
+                                                    ErrorCode.RESOURCE_NOT_FOUND,
+                                                    "Attempt not found."));
+            List<PartBreakdownRow> partRows =
+                    "TOEIC".equals(header.getCategory())
+                            ? attempts.findPartBreakdownForResult(attemptId)
+                            : List.of();
+            return new AttemptSubmitResponse(
+                    attemptId,
+                    "SUBMITTED",
+                    AttemptResultMapper.toSummary(header, partRows),
+                    resultsUrl(attemptId));
+        }
+        Instant now = now();
+        SubmitReason reason =
+                locked.getDeadlineAt() != null && !locked.getDeadlineAt().isAfter(now)
+                        ? SubmitReason.TIME_LIMIT
+                        : SubmitReason.MANUAL;
+        GradingOutcome outcome = gradingEngine.grade(toLockedAttempt(locked), reason, now);
+        return new AttemptSubmitResponse(
+                attemptId,
+                "SUBMITTED",
+                AttemptResultMapper.toSummary(outcome),
+                resultsUrl(attemptId));
+    }
+
+    @Override
+    @Transactional
+    public AttemptResultResponse results(UUID userId, UUID attemptId) {
+        ResultHeaderRow header =
+                attempts.findHeaderForResult(attemptId, userId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Attempt not found."));
+        Instant now = now();
+        if ("IN_PROGRESS".equals(header.getStatus())
+                && header.getDeadlineAt() != null
+                && !header.getDeadlineAt().isAfter(now)) {
+            gradeOverdueIfStillOpen(attemptId, userId, now);
+            header =
+                    attempts.findHeaderForResult(attemptId, userId)
+                            .orElseThrow(
+                                    () ->
+                                            new BusinessException(
+                                                    ErrorCode.RESOURCE_NOT_FOUND,
+                                                    "Attempt not found."));
+        }
+        if (!"SUBMITTED".equals(header.getStatus())) {
+            throw new BusinessException(
+                    ErrorCode.ATTEMPT_NOT_SUBMITTED,
+                    "Results are available only after the attempt is submitted.",
+                    Map.of("attemptStatus", header.getStatus()));
+        }
+        List<ResultGroupRow> groups = attempts.findGroupsForResult(attemptId);
+        List<ResultQuestionRow> questions = attempts.findQuestionsForResult(attemptId);
+        List<ResultOptionRow> options = attempts.findOptionsForResult(attemptId);
+        List<ResultAnswerRow> answers = attempts.findAnswersForResult(attemptId);
+        return AttemptResultMapper.map(header, groups, questions, options, answers, objectMapper);
+    }
+
+    private void gradeOverdueIfStillOpen(UUID attemptId, UUID userId, Instant now) {
+        Optional<LockAttemptRow> maybeLocked = attempts.lockAttemptForUpdate(attemptId, userId);
+        if (maybeLocked.isEmpty()) {
+            return;
+        }
+        LockAttemptRow locked = maybeLocked.get();
+        if ("IN_PROGRESS".equals(locked.getStatus())
+                && locked.getDeadlineAt() != null
+                && !locked.getDeadlineAt().isAfter(now)) {
+            gradingEngine.grade(toLockedAttempt(locked), SubmitReason.TIME_LIMIT, now);
+        }
+    }
+
+    private static LockedAttempt toLockedAttempt(OpenAttemptRow row) {
+        return new LockedAttempt(
+                row.getId(),
+                row.getUserId(),
+                row.getCategory(),
+                row.getSourceType(),
+                row.getScoringVersion(),
+                row.getTotalCount(),
+                row.getStartedAt(),
+                row.getDeadlineAt());
+    }
+
+    private static String resultsUrl(UUID attemptId) {
+        return "/api/v1/attempts/" + attemptId + "/results";
+    }
+
+    private static LockedAttempt toLockedAttempt(LockAttemptRow row) {
+        return new LockedAttempt(
+                row.getId(),
+                row.getUserId(),
+                row.getCategory(),
+                row.getSourceType(),
+                row.getScoringVersion(),
+                row.getTotalCount(),
+                row.getStartedAt(),
+                row.getDeadlineAt());
+    }
+
+    private record SaveAnswerOutcome(SaveAnswerResponse response, String closedStatus) {
+        static SaveAnswerOutcome saved(SaveAnswerResponse response) {
+            return new SaveAnswerOutcome(response, null);
+        }
+
+        static SaveAnswerOutcome closed(String status) {
+            return new SaveAnswerOutcome(null, status);
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public URI mediaLocation(UUID userId, UUID attemptId, UUID mediaAssetId) {
+        attempts.findHeader(attemptId, userId)
+                .orElseThrow(
+                        () ->
+                                new BusinessException(
+                                        ErrorCode.RESOURCE_NOT_FOUND, "Attempt not found."));
+        if (!attempts.hasMediaRef(attemptId, mediaAssetId)) {
+            throw new BusinessException(
+                    ErrorCode.RESOURCE_NOT_FOUND, "Media not found in this attempt.");
+        }
+        return contentEvents
+                .mediaPlaybackLocation(mediaAssetId)
+                .orElseThrow(
+                        () ->
+                                new BusinessException(
+                                        ErrorCode.SERVICE_UNAVAILABLE, "Media is unavailable."));
+    }
+
+    private StartResult doStart(
+            UUID userId,
+            UUID requestId,
+            String requestHash,
+            String mode,
+            StartAttemptRequest request) {
+        identityEvents.verifyAndLockUser(userId);
+
+        Optional<ReplayRow> existing = attempts.findReplayRow(userId, requestId);
+        if (existing.isPresent()) {
+            return replayExisting(userId, requestHash, existing.get());
+        }
+
+        Instant now = now();
+        attempts.abandonIdleAttempts(userId, now.minus(ResultsLimits.ABANDON_AFTER), now);
+
+        List<OpenAttemptRow> open = attempts.lockOpenAttempts(userId);
+        List<OpenAttemptRow> remainingOpen = new ArrayList<>();
+        for (OpenAttemptRow row : open) {
+            if (row.getDeadlineAt() != null && !row.getDeadlineAt().isAfter(now)) {
+                gradingEngine.grade(toLockedAttempt(row), SubmitReason.TIME_LIMIT, now);
+            } else {
+                remainingOpen.add(row);
+            }
+        }
+        if (remainingOpen.size() >= ResultsLimits.MAX_OPEN_ATTEMPTS) {
+            List<UUID> activeIds =
+                    remainingOpen.stream()
+                            .sorted(
+                                    Comparator.comparing(OpenAttemptRow::getLastActiveAt)
+                                            .reversed()
+                                            .thenComparing(OpenAttemptRow::getId))
+                            .limit(MAX_ACTIVE_IDS_IN_ERROR)
+                            .map(OpenAttemptRow::getId)
+                            .toList();
+            throw new BusinessException(
+                    ErrorCode.OPEN_ATTEMPT_LIMIT_REACHED,
+                    "Too many attempts in progress. Submit an open attempt to start a new one.",
+                    Map.of(
+                            "openAttemptCount",
+                            remainingOpen.size(),
+                            "maxOpenAttempts",
+                            ResultsLimits.MAX_OPEN_ATTEMPTS,
+                            "activeAttemptIds",
+                            activeIds));
+        }
+
+        SourceRequest src = request.source();
+        SealRequest sealRequest = toSealRequest(src, request.questionCount());
+        SealSource seal = practiceEvents.prepareSeal(requestId, sealRequest);
+
+        UUID attemptId = UUID.randomUUID();
+        SnapshotBuilder.BuiltSnapshot built =
+                SnapshotBuilder.build(
+                        attemptId,
+                        requestId,
+                        userId,
+                        now,
+                        mode,
+                        requestHash,
+                        src.type(),
+                        src.topicId(),
+                        src.topicIds(),
+                        seal,
+                        objectMapper);
+
+        attempts.insertAttempt(built.attemptRow());
+        attempts.insertSourceTopics(attemptId, built.sourceTopicIds());
+        attempts.insertGroupSnapshots(attemptId, built.groupRows());
+        attempts.insertQuestionSnapshots(attemptId, built.questionRows());
+        attempts.insertOptions(attemptId, built.optionRows());
+        attempts.insertEmptyAnswerSlots(attemptId, now);
+        attempts.insertMediaRefs(attemptId, built.mediaAssetIds());
+
+        return StartResult.of(built.activeResponse(), true);
+    }
+
+    private StartResult replay(UUID userId, UUID requestId, String requestHash) {
+        ReplayRow row =
+                attempts.findReplayRow(userId, requestId)
+                        .orElseThrow(
+                                () ->
+                                        new IllegalStateException(
+                                                "Attempt missing after unique conflict"));
+        return replayExisting(userId, requestHash, row);
+    }
+
+    private StartResult replayExisting(UUID userId, String requestHash, ReplayRow row) {
+        if (!row.getRequestHash().equals(requestHash)) {
+            throw new BusinessException(
+                    ErrorCode.IDEMPOTENCY_CONFLICT,
+                    "Idempotency-Key was already used with a different payload.");
+        }
+        return StartResult.of(loadActiveAttempt(row.getId(), userId), false);
+    }
+
+    private ActiveAttemptResponse loadActiveAttempt(UUID attemptId, UUID userId) {
+        AttemptHeaderRow header =
+                attempts.findHeader(attemptId, userId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Attempt not found."));
+        return loadActiveAttempt(header);
+    }
+
+    private ActiveAttemptResponse loadActiveAttempt(AttemptHeaderRow header) {
+        UUID attemptId = header.getId();
+        List<PublicGroupRow> groups = attempts.findPublicGroups(attemptId);
+        List<PublicQuestionRow> questions = attempts.findPublicQuestions(attemptId);
+        List<PublicOptionRow> options = attempts.findPublicOptions(attemptId);
+        List<SavedAnswerRow> savedAnswers = attempts.findSavedAnswers(attemptId);
+        return ActiveAttemptMapper.map(
+                header, groups, questions, options, savedAnswers, objectMapper);
+    }
+
+    private static UUID parseIdempotencyKey(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw validation("Idempotency-Key header must be a UUID.");
+        }
+        try {
+            return UUID.fromString(raw.trim().toLowerCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw validation("Idempotency-Key header must be a UUID.");
+        }
+    }
+
+    private static void validateStartRequest(StartAttemptRequest request) {
+        if (request == null || request.source() == null || request.source().type() == null) {
+            throw validation("source.type is required.");
+        }
+        if (request.mode() != null && !"PRACTICE".equals(request.mode())) {
+            throw validation("Only PRACTICE mode is supported.");
+        }
+        SourceRequest src = request.source();
+        Integer count = request.questionCount();
+        switch (src.type()) {
+            case "PRACTICE_SET" -> {
+                if (src.practiceSetId() == null) {
+                    throw validation("source.practiceSetId is required for PRACTICE_SET.");
+                }
+                if (src.topicId() != null || src.topicIds() != null || count != null) {
+                    throw validation(
+                            "topicId, topicIds, and questionCount are forbidden for PRACTICE_SET.");
+                }
+            }
+            case "GRAMMAR_TOPIC" -> {
+                if (src.topicId() == null) {
+                    throw validation("source.topicId is required for GRAMMAR_TOPIC.");
+                }
+                if (src.practiceSetId() != null || src.topicIds() != null) {
+                    throw validation("practiceSetId and topicIds are forbidden for GRAMMAR_TOPIC.");
+                }
+                validateQuestionCount(count);
+            }
+            case "MIXED_GRAMMAR" -> {
+                if (src.practiceSetId() != null || src.topicId() != null) {
+                    throw validation("practiceSetId and topicId are forbidden for MIXED_GRAMMAR.");
+                }
+                List<UUID> topicIds = src.topicIds();
+                if (topicIds == null
+                        || topicIds.size() < MIN_MIXED_TOPICS
+                        || topicIds.size() > MAX_MIXED_TOPICS) {
+                    throw validation("source.topicIds must contain 2 to 10 topic IDs.");
+                }
+                Set<UUID> seen = new HashSet<>();
+                for (UUID id : topicIds) {
+                    if (id == null || !seen.add(id)) {
+                        throw validation("source.topicIds must contain distinct non-null UUIDs.");
+                    }
+                }
+                validateQuestionCount(count);
+            }
+            default -> throw validation("Unsupported source.type: " + src.type());
+        }
+    }
+
+    private static void validateQuestionCount(Integer count) {
+        if (count == null || count < MIN_QUESTION_COUNT || count > MAX_QUESTION_COUNT) {
+            throw validation("questionCount must be between 1 and 100.");
+        }
+    }
+
+    private static SealRequest toSealRequest(SourceRequest src, Integer questionCount) {
+        return switch (src.type()) {
+            case "PRACTICE_SET" -> new PracticeSetSeal(src.practiceSetId());
+            case "GRAMMAR_TOPIC" -> new TopicSeal(List.of(src.topicId()), questionCount);
+            case "MIXED_GRAMMAR" -> new TopicSeal(src.topicIds(), questionCount);
+            default -> throw validation("Unsupported source.type.");
+        };
+    }
+
+    private static boolean isAttemptsC2Violation(DataIntegrityViolationException ex) {
+        Throwable specific = NestedExceptionUtils.getMostSpecificCause(ex);
+        String msg = specific.getMessage();
+        if (msg != null && msg.toLowerCase(Locale.ROOT).contains("attempts_c2")) {
+            return true;
+        }
+        String top = ex.getMessage();
+        return top != null && top.toLowerCase(Locale.ROOT).contains("attempts_c2");
+    }
+
+    private static BusinessException validation(String message) {
+        return new BusinessException(ErrorCode.VALIDATION_ERROR, message);
+    }
+
+    // PostgreSQL timestamptz stores microsecond precision only.
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+}

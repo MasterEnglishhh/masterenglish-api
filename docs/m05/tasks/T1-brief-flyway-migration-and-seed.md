@@ -1298,7 +1298,7 @@ Commit chỉ khi người dùng yêu cầu. Mỗi bước chạy được độc
 | `legacyRowsKeepScoringVersion1` | `scoring_version = 1`, `score` không đổi |
 | `backfillIsRerunnable` | Chạy lại khối 1–4 bằng JDBC → 0 dòng bị cập nhật |
 | `precheckAbortsOnMissingCorrectOption` | DB thứ hai: snapshot V13 có 0 lựa chọn đúng → migrate V15 ném `FlywayException`, message chứa `không có đúng một lựa chọn đúng` |
-| `v13CodeStillWorksAfterUpgrade` | Sau upgrade, gọi `PracticeService` hiện có (start GRAMMAR, save, submit) → thành công; dòng mới có `schema_version IS NULL` |
+| ~~`v13CodeStillWorksAfterUpgrade`~~ (gỡ ở T3, phạm vi chuyển sang `V17UpgradeTests`) | Sau upgrade V15, giữ hợp đồng gọi V13 cho đến khi T3 gỡ `PracticeService` V13; từ T3, toàn bộ đường nâng cấp V13 → V15 → V17 được kiểm trong `V17UpgradeTests`. |
 
 **`M05SeedIntegrationTests`** (Testcontainers, nạp seed bằng `ScriptUtils`):
 
@@ -1313,7 +1313,7 @@ Commit chỉ khi người dùng yêu cầu. Mỗi bước chạy được độc
 | `part7InsertPositionsComplete` | V-04: `memo` của G05 có đủ `insert.position` 1–4 |
 | `chatAnchorsResolve` | V-05: mọi `refs`/`evidence` có `anchor` đều trỏ tới `messages[].anchor` tồn tại |
 | `everyTranscriptIsAfterSubmit` | `group_materials WHERE material_type = 'TRANSCRIPT'` → mọi `visibility = 'AFTER_SUBMIT'` |
-| `grammarSeedWorksWithExistingEndpoint` (T1; T3 thay bằng `grammarSeedWorksWithNewEndpoint`) | `POST /api/v1/grammar/topics/{T01}/attempts` với `questionCount = 3` → 201. Endpoint V13 còn tồn tại đến T3. Sửa rà soát ultra: bản trước ghi endpoint mới `POST /api/v1/attempts`, endpoint này chưa có ở T1 nên test không thể xanh. T3 gỡ endpoint cũ và chuyển test sang `POST /api/v1/attempts` với `GRAMMAR_TOPIC`. |
+| `grammarSeedWorksWithNewEndpoint` (đã đổi ở T3 từ `grammarSeedWorksWithExistingEndpoint`) | `POST /api/v1/attempts` với `GRAMMAR_TOPIC` (`topicId = T01`, `questionCount = 3`) → 201 (và replay cùng `Idempotency-Key` → 200). |
 
 Cách đếm:
 - `question_options`: P1 2×4 + P2 2×3 + 20 câu TOEIC khác ×4 + VOCAB 3×4 + GRAMMAR 3×4 = 8 + 6 + 80 + 12 + 12 = **118**.

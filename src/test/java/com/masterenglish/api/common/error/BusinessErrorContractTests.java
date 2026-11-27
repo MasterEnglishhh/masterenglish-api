@@ -77,7 +77,13 @@ class BusinessErrorContractTests {
                         "SERVICE_UNAVAILABLE:503",
                         "INTERNAL_ERROR:500",
                         "NO_ELIGIBLE_QUESTIONS:409",
-                        "INSUFFICIENT_QUESTIONS:409");
+                        "INSUFFICIENT_QUESTIONS:409",
+                        "IDEMPOTENCY_CONFLICT:409",
+                        "OPEN_ATTEMPT_LIMIT_REACHED:409",
+                        "VERSION_CONFLICT:409",
+                        "ATTEMPT_NOT_OPEN:409",
+                        "OPTION_NOT_IN_SNAPSHOT:400",
+                        "ATTEMPT_NOT_SUBMITTED:409");
     }
 
     @Test

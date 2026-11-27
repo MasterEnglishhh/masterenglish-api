@@ -43,16 +43,20 @@ class PracticeSchemaV14Tests {
 
     @BeforeAll
     static void migrateAndSeed() {
-        Flyway flyway =
+        Flyway.configure()
+                .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .locations("classpath:db/migration")
+                .target("16")
+                .load()
+                .migrate();
+        Flyway seedBase =
                 Flyway.configure()
                         .dataSource(
                                 postgres.getJdbcUrl(),
                                 postgres.getUsername(),
                                 postgres.getPassword())
-                        .locations("classpath:db/migration")
                         .load();
-        flyway.migrate();
-        LocalM05SeedRunner.seedFlyway(flyway).migrate();
+        LocalM05SeedRunner.seedFlyway(seedBase).migrate();
     }
 
     static Connection connect() throws SQLException {

@@ -1,6 +1,8 @@
 package com.masterenglish.api.common.error;
 
-import java.util.Set;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 
 public enum ErrorCode {
@@ -18,15 +20,38 @@ public enum ErrorCode {
     RESET_TOKEN_INVALID(HttpStatus.BAD_REQUEST),
     SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR),
-    NO_ELIGIBLE_QUESTIONS(HttpStatus.CONFLICT, "requestedCount", "availableCount"),
-    INSUFFICIENT_QUESTIONS(HttpStatus.CONFLICT, "requestedCount", "availableCount");
+    NO_ELIGIBLE_QUESTIONS(
+            HttpStatus.CONFLICT,
+            DetailKey.count("requestedCount"),
+            DetailKey.count("availableCount")),
+    INSUFFICIENT_QUESTIONS(
+            HttpStatus.CONFLICT,
+            DetailKey.count("requestedCount"),
+            DetailKey.count("availableCount")),
+    IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT),
+    OPEN_ATTEMPT_LIMIT_REACHED(
+            HttpStatus.CONFLICT,
+            DetailKey.count("openAttemptCount"),
+            DetailKey.count("maxOpenAttempts"),
+            DetailKey.uuidList("activeAttemptIds")),
+    VERSION_CONFLICT(
+            HttpStatus.CONFLICT,
+            DetailKey.count("currentVersion"),
+            DetailKey.uuidOrNull("currentSelectedOptionId")),
+    ATTEMPT_NOT_OPEN(HttpStatus.CONFLICT, DetailKey.enumValue("attemptStatus")),
+    OPTION_NOT_IN_SNAPSHOT(HttpStatus.BAD_REQUEST),
+    ATTEMPT_NOT_SUBMITTED(HttpStatus.CONFLICT, DetailKey.enumValue("attemptStatus"));
 
     private final HttpStatus httpStatus;
-    private final Set<String> detailKeys;
+    private final Map<String, DetailType> detailTypes;
 
-    ErrorCode(HttpStatus httpStatus, String... detailKeys) {
+    ErrorCode(HttpStatus httpStatus, DetailKey... detailKeys) {
         this.httpStatus = httpStatus;
-        this.detailKeys = Set.of(detailKeys);
+        Map<String, DetailType> types = new LinkedHashMap<>();
+        for (DetailKey key : detailKeys) {
+            types.put(key.name(), key.type());
+        }
+        this.detailTypes = Collections.unmodifiableMap(types);
     }
 
     public HttpStatus getHttpStatus() {
@@ -35,6 +60,15 @@ public enum ErrorCode {
 
     /** Fixed allowlist in code. A key not listed here must never be sent to the client. */
     public boolean allowsDetail(String key) {
-        return key != null && detailKeys.contains(key);
+        return key != null && detailTypes.containsKey(key);
+    }
+
+    public DetailType detailType(String key) {
+        DetailType type = key == null ? null : detailTypes.get(key);
+        if (type == null) {
+            throw new IllegalArgumentException(
+                    "Detail key '" + key + "' is not allowlisted for " + this);
+        }
+        return type;
     }
 }
