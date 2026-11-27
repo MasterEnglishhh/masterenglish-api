@@ -240,7 +240,7 @@ T1 chốt `data` cho ba loại TOEIC mới (validator ở task projection phải
 | `QUESTION` (GRAMMAR) | Giữ đúng 13 trường của hợp đồng M04 (`CONTRACT §6.1` / `QuestionSnapshotValidator`): `category`, `part_number`, `question_type_code`, `practice_mode`, `difficulty`, `prompt`, `group`, `options[{id, position, body}]`, `answer_key{correctOptionId}`, `explanation`, `materials[]`, `topic_ids[]`, `word_sense_ids[]` (không thêm trường mở rộng TOEIC). |
 | `QUESTION` (TOEIC/VOCABULARY) | `category`, `part_number`, `question_type_code`, `practice_mode`, `difficulty`, `question_kind`, `option_order`, `prompt`, `prompt_transcript` (`{speaker,text}` hoặc null), `insert_sentence`, `blank_key`, `group` (`{group_id, group_position}` hoặc null), `options[{id, position, body, speaker?}]`, `answer_key{correctOptionId}`, `explanation`, `refs[]`, `evidence[]`, `materials[]` (MaterialV1, 02 §3), `topic_ids[]`, `word_sense_ids[]` |
 | `QUESTION_GROUP` | `category`, `part_number`, `group_type`, `title`, `materials[]` (MaterialV1, gồm cả `AFTER_SUBMIT`) |
-| `PRACTICE_SET` | `category`, `title`, `part_number`, `selection_mode`, `selection_config`, `time_limit_seconds`, `deck_id`, `topic_id`, `items[{position, question_id \| group_id}]` |
+| `PRACTICE_SET` | `category`, `title`, `difficulty?`, `description?` (bổ sung T2 V16), `part_number`, `selection_mode`, `selection_config` (DYNAMIC: `questionCount`, `partNumbers` (TOEIC), `difficulty?`, `wordSenseIds` (VOCABULARY), `grammarTopicIds` (GRAMMAR) — bổ sung T2), `time_limit_seconds`, `deck_id`, `topic_id`, `items[{position, question_id \| group_id}]` |
 
 ---
 

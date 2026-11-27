@@ -177,4 +177,16 @@ class LayerArchitectureTests {
                 .resideInAPackage("..dto.response..")
                 .check(MODULES);
     }
+
+    @Test
+    void sealRecordsNeverReachHttpLayer() {
+        noClasses()
+                .that()
+                .resideInAnyPackage("..controller..", "..dto..")
+                .should()
+                .dependOnClassesThat()
+                .haveNameMatching(
+                        "com\\.masterenglish\\.api\\.common\\.events\\.PracticeEvents\\$Seal.*")
+                .check(MODULES);
+    }
 }

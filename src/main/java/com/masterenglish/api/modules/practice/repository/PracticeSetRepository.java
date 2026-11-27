@@ -1,0 +1,214 @@
+package com.masterenglish.api.modules.practice.repository;
+
+import com.masterenglish.api.modules.practice.entity.PracticeSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> {
+
+    interface CatalogSummaryRow {
+        UUID getId();
+
+        String getCategory();
+
+        String getTitle();
+
+        Integer getPartNumber();
+
+        String getDifficulty();
+
+        String getSelectionMode();
+
+        Integer getTimeLimitSeconds();
+
+        Integer getQuestionCount();
+
+        int getGroupCount();
+    }
+
+    interface CatalogDetailRow extends CatalogSummaryRow {
+        String getDescription();
+
+        String getSelectionConfig();
+    }
+
+    interface PartBreakdownRow {
+        int getPartNumber();
+
+        int getQuestionCount();
+
+        int getGroupCount();
+    }
+
+    interface SealUnitRow {
+        UUID getSetId();
+
+        UUID getSetRevisionId();
+
+        String getCategory();
+
+        Integer getSetPartNumber();
+
+        String getSelectionMode();
+
+        String getSelectionConfig();
+
+        Integer getTimeLimitSeconds();
+
+        UUID getTopicId();
+
+        UUID getDeckId();
+
+        Integer getItemPosition();
+
+        UUID getQuestionId();
+
+        UUID getGroupId();
+    }
+
+    // Keep all_visible group/question rule in sync with QuestionRepository.findToeicUnits.
+    @Query(
+            value =
+                    """
+                    SELECT ps.id AS id, ps.category AS category, ps.title AS title,
+                           ps.part_number AS partNumber, ps.difficulty AS difficulty,
+                           ps.selection_mode AS selectionMode, ps.time_limit_seconds AS timeLimitSeconds,
+                           CASE WHEN ps.selection_mode = 'FIXED' THEN COALESCE(c.question_count, 0)
+                                ELSE (ps.selection_config->>'questionCount')::int END AS questionCount,
+                           COALESCE(c.group_count, 0) AS groupCount
+                    FROM practice_sets ps
+                    JOIN catalog_visible_items ci
+                        ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
+                    LEFT JOIN LATERAL (
+                        SELECT count(DISTINCT si.group_id) AS group_count,
+                               count(q.id) AS question_count,
+                               bool_and(vq.id IS NOT NULL AND (si.group_id IS NULL OR vg.id IS NOT NULL)) AS all_visible
+                        FROM set_items si
+                        LEFT JOIN question_groups g ON g.id = si.group_id
+                        LEFT JOIN catalog_visible_items vg
+                            ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
+                        LEFT JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
+                        LEFT JOIN catalog_visible_items vq
+                            ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                        WHERE si.set_id = ps.id
+                    ) c ON TRUE
+                    WHERE (CAST(:category AS varchar) IS NULL OR ps.category = CAST(:category AS varchar))
+                      AND (CAST(:partMode AS varchar) = 'ANY'
+                           OR (CAST(:partMode AS varchar) = 'MULTI' AND ps.part_number IS NULL)
+                           OR (CAST(:partMode AS varchar) = 'EXACT' AND ps.part_number = :partNumber))
+                      AND (CAST(:difficulty AS varchar) IS NULL OR ps.difficulty = CAST(:difficulty AS varchar))
+                      AND (CAST(:pattern AS varchar) IS NULL OR ps.title ILIKE CAST(:pattern AS varchar) ESCAPE '\\')
+                      AND (ps.selection_mode = 'DYNAMIC' OR COALESCE(c.all_visible, false))
+                    ORDER BY ps.title, ps.id
+                    """,
+            countQuery =
+                    """
+                    SELECT count(*)
+                    FROM practice_sets ps
+                    JOIN catalog_visible_items ci
+                        ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
+                    LEFT JOIN LATERAL (
+                        SELECT bool_and(vq.id IS NOT NULL AND (si.group_id IS NULL OR vg.id IS NOT NULL)) AS all_visible
+                        FROM set_items si
+                        LEFT JOIN question_groups g ON g.id = si.group_id
+                        LEFT JOIN catalog_visible_items vg
+                            ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
+                        LEFT JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
+                        LEFT JOIN catalog_visible_items vq
+                            ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                        WHERE si.set_id = ps.id
+                    ) c ON TRUE
+                    WHERE (CAST(:category AS varchar) IS NULL OR ps.category = CAST(:category AS varchar))
+                      AND (CAST(:partMode AS varchar) = 'ANY'
+                           OR (CAST(:partMode AS varchar) = 'MULTI' AND ps.part_number IS NULL)
+                           OR (CAST(:partMode AS varchar) = 'EXACT' AND ps.part_number = :partNumber))
+                      AND (CAST(:difficulty AS varchar) IS NULL OR ps.difficulty = CAST(:difficulty AS varchar))
+                      AND (CAST(:pattern AS varchar) IS NULL OR ps.title ILIKE CAST(:pattern AS varchar) ESCAPE '\\')
+                      AND (ps.selection_mode = 'DYNAMIC' OR COALESCE(c.all_visible, false))
+                    """,
+            nativeQuery = true)
+    Page<CatalogSummaryRow> findCatalogPage(
+            @Param("category") String category,
+            @Param("partMode") String partMode,
+            @Param("partNumber") Integer partNumber,
+            @Param("difficulty") String difficulty,
+            @Param("pattern") String pattern,
+            Pageable pageable);
+
+    // Keep all_visible group/question rule in sync with QuestionRepository.findToeicUnits.
+    @Query(
+            value =
+                    """
+                    SELECT ps.id AS id, ps.category AS category, ps.title AS title,
+                           ps.description AS description, ps.part_number AS partNumber,
+                           ps.difficulty AS difficulty, ps.selection_mode AS selectionMode,
+                           ps.selection_config::text AS selectionConfig,
+                           ps.time_limit_seconds AS timeLimitSeconds,
+                           CASE WHEN ps.selection_mode = 'FIXED' THEN COALESCE(c.question_count, 0)
+                                ELSE (ps.selection_config->>'questionCount')::int END AS questionCount,
+                           COALESCE(c.group_count, 0) AS groupCount
+                    FROM practice_sets ps
+                    JOIN catalog_visible_items ci
+                        ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
+                    LEFT JOIN LATERAL (
+                        SELECT count(DISTINCT si.group_id) AS group_count,
+                               count(q.id) AS question_count,
+                               bool_and(vq.id IS NOT NULL AND (si.group_id IS NULL OR vg.id IS NOT NULL)) AS all_visible
+                        FROM set_items si
+                        LEFT JOIN question_groups g ON g.id = si.group_id
+                        LEFT JOIN catalog_visible_items vg
+                            ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
+                        LEFT JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
+                        LEFT JOIN catalog_visible_items vq
+                            ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                        WHERE si.set_id = ps.id
+                    ) c ON TRUE
+                    WHERE ps.id = :setId
+                      AND (ps.selection_mode = 'DYNAMIC' OR COALESCE(c.all_visible, false))
+                    """,
+            nativeQuery = true)
+    Optional<CatalogDetailRow> findVisibleById(@Param("setId") UUID setId);
+
+    @Query(
+            value =
+                    """
+                    SELECT q.part_number AS partNumber,
+                           count(*) AS questionCount,
+                           count(DISTINCT q.group_id) AS groupCount
+                    FROM set_items si
+                    JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
+                    WHERE si.set_id = :setId AND q.part_number IS NOT NULL
+                    GROUP BY q.part_number
+                    ORDER BY q.part_number
+                    """,
+            nativeQuery = true)
+    List<PartBreakdownRow> findPartBreakdown(@Param("setId") UUID setId);
+
+    @Query(
+            value =
+                    """
+                    SELECT ps.id AS setId, ps.published_revision_id AS setRevisionId,
+                           ps.category AS category, ps.part_number AS setPartNumber,
+                           ps.selection_mode AS selectionMode, ps.selection_config::text AS selectionConfig,
+                           ps.time_limit_seconds AS timeLimitSeconds,
+                           ps.topic_id AS topicId, ps.deck_id AS deckId,
+                           si.position AS itemPosition, si.question_id AS questionId, si.group_id AS groupId
+                    FROM practice_sets ps
+                    JOIN catalog_visible_items ci
+                        ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
+                    LEFT JOIN set_items si ON si.set_id = ps.id
+                    WHERE ps.id = :setId
+                    ORDER BY si.position
+                    FOR SHARE OF ps
+                    """,
+            nativeQuery = true)
+    List<SealUnitRow> findSealUnits(@Param("setId") UUID setId);
+}

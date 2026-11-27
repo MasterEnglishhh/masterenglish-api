@@ -839,7 +839,7 @@ Thứ tự: xác minh migration → thiết kế schema thực thi → tách own
 Theo thứ tự phụ thuộc:
 - [x] 4.1 `common/error`: thêm `details`, mã mới, handler. Đáp ứng mục 4.2 và 4.5 (A1).
 - [x] 4.2 Envelope validator và projection: theo SCHEMA §4. Option id ổn định (A5).
-- [ ] 4.3 `attributedTopicId` và `meta` trong `selectQuestions` và snapshot (mục 7.2).
+- [ ] 4.3 `attributedTopicId` và `meta` trong ~~`selectQuestions`~~ `prepareSeal` (T2 O4) và snapshot (mục 7.2).
 - [ ] 4.4 Start: idempotency, lazy cleanup, giới hạn 5, `NO_ELIGIBLE` và `INSUFFICIENT`, khóa theo thứ tự ID, answer slot rỗng (mục 5.1).
 - [ ] 4.5 Autosave: CAS, bỏ chọn, `ATTEMPT_NOT_OPEN`, `OPTION_NOT_IN_SNAPSHOT` (mục 5.2).
 - [ ] 4.6 Submit: `answer_key_snapshot.correctOptionId`, `score = correct_count`, các cột DD khi nộp (mục 5.3).

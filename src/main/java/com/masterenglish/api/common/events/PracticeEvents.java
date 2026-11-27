@@ -1,16 +1,14 @@
 package com.masterenglish.api.common.events;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
- * Synchronous questions answered by the practice module (practice/CONTRACT.md section 2.1).
- *
- * <p>Declared only, in Stage 2 step A6. The practice listener is not implemented yet, so a call now
- * fails with IllegalStateException ("No synchronous reply"), which becomes a 500. Do not call these
- * methods until the handler exists (Stage 2 steps B3 and B4).
+ * Synchronous questions answered by the practice module (practice/CONTRACT.md section 2.1, brief
+ * T2).
  */
 @Component
 public class PracticeEvents {
@@ -21,50 +19,128 @@ public class PracticeEvents {
         this.events = events;
     }
 
-    /** Number of distinct eligible questions for the topics (contract section 2.2). */
-    public long countAvailable(String category, Set<UUID> topicIds) {
-        return events.request(reply -> new AvailableCountRequested(category, topicIds, reply));
-    }
-
     /**
-     * Deterministic selection of up to {@code limit} questions (contract section 7.2, D9). The
-     * request id fixes the order, so the same request always gets the same questions. Throws
-     * BusinessException (NO_ELIGIBLE_QUESTIONS or INSUFFICIENT_QUESTIONS) when there are too few,
-     * and never returns a partial selection.
+     * Loads and validates every published source needed to seal one attempt. Must run inside the
+     * caller's transaction: source rows stay FOR SHARE locked until the caller commits.
+     *
+     * @throws com.masterenglish.api.common.error.BusinessException RESOURCE_NOT_FOUND (set or topic
+     *     not visible), NO_ELIGIBLE_QUESTIONS, INSUFFICIENT_QUESTIONS (requestedCount,
+     *     availableCount)
      */
-    public List<SelectedQuestion> selectQuestions(
-            UUID requestId, String category, Set<UUID> topicIds, int limit) {
-        return events.request(
-                reply -> new SelectionRequested(requestId, category, topicIds, limit, reply));
+    public SealSource prepareSeal(UUID requestId, SealRequest request) {
+        return events.request(reply -> new SealRequested(requestId, request, reply));
     }
 
-    public record AvailableCountRequested(
-            String category, Set<UUID> topicIds, EventReply<Long> reply) {}
+    public record SealRequested(
+            UUID requestId, SealRequest request, EventReply<SealSource> reply) {}
 
-    public record SelectionRequested(
-            UUID requestId,
+    public sealed interface SealRequest permits PracticeSetSeal, TopicSeal {}
+
+    public record PracticeSetSeal(UUID practiceSetId) implements SealRequest {}
+
+    /** GRAMMAR_TOPIC (one topic) or MIXED_GRAMMAR (2..10 topics); questionCount 1..100. */
+    public record TopicSeal(List<UUID> topicIds, int questionCount) implements SealRequest {
+        public TopicSeal {
+            topicIds = List.copyOf(topicIds);
+        }
+    }
+
+    /** Ordered, validated sources. PRIVATE parts are marked; never expose this type over HTTP. */
+    public record SealSource(
+            UUID practiceSetId,
+            UUID sourceRevisionId,
             String category,
-            Set<UUID> topicIds,
-            int limit,
-            EventReply<List<SelectedQuestion>> reply) {}
+            Integer partNumber,
+            Integer timeLimitSeconds,
+            List<SealGroup> groups,
+            List<SealQuestion> questions) {
+        public SealSource {
+            groups = List.copyOf(groups);
+            questions = List.copyOf(questions);
+        }
+    }
 
     /**
-     * One question as pinned to a revision. {@code correctOptionId} is for server-side snapshot
-     * writing only and must never reach a learner-facing response.
+     * One grouped stimulus unit (TOEIC Parts 3, 4, 6, 7). {@code materials} contains both
+     * BEFORE_SUBMIT and AFTER_SUBMIT (PRIVATE) materials.
      */
-    public record SelectedQuestion(
+    public record SealGroup(
+            UUID groupId,
+            UUID sourceRevisionId,
+            int ordinal,
+            Integer partNumber,
+            String groupType,
+            String title,
+            int expectedQuestionCount,
+            Integer speakerCount,
+            Map<String, Integer> blankDisplayNumbers,
+            List<SealMaterial> materials) {
+        public SealGroup {
+            blankDisplayNumbers = Map.copyOf(blankDisplayNumbers);
+            materials = List.copyOf(materials);
+        }
+    }
+
+    /**
+     * One material attached to a group or question. {@code bodyJson} is the MaterialV1 "body"
+     * object (docs/m05/02 section 3) as raw JSON text. Materials with {@code visibility =
+     * AFTER_SUBMIT} are PRIVATE.
+     */
+    public record SealMaterial(
+            String materialKey,
+            String materialType,
+            String visibility,
+            int position,
+            UUID mediaAssetId,
+            String bodyJson) {}
+
+    /**
+     * One sealed question source. PRIVATE fields: {@code correctSourceOptionId}, {@code
+     * explanation}, {@code evidence}, {@code promptTranscript}, and {@code options[].body} when
+     * {@code optionDisplay = LABEL_ONLY}.
+     */
+    public record SealQuestion(
             UUID questionId,
             UUID sourceRevisionId,
-            Set<UUID> topicIds,
-            UUID attributedTopicId,
+            int displayNumber,
+            UUID groupId,
+            Integer groupPosition,
+            String category,
+            Integer partNumber,
             String questionTypeCode,
             String practiceMode,
-            int schemaVersion,
-            String gradingPolicyVersion,
+            String questionKind,
+            String optionOrder,
+            String optionDisplay,
+            String blankKey,
             String prompt,
+            String insertSentence,
+            List<SealRef> refs,
+            List<SealMaterial> materials,
+            List<SealOption> options,
+            UUID correctSourceOptionId,
             String explanation,
-            List<SelectedOption> options,
-            UUID correctOptionId) {}
+            List<SealRef> evidence,
+            SealSpoken promptTranscript,
+            UUID attributedTopicId,
+            Set<UUID> topicIds,
+            Set<UUID> wordSenseIds) {
+        public SealQuestion {
+            refs = List.copyOf(refs);
+            materials = List.copyOf(materials);
+            options = List.copyOf(options);
+            evidence = List.copyOf(evidence);
+            topicIds = Set.copyOf(topicIds);
+            wordSenseIds = Set.copyOf(wordSenseIds);
+        }
+    }
 
-    public record SelectedOption(UUID optionId, int position, String body) {}
+    /** {@code body} is PRIVATE when the owning question has {@code optionDisplay = LABEL_ONLY}. */
+    public record SealOption(
+            UUID sourceOptionId, int position, String label, String body, String speaker) {}
+
+    public record SealRef(String materialKey, String anchor) {}
+
+    /** PRIVATE spoken prompt transcript (TOEIC Part 2 only). */
+    public record SealSpoken(String speaker, String text) {}
 }
