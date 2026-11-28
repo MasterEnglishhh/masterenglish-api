@@ -37,7 +37,7 @@ class PracticeV13ToV15UpgradeTests {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
-                .target("13")
+                .target("17")
                 .load()
                 .migrate();
         try (Connection c = connect()) {
@@ -46,7 +46,7 @@ class PracticeV13ToV15UpgradeTests {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
-                .target("15")
+                .target("19")
                 .load()
                 .migrate();
     }
@@ -201,7 +201,7 @@ class PracticeV13ToV15UpgradeTests {
         };
         try (Connection c = connect()) {
             var before = xmins(c, queries);
-            execute(c, resource("db/migration/V15__practice_backfill_v13_attempts.sql"));
+            execute(c, resource("db/migration/V19__practice_backfill_v13_attempts.sql"));
             assertThat(xmins(c, queries)).isEqualTo(before);
         }
     }

@@ -305,6 +305,13 @@ class AutosaveTests {
     }
 
     @Test
+    void shortUuidIdempotencyKey400() throws Exception {
+        putAnswer(UUID.randomUUID(), UUID.randomUUID(), "1-1-1-1-1", null, 0)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
     void isCorrectStaysNull() throws Exception {
         JsonNode attempt = startS01();
         UUID attemptId = UUID.fromString(attempt.path("id").asText());
@@ -513,5 +520,23 @@ class AutosaveTests {
     private static String saveBody(UUID selectedOptionId, int expectedVersion) {
         String opt = selectedOptionId == null ? "null" : "\"" + selectedOptionId + "\"";
         return "{\"selectedOptionId\":" + opt + ",\"expectedVersion\":" + expectedVersion + "}";
+    }
+
+    @Test
+    void missingSelectedOptionIdKeyIsRejected() throws Exception {
+        JsonNode attempt = startS01();
+        UUID attemptId = UUID.fromString(attempt.path("id").asText());
+        UUID snapshotId =
+                UUID.fromString(attempt.path("questions").get(0).path("snapshotId").asText());
+
+        mockMvc.perform(
+                        put("/api/v1/attempts/{a}/answers/{s}", attemptId, snapshotId)
+                                .with(user(learner))
+                                .with(csrf())
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"expectedVersion\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 }

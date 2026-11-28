@@ -189,4 +189,71 @@ class LayerArchitectureTests {
                         "com\\.masterenglish\\.api\\.common\\.events\\.PracticeEvents\\$Seal.*")
                 .check(MODULES);
     }
+
+    @Test
+    void eventContractsCarryOnlyPlainTypes() {
+        noClasses()
+                .that()
+                .resideInAPackage("..common.events..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("..modules..", "jakarta.persistence..")
+                .check(IMPORTER.importPackages("com.masterenglish.api"));
+    }
+
+    @Test
+    void onlyResultsCreatesAttemptSubmitted() {
+        noClasses()
+                .that()
+                .resideOutsideOfPackages("..modules.results..", "..common.events..")
+                .should()
+                .callConstructor(
+                        com.masterenglish.api.common.events.ResultsEvents.AttemptSubmitted.class,
+                        java.util.UUID.class,
+                        java.util.UUID.class,
+                        java.util.UUID.class,
+                        String.class,
+                        String.class,
+                        String.class,
+                        java.time.Instant.class,
+                        java.time.Instant.class,
+                        java.util.List.class)
+                .check(IMPORTER.importPackages("com.masterenglish.api"));
+    }
+
+    @Test
+    void moduleListenersLiveInServiceImplAndTakeEventContracts() {
+        com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods()
+                .that()
+                .areAnnotatedWith(
+                        org.springframework.modulith.events.ApplicationModuleListener.class)
+                .should()
+                .beDeclaredInClassesThat()
+                .resideInAPackage("..modules.*.service.impl..")
+                .andShould(takeOneEventContract())
+                .check(MODULES);
+    }
+
+    private static com.tngtech.archunit.lang.ArchCondition<
+                    com.tngtech.archunit.core.domain.JavaMethod>
+            takeOneEventContract() {
+        return new com.tngtech.archunit.lang.ArchCondition<>(
+                "take a single parameter from common.events") {
+            @Override
+            public void check(
+                    com.tngtech.archunit.core.domain.JavaMethod method,
+                    com.tngtech.archunit.lang.ConditionEvents events) {
+                var parameters = method.getRawParameterTypes();
+                boolean valid =
+                        parameters.size() == 1
+                                && parameters
+                                        .get(0)
+                                        .getPackageName()
+                                        .startsWith("com.masterenglish.api.common.events");
+                events.add(
+                        new com.tngtech.archunit.lang.SimpleConditionEvent(
+                                method, valid, method.getFullName()));
+            }
+        };
+    }
 }

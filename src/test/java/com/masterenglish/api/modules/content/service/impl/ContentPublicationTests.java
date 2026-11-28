@@ -14,6 +14,7 @@ import com.masterenglish.api.modules.content.entity.ContentRevision;
 import com.masterenglish.api.modules.content.repository.ContentSourceLinkRepository;
 import com.masterenglish.api.modules.content.repository.ContentSourceRepository;
 import com.masterenglish.api.modules.content.repository.RevisionDependencyRepository;
+import com.masterenglish.api.modules.content.repository.RevisionMediaRefRepository;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -28,33 +29,33 @@ class ContentPublicationTests {
                         mock(ContentSourceLinkRepository.class),
                         mock(ContentSourceRepository.class),
                         mock(RevisionDependencyRepository.class),
+                        mock(RevisionMediaRefRepository.class),
                         events,
                         new ObjectMapper());
 
-        // QUESTION is validated now (practice module); these types still have no validator.
-        for (String type : new String[] {"QUESTION_GROUP", "PRACTICE_SET"}) {
-            UUID itemId = UUID.randomUUID();
-            ContentItem item = new ContentItem(itemId, type, UUID.randomUUID(), null, null);
-            ContentRevision revision =
-                    new ContentRevision(
-                            UUID.randomUUID(),
-                            itemId,
-                            1,
-                            (short) 1,
-                            "{}",
-                            "DRAFT",
-                            null,
-                            UUID.randomUUID());
+        // All 7 schema content types (WORD, DECK, GRAMMAR_TOPIC, GRAMMAR_LESSON, QUESTION,
+        // QUESTION_GROUP, PRACTICE_SET) have registered validators; unvalidated types still fail
+        // fast with 400 before calling ContentEvents.validateSnapshot.
+        String type = "UNSUPPORTED_TYPE";
+        UUID itemId = UUID.randomUUID();
+        ContentItem item = new ContentItem(itemId, type, UUID.randomUUID(), null, null);
+        ContentRevision revision =
+                new ContentRevision(
+                        UUID.randomUUID(),
+                        itemId,
+                        1,
+                        (short) 1,
+                        "{}",
+                        "DRAFT",
+                        null,
+                        UUID.randomUUID());
 
-            assertThatThrownBy(() -> publication.prepare(item, revision))
-                    .as("type %s", type)
-                    .isInstanceOfSatisfying(
-                            BusinessException.class,
-                            ex ->
-                                    assertThat(ex.getErrorCode())
-                                            .isEqualTo(ErrorCode.VALIDATION_ERROR))
-                    .hasMessage("Unsupported content type: " + type);
-        }
+        assertThatThrownBy(() -> publication.prepare(item, revision))
+                .as("type %s", type)
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR))
+                .hasMessage("Unsupported content type: " + type);
         verifyNoInteractions(events);
     }
 }

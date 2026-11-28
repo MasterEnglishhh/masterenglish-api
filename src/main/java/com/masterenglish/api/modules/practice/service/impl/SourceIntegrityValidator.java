@@ -19,11 +19,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.stereotype.Component;
 
 /**
  * Pure fail-fast integrity validator for source units before sealing (brief T2 §3.M5, docs/m05/02
  * §4: V-01..V-05, V-09, V-10, V-14..V-17).
  */
+@Component
 final class SourceIntegrityValidator {
 
     static final long MAX_AUDIO_BYTES = 20_971_520L;
@@ -66,6 +68,10 @@ final class SourceIntegrityValidator {
         boolean hasTranscript = false;
 
         if (group != null) {
+            // attempt_group_snapshots_c5 can only store TOEIC groups.
+            if (!"TOEIC".equals(group.category())) {
+                violations.add("V-14");
+            }
             for (RawMaterial m : group.materials()) {
                 MaterialInfo info =
                         inspectMaterial(m, media, violations, groupBlankKeys, p3Speakers);
@@ -84,6 +90,10 @@ final class SourceIntegrityValidator {
             List<String> ignoredBlanks = new ArrayList<>();
             Set<String> ignoredSpeakers = new HashSet<>();
             for (RawMaterial m : q.materials()) {
+                // Question snapshots have no private slot, so these would vanish from results.
+                if ("AFTER_SUBMIT".equals(m.visibility())) {
+                    violations.add("V-14");
+                }
                 MaterialInfo info =
                         inspectMaterial(m, media, violations, ignoredBlanks, ignoredSpeakers);
                 availableMaterials.put(m.materialKey(), info);
@@ -91,6 +101,95 @@ final class SourceIntegrityValidator {
             validateQuestionRules(q, groupPartNumber, media, availableMaterials, violations);
         }
 
+        return List.copyOf(violations);
+    }
+
+    /** Validates a QUESTION_GROUP revision's category/part/material rules prior to publication. */
+    List<String> validateGroupMaterialsOnly(RawGroup group, Map<UUID, MediaDescriptor> media) {
+        Set<String> violations = new LinkedHashSet<>();
+        List<String> blankKeys = new ArrayList<>();
+        Set<String> p3Speakers = new HashSet<>();
+        boolean hasTranscript = false;
+        long audioCount = 0;
+
+        for (RawMaterial m : group.materials()) {
+            inspectMaterial(m, media, violations, blankKeys, p3Speakers);
+            if ("TRANSCRIPT".equals(m.materialType())) {
+                hasTranscript = true;
+            }
+            if ("AUDIO".equals(m.materialType())) {
+                audioCount++;
+            }
+        }
+        if ("TOEIC".equals(group.category())) {
+            int part = group.partNumber() != null ? group.partNumber() : -1;
+            switch (part) {
+                case 3 -> {
+                    if (audioCount != 1) {
+                        violations.add("V-14");
+                    }
+                    if (!hasTranscript || (p3Speakers.size() != 2 && p3Speakers.size() != 3)) {
+                        violations.add("V-09");
+                    }
+                }
+                case 4 -> {
+                    if (audioCount != 1) {
+                        violations.add("V-14");
+                    }
+                }
+                case 6 -> {
+                    if (audioCount != 0) {
+                        violations.add("V-14");
+                    }
+                    if (blankKeys.size() != 4 || !new HashSet<>(blankKeys).equals(P6_BLANKS)) {
+                        violations.add("V-03");
+                    }
+                }
+                case 7 -> {
+                    if (audioCount != 0) {
+                        violations.add("V-14");
+                    }
+                }
+                default -> violations.add("V-14");
+            }
+        }
+        return List.copyOf(violations);
+    }
+
+    /**
+     * Validates a single question against its own materials and (if grouped) parent group's
+     * materials during CMS publication, before sibling questions are all published.
+     */
+    List<String> validateQuestionForPublication(
+            RawGroup group, RawQuestion q, Map<UUID, MediaDescriptor> media) {
+        Set<String> violations = new LinkedHashSet<>();
+        Map<String, MaterialInfo> availableMaterials = new HashMap<>();
+        List<String> groupBlankKeys = new ArrayList<>();
+        Set<String> ignoredSpeakers = new HashSet<>();
+
+        if (group != null) {
+            for (RawMaterial m : group.materials()) {
+                MaterialInfo info =
+                        inspectMaterial(m, media, violations, groupBlankKeys, ignoredSpeakers);
+                availableMaterials.put(m.materialKey(), info);
+            }
+            if (Objects.equals(group.partNumber(), 6)
+                    && (q.blankKey() == null || !groupBlankKeys.contains(q.blankKey()))) {
+                violations.add("V-03");
+            }
+        }
+
+        List<String> ignoredBlanks = new ArrayList<>();
+        for (RawMaterial m : q.materials()) {
+            if ("AFTER_SUBMIT".equals(m.visibility())) {
+                violations.add("V-14");
+            }
+            MaterialInfo info =
+                    inspectMaterial(m, media, violations, ignoredBlanks, ignoredSpeakers);
+            availableMaterials.put(m.materialKey(), info);
+        }
+        Integer groupPart = group != null ? group.partNumber() : null;
+        validateQuestionRules(q, groupPart, media, availableMaterials, violations);
         return List.copyOf(violations);
     }
 
@@ -322,9 +421,25 @@ final class SourceIntegrityValidator {
         long qImageCount =
                 q.materials().stream().filter(m -> "IMAGE".equals(m.materialType())).count();
 
+        int toeicPart =
+                "TOEIC".equals(q.category()) && q.partNumber() != null ? q.partNumber() : -1;
+        boolean promptRequired =
+                switch (q.category()) {
+                    case "TOEIC" ->
+                            toeicPart == 3 || toeicPart == 4 || toeicPart == 5 || toeicPart == 7;
+                    case "VOCABULARY" -> !"LISTEN_AND_CHOOSE".equals(q.practiceMode());
+                    default -> true;
+                };
+        if (promptRequired && isBlank(q.prompt())) {
+            violations.add("V-13");
+        }
+
         if ("TOEIC".equals(q.category())) {
-            int part = q.partNumber() != null ? q.partNumber() : -1;
+            int part = toeicPart;
             if (inGroup && !Objects.equals(groupPartNumber, q.partNumber())) {
+                violations.add("V-14");
+            }
+            if (part >= 3 && part <= 7 && q.options().size() != 4) {
                 violations.add("V-14");
             }
             switch (part) {
@@ -366,12 +481,17 @@ final class SourceIntegrityValidator {
                 }
                 default -> violations.add("V-14");
             }
-        } else if ("VOCABULARY".equals(q.category())) {
-            if (qAudioCount > 0 && !"LISTEN_AND_CHOOSE".equals(q.practiceMode())) {
+        } else {
+            if (q.options().size() < 2) {
                 violations.add("V-14");
             }
-        } else if (qAudioCount > 0) {
-            violations.add("V-14");
+            if ("VOCABULARY".equals(q.category())) {
+                if (qAudioCount > 0 && !"LISTEN_AND_CHOOSE".equals(q.practiceMode())) {
+                    violations.add("V-14");
+                }
+            } else if (qAudioCount > 0) {
+                violations.add("V-14");
+            }
         }
 
         // V-05: refs & evidence resolve

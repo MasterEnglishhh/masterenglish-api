@@ -492,7 +492,7 @@ final class SnapshotBuilder {
                             m.materialType(),
                             m.position(),
                             mediaUrl,
-                            readTree(mapper, m.bodyJson())));
+                            ActiveAttemptMapper.toBody(mapper, readTree(mapper, m.bodyJson()))));
         }
         return out;
     }

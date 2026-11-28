@@ -13,8 +13,12 @@ import com.masterenglish.api.common.events.PracticeEvents.SealQuestion;
 import com.masterenglish.api.common.events.PracticeEvents.SealSource;
 import com.masterenglish.api.common.events.PracticeEvents.TopicSeal;
 import com.masterenglish.api.infrastructure.runner.LocalM05SeedRunner;
+import com.masterenglish.api.modules.practice.repository.PracticeSetRepository;
+import com.masterenglish.api.modules.practice.repository.QuestionRepository;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -52,6 +57,8 @@ class PrepareSealTests {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PracticeEvents practiceEvents;
     @Autowired private TransactionTemplate txTemplate;
+    @Autowired private PracticeSetRepository catalog;
+    @Autowired private QuestionRepository questionRepository;
 
     @BeforeEach
     void seed() {
@@ -403,7 +410,9 @@ class PrepareSealTests {
     }
 
     @Test
-    void fixedSetWithGenericVocabularyGroupSeals() {
+    void fixedSetWithNonToeicGroupIsRejectedAndHidden() {
+        // attempt_group_snapshots_c5 only stores TOEIC groups, so such a set must not reach
+        // results.
         UUID groupId = UUID.randomUUID();
         UUID questionId = UUID.randomUUID();
         insertPublishedVocabularyGroup(groupId, questionId, WS01);
@@ -416,23 +425,227 @@ class PrepareSealTests {
                 setId,
                 groupId);
         try {
-            SealSource source =
-                    txTemplate.execute(
-                            s ->
-                                    practiceEvents.prepareSeal(
-                                            UUID.randomUUID(), new PracticeSetSeal(setId)));
-            assertThat(source.groups()).hasSize(1);
-            SealGroup group = source.groups().get(0);
-            assertThat(group.groupId()).isEqualTo(groupId);
-            assertThat(group.groupType()).isEqualTo("GENERAL");
-            assertThat(group.partNumber()).isNull();
-            assertThat(source.questions()).hasSize(1);
-            assertThat(source.questions().get(0).groupId()).isEqualTo(groupId);
+            assertSealFails(setId, ErrorCode.NO_ELIGIBLE_QUESTIONS);
+            assertThat(catalog.findVisibleById(setId)).isEmpty();
         } finally {
             archiveContentItem(setId);
             archiveContentItem(questionId);
             archiveContentItem(groupId);
         }
+    }
+
+    @Test
+    void fixedToeicSetRejectsQuestionOfAnotherCategory() {
+        UUID grammarQuestion =
+                jdbc.queryForObject(
+                        "SELECT id FROM questions WHERE category = 'GRAMMAR' ORDER BY id LIMIT 1",
+                        UUID.class);
+        UUID setId =
+                insertPublishedPracticeSet("TOEIC", "Mixed category", "FIXED", "{}", null, null);
+        jdbc.update(
+                "INSERT INTO set_items (id, set_id, position, question_id) VALUES (?, ?, 1, ?)",
+                UUID.randomUUID(),
+                setId,
+                grammarQuestion);
+        try {
+            assertSealFails(setId, ErrorCode.NO_ELIGIBLE_QUESTIONS);
+            assertThat(catalog.findVisibleById(setId)).isEmpty();
+            assertThat(
+                            catalog.findCatalogPage(
+                                            null, "ANY", null, null, null, PageRequest.of(0, 100))
+                                    .getContent())
+                    .noneMatch(r -> r.getId().equals(setId));
+        } finally {
+            archiveContentItem(setId);
+        }
+    }
+
+    @Test
+    void dynamicMixedGrammarBackfillsBrokenQuestionWithUpdatedAttribution() {
+        UUID t02 = UUID.randomUUID();
+        UUID qExtra1 = UUID.randomUUID();
+        UUID qExtra2 = UUID.randomUUID();
+        insertPublishedGrammarTopic(t02);
+        insertPublishedGrammarQuestion(qExtra1, List.of(t02));
+        insertPublishedGrammarQuestion(qExtra2, List.of(T01, t02));
+
+        UUID broken =
+                jdbc.queryForObject(
+                        "SELECT q.id FROM questions q JOIN question_topics qt ON qt.question_id = q.id"
+                                + " WHERE qt.topic_id = ? AND q.category = 'GRAMMAR'"
+                                + " AND q.id NOT IN (?, ?) ORDER BY q.id LIMIT 1",
+                        UUID.class,
+                        T01,
+                        qExtra1,
+                        qExtra2);
+        UUID brokenCorrect =
+                jdbc.queryForObject(
+                        "SELECT id FROM question_options WHERE question_id = ? AND is_correct",
+                        UUID.class,
+                        broken);
+        jdbc.update("UPDATE question_options SET is_correct = FALSE WHERE id = ?", brokenCorrect);
+
+        try {
+            Set<UUID> allowedTopics = Set.of(T01, t02);
+            for (int i = 1; i <= 8; i++) {
+                UUID requestId = UUID.fromString(String.format("00000072-0000-4000-8000-%012d", i));
+                SealSource first =
+                        txTemplate.execute(
+                                s ->
+                                        practiceEvents.prepareSeal(
+                                                requestId, new TopicSeal(List.of(T01, t02), 4)));
+                SealSource second =
+                        txTemplate.execute(
+                                s ->
+                                        practiceEvents.prepareSeal(
+                                                requestId, new TopicSeal(List.of(T01, t02), 4)));
+
+                assertThat(first.questions())
+                        .hasSize(4)
+                        .noneMatch(q -> q.questionId().equals(broken))
+                        .allSatisfy(
+                                q -> {
+                                    assertThat(allowedTopics).contains(q.attributedTopicId());
+                                    assertThat(q.topicIds()).contains(q.attributedTopicId());
+                                });
+                assertThat(first.questions().stream().map(SealQuestion::questionId).toList())
+                        .isEqualTo(
+                                second.questions().stream().map(SealQuestion::questionId).toList());
+                assertThat(first.questions().stream().map(SealQuestion::attributedTopicId).toList())
+                        .isEqualTo(
+                                second.questions().stream()
+                                        .map(SealQuestion::attributedTopicId)
+                                        .toList());
+            }
+        } finally {
+            jdbc.update(
+                    "UPDATE question_options SET is_correct = TRUE WHERE id = ?", brokenCorrect);
+            archiveContentItem(qExtra1);
+            archiveContentItem(qExtra2);
+            archiveContentItem(t02);
+        }
+    }
+
+    @Test
+    void backfillStopsAtMaxRoundsWhenBankIsAllBroken() {
+        UUID topicId = UUID.randomUUID();
+        insertPublishedGrammarTopic(topicId);
+        List<UUID> brokenIds = new java.util.ArrayList<>();
+        for (int i = 0; i < 22; i++) {
+            UUID qId = UUID.randomUUID();
+            insertPublishedGrammarQuestionWithoutCorrect(qId, List.of(topicId));
+            brokenIds.add(qId);
+        }
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    txTemplate.execute(
+                                            s ->
+                                                    practiceEvents.prepareSeal(
+                                                            UUID.randomUUID(),
+                                                            new TopicSeal(List.of(topicId), 1))))
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e ->
+                                    assertThat(e.getErrorCode())
+                                            .isEqualTo(ErrorCode.NO_ELIGIBLE_QUESTIONS));
+        } finally {
+            brokenIds.forEach(this::archiveContentItem);
+            archiveContentItem(topicId);
+        }
+    }
+
+    @Test
+    void dynamicToeicReplacesBrokenUnit() {
+        List<UUID> part5 =
+                jdbc.queryForList(
+                        "SELECT id FROM questions WHERE category = 'TOEIC' AND part_number = 5"
+                                + " ORDER BY id",
+                        UUID.class);
+        UUID broken = part5.get(0);
+        UUID correct =
+                jdbc.queryForObject(
+                        "SELECT id FROM question_options WHERE question_id = ? AND is_correct",
+                        UUID.class,
+                        broken);
+        UUID setId =
+                insertPublishedPracticeSet(
+                        "TOEIC",
+                        "Dynamic P5 with one broken unit",
+                        "DYNAMIC",
+                        "{\"questionCount\":" + (part5.size() - 1) + ",\"partNumbers\":[5]}",
+                        null,
+                        null);
+        jdbc.update("UPDATE question_options SET is_correct = FALSE WHERE id = ?", correct);
+        try {
+            for (int i = 1; i <= 8; i++) {
+                UUID requestId = UUID.fromString(String.format("00000070-0000-4000-8000-%012d", i));
+                assertThat(seal(requestId, setId).questions())
+                        .hasSize(part5.size() - 1)
+                        .noneMatch(q -> q.questionId().equals(broken));
+            }
+        } finally {
+            jdbc.update("UPDATE question_options SET is_correct = TRUE WHERE id = ?", correct);
+            archiveContentItem(setId);
+        }
+    }
+
+    @Test
+    void dynamicToeicSkipsGroupWithMismatchedChildPart() {
+        UUID child =
+                jdbc.queryForObject(
+                        "SELECT id FROM questions WHERE group_id = ? ORDER BY group_position LIMIT 1",
+                        UUID.class,
+                        G01);
+        UUID setId =
+                insertPublishedPracticeSet(
+                        "TOEIC",
+                        "Dynamic P3/P4",
+                        "DYNAMIC",
+                        "{\"questionCount\":3,\"partNumbers\":[3,4]}",
+                        null,
+                        null);
+        jdbc.update("UPDATE questions SET part_number = 4 WHERE id = ?", child);
+        try {
+            for (int i = 1; i <= 4; i++) {
+                UUID requestId = UUID.fromString(String.format("00000071-0000-4000-8000-%012d", i));
+                SealSource source = seal(requestId, setId);
+                assertThat(source.groups()).noneMatch(g -> g.groupId().equals(G01));
+                assertThat(source.questions()).hasSize(3);
+            }
+        } finally {
+            jdbc.update("UPDATE questions SET part_number = 3 WHERE id = ?", child);
+            archiveContentItem(setId);
+        }
+    }
+
+    @Test
+    void exerciseCountMatchesSelectableQuestions() {
+        long before = questionRepository.countVisibleByTopicId(T01);
+        UUID groupId = UUID.randomUUID();
+        UUID questionId = UUID.randomUUID();
+        insertPublishedVocabularyGroup(groupId, questionId, WS01);
+        jdbc.update(
+                "INSERT INTO question_topics (question_id, topic_id) VALUES (?, ?)",
+                questionId,
+                T01);
+        try {
+            assertThat(questionRepository.countVisibleByTopicId(T01)).isEqualTo(before);
+        } finally {
+            archiveContentItem(questionId);
+            archiveContentItem(groupId);
+        }
+    }
+
+    private SealSource seal(UUID requestId, UUID setId) {
+        return txTemplate.execute(
+                s -> practiceEvents.prepareSeal(requestId, new PracticeSetSeal(setId)));
+    }
+
+    private void assertSealFails(UUID setId, ErrorCode code) {
+        assertThatThrownBy(() -> seal(UUID.randomUUID(), setId))
+                .isInstanceOfSatisfying(
+                        BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(code));
     }
 
     @Test
@@ -607,5 +820,64 @@ class PrepareSealTests {
         jdbc.update(
                 "UPDATE content_items SET is_archived = TRUE, archived_at = CURRENT_TIMESTAMP WHERE id = ?",
                 id);
+    }
+
+    private void insertPublishedGrammarTopic(UUID topicId) {
+        UUID revId = publishContentItem(topicId, "GRAMMAR_TOPIC");
+        jdbc.update(
+                "INSERT INTO grammar_topics (id, published_revision_id, slug, name, difficulty, sort_order)"
+                        + " VALUES (?, ?, ?, 'Dynamic Backfill Topic', 'BASIC', 999)",
+                topicId,
+                revId,
+                "backfill-" + topicId.toString().substring(0, 8));
+    }
+
+    private void insertPublishedGrammarQuestion(UUID questionId, List<UUID> topicIds) {
+        UUID revId = publishContentItem(questionId, "QUESTION");
+        jdbc.update(
+                "INSERT INTO questions (id, published_revision_id, category, practice_mode, difficulty,"
+                        + " prompt, explanation, option_order)"
+                        + " VALUES (?, ?, 'GRAMMAR', 'STANDARD', 'EASY', ?, 'Explanation.', 'FIXED')",
+                questionId,
+                revId,
+                "Backfill grammar prompt " + questionId);
+        jdbc.update(
+                "INSERT INTO question_options (id, question_id, position, body, is_correct)"
+                        + " VALUES (?, ?, 1, 'yes', TRUE), (?, ?, 2, 'no', FALSE)",
+                UUID.randomUUID(),
+                questionId,
+                UUID.randomUUID(),
+                questionId);
+        for (UUID topicId : new HashSet<>(topicIds)) {
+            jdbc.update(
+                    "INSERT INTO question_topics (question_id, topic_id) VALUES (?, ?)",
+                    questionId,
+                    topicId);
+        }
+    }
+
+    private void insertPublishedGrammarQuestionWithoutCorrect(
+            UUID questionId, List<UUID> topicIds) {
+        UUID revId = publishContentItem(questionId, "QUESTION");
+        jdbc.update(
+                "INSERT INTO questions (id, published_revision_id, category, practice_mode, difficulty,"
+                        + " prompt, explanation, option_order)"
+                        + " VALUES (?, ?, 'GRAMMAR', 'STANDARD', 'EASY', ?, 'Explanation.', 'FIXED')",
+                questionId,
+                revId,
+                "Broken grammar prompt " + questionId);
+        jdbc.update(
+                "INSERT INTO question_options (id, question_id, position, body, is_correct)"
+                        + " VALUES (?, ?, 1, 'a', FALSE), (?, ?, 2, 'b', FALSE)",
+                UUID.randomUUID(),
+                questionId,
+                UUID.randomUUID(),
+                questionId);
+        for (UUID topicId : new HashSet<>(topicIds)) {
+            jdbc.update(
+                    "INSERT INTO question_topics (question_id, topic_id) VALUES (?, ?)",
+                    questionId,
+                    topicId);
+        }
     }
 }

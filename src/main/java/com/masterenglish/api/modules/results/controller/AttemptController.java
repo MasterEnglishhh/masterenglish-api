@@ -1,5 +1,7 @@
 package com.masterenglish.api.modules.results.controller;
 
+import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.pagination.PageRequestUtils;
 import com.masterenglish.api.common.security.AuthenticatedUser;
 import com.masterenglish.api.common.security.CurrentUser;
 import com.masterenglish.api.modules.results.dto.request.SaveAnswerRequest;
@@ -7,6 +9,7 @@ import com.masterenglish.api.modules.results.dto.request.StartAttemptRequest;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptResultResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptSubmitResponse;
+import com.masterenglish.api.modules.results.dto.response.AttemptSummaryResponse;
 import com.masterenglish.api.modules.results.dto.response.SaveAnswerResponse;
 import com.masterenglish.api.modules.results.service.AttemptService;
 import com.masterenglish.api.modules.results.service.StartResult;
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -35,6 +39,18 @@ public class AttemptController {
 
     public AttemptController(AttemptService attempts) {
         this.attempts = attempts;
+    }
+
+    @GetMapping
+    public PageResponse<AttemptSummaryResponse> list(
+            @CurrentUser AuthenticatedUser currentUser,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String sourceType,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return attempts.listAttempts(
+                currentUser.getId(), status, sourceType, category, PageRequestUtils.of(page, size));
     }
 
     @PostMapping

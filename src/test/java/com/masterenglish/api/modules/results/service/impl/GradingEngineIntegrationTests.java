@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.results.service.impl;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.events.ResultsEvents.AttemptSubmitted;
@@ -19,6 +20,7 @@ import com.masterenglish.api.modules.results.service.StartResult;
 import com.masterenglish.api.modules.results.service.SubmitReason;
 import java.sql.Connection;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -26,6 +28,7 @@ import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -71,6 +74,19 @@ class GradingEngineIntegrationTests {
                 "engine-" + userId.toString().substring(0, 8) + "@example.com",
                 "$2a$12$e8YkC6XQ8XbY0u9VqT6eIeaFmP/2eZ.z1c8yU2MvX3mN.rLw5QkOe");
         jdbc.update("INSERT INTO user_roles(user_id, role_id) VALUES (?, 1)", userId);
+    }
+
+    @AfterEach
+    void waitForEventPublications() {
+        await().atMost(Duration.ofSeconds(10))
+                .until(
+                        () ->
+                                jdbc.queryForObject(
+                                                "SELECT count(*) FROM event_publication WHERE"
+                                                        + " completion_date IS NULL AND status <>"
+                                                        + " 'FAILED'",
+                                                Integer.class)
+                                        == 0);
     }
 
     @Test
@@ -159,7 +175,7 @@ class GradingEngineIntegrationTests {
         Flyway.configure()
                 .dataSource(ds)
                 .locations("classpath:db/migration")
-                .target("13")
+                .target("17")
                 .load()
                 .migrate();
         try (Connection c = ds.getConnection();
@@ -168,12 +184,7 @@ class GradingEngineIntegrationTests {
                     new ClassPathResource("db/m05-upgrade/v13_grammar_fixture.sql")
                             .getContentAsString(UTF_8));
         }
-        Flyway.configure()
-                .dataSource(ds)
-                .locations("classpath:db/migration")
-                .target("17")
-                .load()
-                .migrate();
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
 
         try {
             UUID legacyAttemptId = UUID.fromString("e5200000-0040-4000-8000-000000000002");

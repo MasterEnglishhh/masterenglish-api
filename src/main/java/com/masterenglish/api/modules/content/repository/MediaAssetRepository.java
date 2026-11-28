@@ -4,6 +4,7 @@ import com.masterenglish.api.modules.content.entity.MediaAsset;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -13,4 +14,19 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
     long sumReadyBytes();
 
     long countByStatus(String status);
+
+    @Query(
+            value =
+                    """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM revision_media_refs rmr
+                        JOIN content_revisions cr ON cr.id = rmr.revision_id
+                        JOIN content_items ci ON ci.id = cr.content_item_id
+                        WHERE rmr.media_id = :mediaId
+                          AND ci.access_revoked_at IS NOT NULL
+                    )
+                    """,
+            nativeQuery = true)
+    boolean isMediaAccessRevoked(@Param("mediaId") UUID mediaId);
 }

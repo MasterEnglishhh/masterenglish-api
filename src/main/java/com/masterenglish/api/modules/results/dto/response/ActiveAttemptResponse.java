@@ -1,6 +1,5 @@
 package com.masterenglish.api.modules.results.dto.response;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +36,8 @@ public record ActiveAttemptResponse(
             String materialType,
             int position,
             String mediaUrl,
-            JsonNode body) {}
+            // Plain map: the web layer uses Jackson 3 and cannot serialize a Jackson 2 tree.
+            Map<String, Object> body) {}
 
     public record QuestionResponse(
             UUID snapshotId,

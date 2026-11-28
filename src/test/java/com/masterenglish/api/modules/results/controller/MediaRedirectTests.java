@@ -1,6 +1,8 @@
 package com.masterenglish.api.modules.results.controller;
 
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -161,6 +163,37 @@ class MediaRedirectTests {
                                     .with(user(nestedLearner)))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+        }
+
+        @Test
+        void revokedContentReturns503WithoutSigning() throws Exception {
+            when(storage.bucket()).thenReturn(SEED_BUCKET);
+            UUID attemptId = startS01(nestedMvc, nestedLearner, mapper);
+            UUID revokedItemId =
+                    nestedJdbc.queryForObject(
+                            "SELECT cr.content_item_id FROM revision_media_refs rmr"
+                                    + " JOIN content_revisions cr ON cr.id = rmr.revision_id"
+                                    + " WHERE rmr.media_id = ? LIMIT 1",
+                            UUID.class,
+                            M1);
+            nestedJdbc.update(
+                    "UPDATE content_items SET access_revoked_at = CURRENT_TIMESTAMP,"
+                            + " access_revoke_reason = 'Revoked for audit test' WHERE id = ?",
+                    revokedItemId);
+            try {
+                nestedMvc
+                        .perform(
+                                get("/api/v1/attempts/{id}/media/{m}", attemptId, M1)
+                                        .with(user(nestedLearner)))
+                        .andExpect(status().isServiceUnavailable())
+                        .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+                verify(storage, never()).signGet(anyString());
+            } finally {
+                nestedJdbc.update(
+                        "UPDATE content_items SET access_revoked_at = NULL,"
+                                + " access_revoke_reason = NULL WHERE id = ?",
+                        revokedItemId);
+            }
         }
     }
 

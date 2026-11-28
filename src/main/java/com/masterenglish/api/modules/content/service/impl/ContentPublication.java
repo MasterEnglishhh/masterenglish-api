@@ -5,14 +5,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
+import com.masterenglish.api.common.events.ContentEvents.DeckFirstPublished;
 import com.masterenglish.api.common.events.ContentEvents.RevisionPublished;
 import com.masterenglish.api.modules.content.entity.ContentItem;
 import com.masterenglish.api.modules.content.entity.ContentRevision;
 import com.masterenglish.api.modules.content.entity.ContentSource;
 import com.masterenglish.api.modules.content.entity.RevisionDependency;
+import com.masterenglish.api.modules.content.entity.RevisionMediaRef;
 import com.masterenglish.api.modules.content.repository.ContentSourceLinkRepository;
 import com.masterenglish.api.modules.content.repository.ContentSourceRepository;
 import com.masterenglish.api.modules.content.repository.RevisionDependencyRepository;
+import com.masterenglish.api.modules.content.repository.RevisionMediaRefRepository;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -22,12 +26,20 @@ class ContentPublication {
     // Types with a snapshot validator registered in another module. Add a type here when its module
     // starts validating, so publication of unvalidated types fails with 400 instead of 500.
     private static final Set<String> VALIDATED_TYPES =
-            Set.of("WORD", "DECK", "GRAMMAR_TOPIC", "GRAMMAR_LESSON", "QUESTION");
+            Set.of(
+                    "WORD",
+                    "DECK",
+                    "GRAMMAR_TOPIC",
+                    "GRAMMAR_LESSON",
+                    "QUESTION",
+                    "QUESTION_GROUP",
+                    "PRACTICE_SET");
 
     private final ContentSnapshots snapshots;
     private final ContentSourceLinkRepository sourceLinks;
     private final ContentSourceRepository sources;
     private final RevisionDependencyRepository dependencies;
+    private final RevisionMediaRefRepository mediaRefs;
     private final ContentEvents contentEvents;
     private final ObjectMapper mapper;
 
@@ -36,12 +48,14 @@ class ContentPublication {
             ContentSourceLinkRepository sourceLinks,
             ContentSourceRepository sources,
             RevisionDependencyRepository dependencies,
+            RevisionMediaRefRepository mediaRefs,
             ContentEvents contentEvents,
             ObjectMapper mapper) {
         this.snapshots = snapshots;
         this.sourceLinks = sourceLinks;
         this.sources = sources;
         this.dependencies = dependencies;
+        this.mediaRefs = mediaRefs;
         this.contentEvents = contentEvents;
         this.mapper = mapper;
     }
@@ -62,15 +76,57 @@ class ContentPublication {
         if ("GRAMMAR_LESSON".equals(type)) {
             recordLessonDependency(revision.getId(), data);
         }
+        if ("QUESTION".equals(type) || "QUESTION_GROUP".equals(type)) {
+            recordMediaRefs(revision.getId(), data.path("materials"));
+        }
     }
 
-    void revisionPublished(ContentItem item, ContentRevision revision) {
+    private void recordMediaRefs(UUID revisionId, JsonNode materials) {
+        if (!materials.isArray()) {
+            return;
+        }
+        Set<RevisionMediaRef.RevisionMediaRefId> seen = new LinkedHashSet<>();
+        for (JsonNode material : materials) {
+            JsonNode mediaNode = material.path("media_asset_id");
+            if (!mediaNode.isTextual() || mediaNode.asText().isBlank()) {
+                continue;
+            }
+            UUID mediaId = UUID.fromString(mediaNode.asText());
+            String materialType = material.path("material_type").asText("");
+            String visibility = material.path("visibility").asText("");
+            String usageRole =
+                    "TRANSCRIPT".equals(materialType)
+                            ? "TRANSCRIPT"
+                            : ("AFTER_SUBMIT".equals(visibility) ? "EXPLANATION" : "STIMULUS");
+            var refId = new RevisionMediaRef.RevisionMediaRefId(revisionId, mediaId, usageRole);
+            if (seen.add(refId)) {
+                mediaRefs.save(new RevisionMediaRef(revisionId, mediaId, usageRole));
+            }
+        }
+    }
+
+    void revisionPublished(
+            ContentItem item, ContentRevision revision, boolean firstManualPublication) {
         contentEvents.revisionPublished(
                 new RevisionPublished(
                         item.getId(),
                         revision.getId(),
                         item.getContentType(),
                         revision.getSnapshot()));
+        if (firstManualPublication
+                && "DECK".equals(item.getContentType())
+                && item.allowsRevisionChanges()
+                && isManualNamespace(item.getImportNamespace())) {
+            JsonNode data = snapshots.data(revision.getSnapshot());
+            String title = data.path("title").asText("");
+            String level = data.hasNonNull("level") ? data.path("level").asText(null) : null;
+            contentEvents.deckFirstPublished(
+                    new DeckFirstPublished(item.getId(), revision.getId(), title, level));
+        }
+    }
+
+    private static boolean isManualNamespace(String importNamespace) {
+        return importNamespace == null || "admin".equals(importNamespace);
     }
 
     private void recordDeckDependencies(UUID revisionId, JsonNode members) {

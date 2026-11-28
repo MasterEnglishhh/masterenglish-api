@@ -130,7 +130,13 @@ class SubmitTests {
         List<String> sqls = SqlRecorder.snapshot();
         SqlRecorder.disable();
 
-        assertThat(sqls).hasSize(3);
+        // 3 grading statements (T4) plus the publication row for the T5 listener (T5 §7.2).
+        assertThat(sqls).hasSize(4);
+        assertThat(sqls)
+                .filteredOn(sql -> sql.toLowerCase().contains("event_publication"))
+                .singleElement()
+                .asString()
+                .startsWithIgnoringCase("insert");
         assertThat(applicationEvents.stream(AttemptSubmitted.class).toList()).hasSize(1);
     }
 

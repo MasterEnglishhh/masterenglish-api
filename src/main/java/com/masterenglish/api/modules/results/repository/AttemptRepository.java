@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -627,4 +629,174 @@ public interface AttemptRepository
                     """,
             nativeQuery = true)
     List<ResultAnswerRow> findAnswersForResult(@Param("attemptId") UUID attemptId);
+
+    interface RecentSubmittedAttemptRow {
+        UUID getId();
+
+        String getSourceType();
+
+        int getTotalCount();
+
+        Integer getCorrectCount();
+
+        Integer getScore();
+
+        Instant getSubmittedAt();
+    }
+
+    interface AttemptHistoryRow {
+        UUID getId();
+
+        String getCategory();
+
+        String getSourceType();
+
+        UUID getSourceSetId();
+
+        UUID getSourceTopicId();
+
+        UUID[] getTopicIds();
+
+        String getStatus();
+
+        int getTotalCount();
+
+        Integer getCorrectCount();
+
+        int getScoringVersion();
+
+        Integer getScore();
+
+        Instant getStartedAt();
+
+        Instant getSubmittedAt();
+    }
+
+    boolean existsByIdAndUserId(UUID id, UUID userId);
+
+    long countByUserIdAndCategoryAndStatus(UUID userId, String category, String status);
+
+    @Query(
+            value =
+                    """
+                    SELECT avg(
+                        CASE
+                            WHEN a.scoring_version = 1 THEN a.score::double precision
+                            WHEN a.total_count > 0
+                                THEN ROUND((a.correct_count * 100.0) / a.total_count)::double precision
+                            ELSE NULL
+                        END)
+                    FROM attempts a
+                    WHERE a.user_id = :userId
+                      AND a.status = 'SUBMITTED'
+                      AND a.category = 'GRAMMAR'
+                    """,
+            nativeQuery = true)
+    Double averageGrammarScorePercentByUserId(@Param("userId") UUID userId);
+
+    @Query(
+            value =
+                    """
+                    SELECT a.id,
+                           a.source_type AS sourceType,
+                           a.total_count AS totalCount,
+                           a.correct_count AS correctCount,
+                           CASE
+                               WHEN a.scoring_version = 1 THEN a.score
+                               WHEN a.total_count > 0
+                                   THEN ROUND((a.correct_count * 100.0) / a.total_count)::int
+                               ELSE NULL
+                           END AS score,
+                           a.submitted_at AS submittedAt
+                    FROM attempts a
+                    WHERE a.user_id = :userId
+                      AND a.status = 'SUBMITTED'
+                      AND a.category = 'GRAMMAR'
+                    ORDER BY a.submitted_at DESC, a.id DESC
+                    LIMIT 5
+                    """,
+            nativeQuery = true)
+    List<RecentSubmittedAttemptRow> findRecentSubmittedGrammar(@Param("userId") UUID userId);
+
+    @Query(
+            value =
+                    """
+                    SELECT s.topic_id AS topicId,
+                           count(DISTINCT a.id) AS attemptCount,
+                           count(*) AS questionCount,
+                           count(*) FILTER (WHERE ans.is_correct) AS correctCount
+                    FROM attempts a
+                    JOIN attempt_question_snapshots s ON s.attempt_id = a.id
+                    JOIN attempt_answers ans
+                        ON ans.attempt_id = s.attempt_id AND ans.question_position = s.position
+                    WHERE a.user_id = :userId
+                      AND a.status = 'SUBMITTED'
+                      AND a.category = 'GRAMMAR'
+                      AND a.submitted_at >= :since
+                      AND s.topic_id IS NOT NULL
+                    GROUP BY s.topic_id
+                    ORDER BY s.topic_id
+                    """,
+            nativeQuery = true)
+    List<TopicStatsRow> topicStatisticsSince(
+            @Param("userId") UUID userId, @Param("since") Instant since);
+
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT to_char(
+                        (COALESCE(effective_finished_at, submitted_at) AT TIME ZONE :timezone)::date,
+                        'YYYY-MM-DD')
+                    FROM attempts
+                    WHERE user_id = :userId
+                      AND status = 'SUBMITTED'
+                      AND submitted_at IS NOT NULL
+                    """,
+            nativeQuery = true)
+    List<String> findSubmittedLocalDays(
+            @Param("userId") UUID userId, @Param("timezone") String timezone);
+
+    @Query(
+            value =
+                    """
+                    SELECT a.id,
+                           a.category,
+                           a.source_type AS sourceType,
+                           a.source_set_id AS sourceSetId,
+                           a.source_topic_id AS sourceTopicId,
+                           ARRAY(SELECT ast.topic_id FROM attempt_source_topics ast
+                                 WHERE ast.attempt_id = a.id ORDER BY ast.topic_id) AS topicIds,
+                           a.status,
+                           a.total_count AS totalCount,
+                           a.correct_count AS correctCount,
+                           a.scoring_version AS scoringVersion,
+                           a.score,
+                           a.started_at AS startedAt,
+                           a.submitted_at AS submittedAt
+                    FROM attempts a
+                    WHERE a.user_id = :userId
+                      AND (:hasStatus = false OR a.status = :status)
+                      AND (:hasSourceType = false OR a.source_type = :sourceType)
+                      AND (:hasCategory = false OR a.category = :category)
+                    ORDER BY COALESCE(a.submitted_at, a.started_at) DESC, a.id DESC
+                    """,
+            countQuery =
+                    """
+                    SELECT count(*)
+                    FROM attempts a
+                    WHERE a.user_id = :userId
+                      AND (:hasStatus = false OR a.status = :status)
+                      AND (:hasSourceType = false OR a.source_type = :sourceType)
+                      AND (:hasCategory = false OR a.category = :category)
+                    """,
+            nativeQuery = true)
+    Page<AttemptHistoryRow> findHistory(
+            @Param("userId") UUID userId,
+            @Param("hasStatus") boolean hasStatus,
+            @Param("status") String status,
+            @Param("hasSourceType") boolean hasSourceType,
+            @Param("sourceType") String sourceType,
+            @Param("hasCategory") boolean hasCategory,
+            @Param("category") String category,
+            Pageable pageable);
 }

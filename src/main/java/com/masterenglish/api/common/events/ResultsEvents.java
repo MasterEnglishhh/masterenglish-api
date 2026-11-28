@@ -1,16 +1,67 @@
 package com.masterenglish.api.common.events;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import org.springframework.stereotype.Component;
 
 /**
- * Events published by the results module (ADR-12). Payloads carry ids and counts only, never
- * content.
+ * Synchronous query contracts and domain events owned by the results module (ADR-12). Event
+ * payloads carry ids and counts only, never content.
  */
-public final class ResultsEvents {
+@Component
+public class ResultsEvents {
 
-    private ResultsEvents() {}
+    private final ModuleEvents events;
+
+    ResultsEvents(ModuleEvents events) {
+        this.events = events;
+    }
+
+    /** True when the practice attempt exists and belongs to the learner. */
+    public boolean existsOwnedAttempt(UUID userId, UUID attemptId) {
+        return events.request(reply -> new OwnedAttemptRequested(userId, attemptId, reply));
+    }
+
+    /** Practice summary & topic accuracy statistics consumed by the learner dashboard. */
+    public PracticeSummaryView getPracticeSummary(
+            UUID userId, Instant weaknessSince, String timezone) {
+        return events.request(
+                reply -> new PracticeSummaryRequested(userId, weaknessSince, timezone, reply));
+    }
+
+    public record OwnedAttemptRequested(UUID userId, UUID attemptId, EventReply<Boolean> reply) {}
+
+    public record AttemptSummaryView(
+            UUID id,
+            String sourceType,
+            int totalCount,
+            Integer correctCount,
+            Integer score,
+            Instant submittedAt) {}
+
+    public record TopicAccuracyView(
+            UUID topicId,
+            long attemptCount,
+            long questionCount,
+            long correctCount,
+            Integer accuracyPercent) {}
+
+    public record PracticeSummaryView(
+            long submittedAttemptCount,
+            long inProgressAttemptCount,
+            Integer averageScorePercent,
+            List<AttemptSummaryView> recentSubmittedAttempts,
+            List<TopicAccuracyView> topicStatsSince,
+            Set<LocalDate> activityLocalDays) {}
+
+    public record PracticeSummaryRequested(
+            UUID userId,
+            Instant weaknessSince,
+            String timezone,
+            EventReply<PracticeSummaryView> reply) {}
 
     /**
      * Published once, when an attempt moves from IN_PROGRESS to SUBMITTED. Consumers must be

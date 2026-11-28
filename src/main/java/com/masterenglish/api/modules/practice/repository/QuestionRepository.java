@@ -12,35 +12,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface QuestionRepository extends JpaRepository<Question, UUID> {
 
-    interface PickedQuestion {
-        UUID getQuestionId();
-
-        UUID getTopicId();
-    }
-
-    /**
-     * Picks distinct published, non-archived questions for the topics. Each question appears once,
-     * under one of its requested topics. The projection must match the current published revision.
-     */
-    @Query(
-            value =
-                    """
-                    SELECT picked.question_id AS questionId, picked.topic_id AS topicId FROM (
-                        SELECT DISTINCT ON (q.id) q.id AS question_id, qt.topic_id AS topic_id
-                        FROM questions q
-                        JOIN catalog_visible_items ci ON ci.id = q.id
-                            AND ci.published_revision_id = q.published_revision_id
-                        JOIN question_topics qt ON qt.question_id = q.id
-                        WHERE qt.topic_id IN (:topicIds)
-                        ORDER BY q.id, random()
-                    ) picked
-                    ORDER BY random()
-                    LIMIT :limit
-                    """,
-            nativeQuery = true)
-    List<PickedQuestion> pickQuestions(
-            @Param("topicIds") Collection<UUID> topicIds, @Param("limit") int limit);
-
     @Query(
             value =
                     """
@@ -49,6 +20,8 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                         AND ci.published_revision_id = q.published_revision_id
                     JOIN question_topics qt ON qt.question_id = q.id
                     WHERE qt.topic_id = :topicId
+                      AND q.category = 'GRAMMAR'
+                      AND q.group_id IS NULL
                     """,
             nativeQuery = true)
     long countVisibleByTopicId(@Param("topicId") UUID topicId);
@@ -175,6 +148,22 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
     @Query(
             value =
                     """
+                    SELECT g.id AS groupId, g.published_revision_id AS revisionId,
+                           g.category AS category, g.part_number AS partNumber,
+                           g.group_type AS groupType, g.title AS title,
+                           (vg.id IS NOT NULL) AS visible
+                    FROM question_groups g
+                    LEFT JOIN catalog_visible_items vg
+                        ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
+                    WHERE g.id IN (:groupIds)
+                    ORDER BY g.id
+                    """,
+            nativeQuery = true)
+    List<SealGroupRow> findCandidateSealGroups(@Param("groupIds") Collection<UUID> groupIds);
+
+    @Query(
+            value =
+                    """
                     SELECT q.id AS questionId, q.published_revision_id AS revisionId,
                            q.category AS category, q.part_number AS partNumber,
                            q.group_id AS groupId, q.group_position AS groupPosition,
@@ -208,6 +197,38 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
     @Query(
             value =
                     """
+                    SELECT q.id AS questionId, q.published_revision_id AS revisionId,
+                           q.category AS category, q.part_number AS partNumber,
+                           q.group_id AS groupId, q.group_position AS groupPosition,
+                           q.question_type_code AS questionTypeCode, q.practice_mode AS practiceMode,
+                           q.difficulty AS difficulty, q.question_kind AS questionKind,
+                           q.option_order AS optionOrder, q.blank_key AS blankKey,
+                           q.prompt AS prompt, q.insert_sentence AS insertSentence,
+                           q.prompt_speaker AS promptSpeaker, q.prompt_transcript AS promptTranscript,
+                           q.explanation AS explanation, q.refs::text AS refsJson,
+                           q.evidence::text AS evidenceJson, (vq.id IS NOT NULL) AS visible,
+                           ARRAY(SELECT qt.topic_id FROM question_topics qt
+                                 WHERE qt.question_id = q.id ORDER BY qt.topic_id) AS topicIds,
+                           ARRAY(SELECT qw.word_sense_id FROM question_words qw
+                                 WHERE qw.question_id = q.id ORDER BY qw.word_sense_id) AS wordSenseIds,
+                           (SELECT json_agg(json_build_object(
+                                'id', o.id, 'position', o.position, 'body', o.body,
+                                'speaker', o.speaker, 'correct', o.is_correct) ORDER BY o.position)
+                            FROM question_options o WHERE o.question_id = q.id)::text AS optionsJson
+                    FROM questions q
+                    LEFT JOIN catalog_visible_items vq
+                        ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                    WHERE q.id IN (:questionIds) OR q.group_id IN (:groupIds)
+                    ORDER BY q.id
+                    """,
+            nativeQuery = true)
+    List<SealQuestionRow> findCandidateSealQuestions(
+            @Param("questionIds") Collection<UUID> questionIds,
+            @Param("groupIds") Collection<UUID> groupIds);
+
+    @Query(
+            value =
+                    """
                     SELECT 'GROUP' AS ownerKind, m.group_id AS ownerId, m.document_key AS materialKey,
                            m.material_type AS materialType, m.visibility AS visibility,
                            m.position AS position, m.media_id AS mediaAssetId, m.body::text AS bodyJson
@@ -230,7 +251,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     """
                     SELECT COALESCE(q.group_id, q.id) AS unitId,
                            (q.group_id IS NOT NULL) AS grouped,
-                           q.part_number AS partNumber,
+                           min(q.part_number) AS partNumber,
                            count(*) AS size,
                            bool_and(vq.id IS NOT NULL
                                     AND (q.group_id IS NULL OR vg.id IS NOT NULL)) AS allVisible,
@@ -243,7 +264,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     LEFT JOIN catalog_visible_items vq
                         ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
                     WHERE q.category = 'TOEIC' AND q.part_number IN (:parts)
-                    GROUP BY COALESCE(q.group_id, q.id), (q.group_id IS NOT NULL), q.part_number
+                    GROUP BY COALESCE(q.group_id, q.id), (q.group_id IS NOT NULL)
                     """,
             nativeQuery = true)
     List<ToeicUnitRow> findToeicUnits(
@@ -288,4 +309,16 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     """,
             nativeQuery = true)
     List<GrammarCandidateRow> findGrammarCandidates(@Param("topicIds") Collection<UUID> topicIds);
+
+    @Query(
+            value =
+                    "SELECT EXISTS (SELECT 1 FROM question_types WHERE code = :code AND enabled = TRUE)",
+            nativeQuery = true)
+    boolean isEnabledQuestionType(@Param("code") String code);
+
+    List<Question> findByGroupIdOrderByGroupPositionAsc(UUID groupId);
+
+    boolean existsByGroupIdAndGroupPositionAndIdNot(UUID groupId, Short groupPosition, UUID id);
+
+    boolean existsByGroupIdAndBlankKeyAndIdNot(UUID groupId, String blankKey, UUID id);
 }

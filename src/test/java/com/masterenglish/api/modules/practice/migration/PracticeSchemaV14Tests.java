@@ -46,7 +46,7 @@ class PracticeSchemaV14Tests {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
-                .target("16")
+                .target("20")
                 .load()
                 .migrate();
         Flyway seedBase =

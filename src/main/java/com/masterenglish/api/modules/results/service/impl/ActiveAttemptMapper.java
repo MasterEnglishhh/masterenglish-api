@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.results.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
@@ -165,10 +166,17 @@ final class ActiveAttemptMapper {
                     mediaIdStr != null
                             ? SnapshotBuilder.mediaUrl(attemptId, UUID.fromString(mediaIdStr))
                             : null;
-            JsonNode body = m.has("body") ? m.get("body") : mapper.createObjectNode();
-            out.add(new MaterialResponse(key, type, position, mediaUrl, body));
+            out.add(
+                    new MaterialResponse(
+                            key, type, position, mediaUrl, toBody(mapper, m.path("body"))));
         }
         return out;
+    }
+
+    static Map<String, Object> toBody(ObjectMapper mapper, JsonNode body) {
+        return body.isObject()
+                ? mapper.convertValue(body, new TypeReference<LinkedHashMap<String, Object>>() {})
+                : Map.of();
     }
 
     static String textOrNull(JsonNode node, String field) {

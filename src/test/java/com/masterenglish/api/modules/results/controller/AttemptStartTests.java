@@ -197,6 +197,16 @@ class AttemptStartTests {
                                 .content(practiceSetBody(S01)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(
+                        post("/api/v1/attempts")
+                                .with(user(learner))
+                                .with(csrf())
+                                .header("Idempotency-Key", "1-1-1-1-1")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(practiceSetBody(S01)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 
     @Test
@@ -400,6 +410,60 @@ class AttemptStartTests {
                         Integer.class,
                         mixedId);
         assertThat(sourceTopicsCount).isEqualTo(2);
+    }
+
+    @Test
+    void replayOverdueTimedAttemptAutoSubmitsWithTimeLimit() throws Exception {
+        String key = UUID.randomUUID().toString();
+        UUID attemptId = startS01(key);
+        Instant startedAt = Instant.now().minus(90, ChronoUnit.MINUTES);
+        Instant deadlineAt = startedAt.plus(3600, ChronoUnit.SECONDS);
+        jdbc.update(
+                "UPDATE attempts SET started_at = ?, deadline_at = ?, time_limit_seconds = 3600 WHERE id = ?",
+                Timestamp.from(startedAt),
+                Timestamp.from(deadlineAt),
+                attemptId);
+
+        mockMvc.perform(
+                        post("/api/v1/attempts")
+                                .with(user(learner))
+                                .with(csrf())
+                                .header("Idempotency-Key", key)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(practiceSetBody(S01)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(attemptId.toString()))
+                .andExpect(jsonPath("$.status").value("SUBMITTED"));
+
+        Map<String, Object> row =
+                jdbc.queryForMap(
+                        "SELECT status, submit_reason FROM attempts WHERE id = ?", attemptId);
+        assertThat(row.get("status")).isEqualTo("SUBMITTED");
+        assertThat(row.get("submit_reason")).isEqualTo("TIME_LIMIT");
+    }
+
+    @Test
+    void oversizedSourceTypeReturns400WithoutEchoingInput() throws Exception {
+        String oversized = "X".repeat(1500);
+        String body =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learner))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                "{\"source\":{\"type\":\""
+                                                        + oversized
+                                                        + "\",\"practiceSetId\":\""
+                                                        + S01
+                                                        + "\"}}"))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        assertThat(body).doesNotContain(oversized);
     }
 
     private UUID startS01(String key) throws Exception {

@@ -660,7 +660,7 @@ Với ví dụ trên, listener ghi:
 | Thay đổi `AttemptSubmitted`/`QuestionOutcome` | Cho phép? | Điều kiện |
 |---|---|---|
 | Thêm field kiểu đối tượng (nullable) | Có | Listener chịu được `null` từ JSON cũ |
-| Thêm field `boolean`/`int` | Có | JSON cũ deserialize thành `false`/`0`. Listener phải hiểu đúng giá trị đó. |
+| Thêm field `boolean`/`int` | **Không**, khi vẫn còn publication chưa `COMPLETED` | Jackson 3 bật `FAIL_ON_NULL_FOR_PRIMITIVES`, nên JSON cũ thiếu field nguyên thủy sẽ bị từ chối khi deserialize; chỉ thêm wrapper nullable (`Boolean`/`Integer`). |
 | Xóa hoặc đổi tên field | **Không**, khi vẫn còn publication chưa `COMPLETED` | Với `fail-on-unknown-properties=true`, JSON cũ sẽ bị từ chối → `FAILED` vĩnh viễn |
 | Đổi tên hoặc chuyển package của record | **Không** | `event_type` lưu tên class đầy đủ |
 | Đổi `LISTENER_ID` | **Không** | F7 |
@@ -853,7 +853,7 @@ Test async **không** dùng `@Transactional`. Chờ bằng Awaitility (`atMost(1
 | `…emptyWrongListStillWritesGuard` | `UUID[0]` bind thành công (kiểm giả định 4.3) |
 | `…listenerFailureDoesNotRollbackSubmit` | `@MockitoSpyBean MistakeRecordRepository` ném `DataAccessResourceFailureException` lần đầu. Kết quả: submit 200; `attempts.status = 'SUBMITTED'`; publication `FAILED`. Sau đó gọi trực tiếp `FailedEventPublications.resubmit(ResubmissionOptions.defaults())` (`minAge = 0`; option thật của job được kiểm ở 11.1) → `COMPLETED`, dòng `OPEN` xuất hiện, `wrong_count = 1`. |
 | `…runsOnModuleEventThread` | Spy ghi `Thread.currentThread().getName()` → bắt đầu bằng `module-event-` |
-| `…eventSerializationRoundTrip` | `EventSerializer` bean: serialize rồi deserialize `AttemptSubmitted` 200 câu → `equals`. JSON thiếu `unanswered` → `false`. JSON có field lạ → lỗi (khóa T5-D10). |
+| `…eventSerializationRoundTrip` | `EventSerializer` bean: serialize rồi deserialize `AttemptSubmitted` 200 câu → `equals`. Thêm field mới phải dùng wrapper nullable (JSON thiếu field `boolean`/`int` sẽ lỗi vì `FAIL_ON_NULL_FOR_PRIMITIVES`, khóa T5-D10). JSON có field lạ → lỗi. |
 | `…timeLimitUsesDeadline` | Lượt hết giờ tự nộp → `last_wrong_at = deadline_at` |
 
 ### 11.3. Security và anti-leak

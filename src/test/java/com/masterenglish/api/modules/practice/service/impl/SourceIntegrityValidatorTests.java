@@ -503,4 +503,259 @@ class SourceIntegrityValidatorTests {
                 opts,
                 List.of());
     }
+
+    @Test
+    void v14QuestionLevelAfterSubmitMaterialRejected() {
+        // Schema v1 has no private slot for question materials; sealing would silently drop it.
+        RawUnit unit = p7Unit(List.of(), 2, List.of(), "STANDARD");
+        RawQuestion first = unit.questions().get(0);
+        RawMaterial privateMaterial =
+                new RawMaterial("why", "RICH_TEXT", "AFTER_SUBMIT", 1, null, "{\"blocks\":[]}");
+
+        assertThat(violationsWithFirst(unit, first.options(), List.of(privateMaterial)))
+                .contains("V-14");
+    }
+
+    @Test
+    void v14ToeicPart3To7NeedsFourOptions() {
+        RawUnit unit = p7Unit(List.of(), 2, List.of(), "STANDARD");
+        RawQuestion first = unit.questions().get(0);
+
+        assertThat(violationsWithFirst(unit, first.options().subList(0, 2), first.materials()))
+                .contains("V-14");
+    }
+
+    @Test
+    void v13PromptRequiredExceptPart1Part2Part6AndListenAndChoose() {
+        RawUnit p3MissingPrompt = replaceFirstQuestionPrompt(p3TwoSpeakerValidUnit(), null);
+        assertThat(validator.validateUnit(p3MissingPrompt, validMedia())).contains("V-13");
+
+        RawUnit p7MissingPrompt =
+                replaceFirstQuestionPrompt(p7Unit(List.of(), 2, List.of(), "STANDARD"), "   ");
+        assertThat(validator.validateUnit(p7MissingPrompt, validMedia())).contains("V-13");
+
+        RawUnit p5MissingPrompt =
+                new RawUnit(
+                        UUID.randomUUID(),
+                        null,
+                        List.of(standaloneToeicQuestion(5, null, List.of())));
+        assertThat(validator.validateUnit(p5MissingPrompt, validMedia())).contains("V-13");
+
+        RawUnit p6MissingPromptAllowed =
+                new RawUnit(
+                        UUID.randomUUID(),
+                        new RawGroup(
+                                UUID.randomUUID(),
+                                UUID.randomUUID(),
+                                "TOEIC",
+                                6,
+                                "TEXT_COMPLETION",
+                                "P6",
+                                true,
+                                List.of(
+                                        new RawMaterial(
+                                                "doc",
+                                                "RICH_TEXT",
+                                                "BEFORE_SUBMIT",
+                                                1,
+                                                null,
+                                                "{\"blocks\":[{\"type\":\"paragraph\",\"inlines\":["
+                                                        + "{\"type\":\"blank\",\"blank_key\":\"b1\"},"
+                                                        + "{\"type\":\"blank\",\"blank_key\":\"b2\"},"
+                                                        + "{\"type\":\"blank\",\"blank_key\":\"b3\"},"
+                                                        + "{\"type\":\"blank\",\"blank_key\":\"b4\"}"
+                                                        + "]}]}"))),
+                        List.of(
+                                simpleGroupedQ(
+                                        UUID.randomUUID(), 6, 1, "b1", "STANDARD", List.of()),
+                                simpleGroupedQ(
+                                        UUID.randomUUID(), 6, 2, "b2", "STANDARD", List.of()),
+                                simpleGroupedQ(
+                                        UUID.randomUUID(), 6, 3, "b3", "STANDARD", List.of()),
+                                simpleGroupedQ(
+                                        UUID.randomUUID(), 6, 4, "b4", "STANDARD", List.of())));
+        assertThat(validator.validateUnit(p6MissingPromptAllowed, validMedia()))
+                .doesNotContain("V-13");
+
+        RawUnit grammarBlankPrompt =
+                standaloneCategoryUnit("GRAMMAR", "STANDARD", " ", twoOptions(null));
+        assertThat(validator.validateUnit(grammarBlankPrompt, validMedia())).contains("V-13");
+
+        RawUnit vocabStandardNullPrompt =
+                standaloneCategoryUnit("VOCABULARY", "STANDARD", null, twoOptions(null));
+        assertThat(validator.validateUnit(vocabStandardNullPrompt, validMedia())).contains("V-13");
+
+        RawUnit vocabListenNullPrompt =
+                standaloneCategoryUnit("VOCABULARY", "LISTEN_AND_CHOOSE", null, twoOptions(null));
+        assertThat(validator.validateUnit(vocabListenNullPrompt, validMedia())).isEmpty();
+    }
+
+    @Test
+    void v14GrammarAndVocabularyNeedAtLeastTwoOptions() {
+        List<RawOption> singleOption =
+                List.of(new RawOption(UUID.randomUUID(), 1, "Only", null, true));
+        assertThat(
+                        validator.validateUnit(
+                                standaloneCategoryUnit(
+                                        "GRAMMAR", "STANDARD", "Prompt?", singleOption),
+                                validMedia()))
+                .contains("V-14");
+        assertThat(
+                        validator.validateUnit(
+                                standaloneCategoryUnit(
+                                        "VOCABULARY", "TRANSLATE_EN_VI", "Word", singleOption),
+                                validMedia()))
+                .contains("V-14");
+    }
+
+    private RawUnit p3TwoSpeakerValidUnit() {
+        String twoSpeakers =
+                "{\"segments\":[{\"type\":\"speech\",\"speaker\":\"W-Am\",\"text\":\"Hi\"},{\"type\":\"speech\",\"speaker\":\"M-Cn\",\"text\":\"Hello\"}]}";
+        return p3Unit(twoSpeakers, 3, "AFTER_SUBMIT");
+    }
+
+    private static RawUnit replaceFirstQuestionPrompt(RawUnit unit, String newPrompt) {
+        RawQuestion q = unit.questions().get(0);
+        List<RawQuestion> questions = new ArrayList<>(unit.questions());
+        questions.set(
+                0,
+                new RawQuestion(
+                        q.questionId(),
+                        q.revisionId(),
+                        q.category(),
+                        q.partNumber(),
+                        q.groupId(),
+                        q.groupPosition(),
+                        q.questionTypeCode(),
+                        q.practiceMode(),
+                        q.difficulty(),
+                        q.questionKind(),
+                        q.optionOrder(),
+                        q.blankKey(),
+                        newPrompt,
+                        q.insertSentence(),
+                        q.promptSpeaker(),
+                        q.promptTranscript(),
+                        q.explanation(),
+                        q.refs(),
+                        q.evidence(),
+                        q.visible(),
+                        q.topicIds(),
+                        q.wordSenseIds(),
+                        q.attributedTopicId(),
+                        q.options(),
+                        q.materials()));
+        return new RawUnit(unit.unitId(), unit.group(), questions);
+    }
+
+    private static RawQuestion standaloneToeicQuestion(
+            int part, String prompt, List<RawMaterial> materials) {
+        return new RawQuestion(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "TOEIC",
+                part,
+                null,
+                null,
+                "SINGLE_CHOICE",
+                "STANDARD",
+                "MEDIUM",
+                "STANDARD",
+                "FIXED",
+                null,
+                prompt,
+                null,
+                null,
+                null,
+                "Exp",
+                List.of(),
+                List.of(),
+                true,
+                Set.of(),
+                Set.of(),
+                null,
+                List.of(
+                        new RawOption(UUID.randomUUID(), 1, "A", null, true),
+                        new RawOption(UUID.randomUUID(), 2, "B", null, false),
+                        new RawOption(UUID.randomUUID(), 3, "C", null, false),
+                        new RawOption(UUID.randomUUID(), 4, "D", null, false)),
+                materials);
+    }
+
+    private static RawUnit standaloneCategoryUnit(
+            String category, String mode, String prompt, List<RawOption> options) {
+        UUID qId = UUID.randomUUID();
+        return new RawUnit(
+                qId,
+                null,
+                List.of(
+                        new RawQuestion(
+                                qId,
+                                UUID.randomUUID(),
+                                category,
+                                null,
+                                null,
+                                null,
+                                "SINGLE_CHOICE",
+                                mode,
+                                "MEDIUM",
+                                null,
+                                "FIXED",
+                                null,
+                                prompt,
+                                null,
+                                null,
+                                null,
+                                "Exp",
+                                List.of(),
+                                List.of(),
+                                true,
+                                "GRAMMAR".equals(category) ? Set.of(UUID.randomUUID()) : Set.of(),
+                                Set.of(),
+                                null,
+                                options,
+                                List.of())));
+    }
+
+    private static List<RawOption> twoOptions(String speaker) {
+        return List.of(
+                new RawOption(UUID.randomUUID(), 1, "Yes", speaker, true),
+                new RawOption(UUID.randomUUID(), 2, "No", speaker, false));
+    }
+
+    private List<String> violationsWithFirst(
+            RawUnit unit, List<RawOption> options, List<RawMaterial> materials) {
+        RawQuestion q = unit.questions().get(0);
+        List<RawQuestion> questions = new ArrayList<>(unit.questions());
+        questions.set(
+                0,
+                new RawQuestion(
+                        q.questionId(),
+                        q.revisionId(),
+                        q.category(),
+                        q.partNumber(),
+                        q.groupId(),
+                        q.groupPosition(),
+                        q.questionTypeCode(),
+                        q.practiceMode(),
+                        q.difficulty(),
+                        q.questionKind(),
+                        q.optionOrder(),
+                        q.blankKey(),
+                        q.prompt(),
+                        q.insertSentence(),
+                        q.promptSpeaker(),
+                        q.promptTranscript(),
+                        q.explanation(),
+                        q.refs(),
+                        q.evidence(),
+                        q.visible(),
+                        q.topicIds(),
+                        q.wordSenseIds(),
+                        q.attributedTopicId(),
+                        options,
+                        materials));
+        return validator.validateUnit(
+                new RawUnit(unit.unitId(), unit.group(), questions), validMedia());
+    }
 }

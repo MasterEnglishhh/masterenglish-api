@@ -168,8 +168,24 @@ class PreSubmitLeakTests {
         assertThat(labelOnlyOptionTexts).isNotEmpty();
         assertThat(p2PromptTranscripts).isNotEmpty();
 
+        List<String> groupSegmentTexts =
+                jdbc.queryForList(
+                        "SELECT seg->>'text' FROM attempt_group_snapshots g,"
+                                + " jsonb_array_elements(g.private_snapshot->'materials') m,"
+                                + " jsonb_array_elements(m->'body'->'segments') seg"
+                                + " WHERE g.attempt_id = ?::uuid AND g.private_snapshot IS NOT NULL"
+                                + " AND seg->>'text' IS NOT NULL",
+                        String.class,
+                        attemptId);
+        assertThat(groupSegmentTexts).isNotEmpty();
+        assertThat(groupSegmentTexts).anyMatch(t -> t.contains("Room B"));
+        assertThat(groupSegmentTexts)
+                .anyMatch(t -> t.contains("Norvik Electronics") || t.contains("visitor badges"));
+
         for (String payload : List.of(startJson, getJson)) {
-            assertThat(payload).doesNotContain("the projector in Room B stopped working");
+            for (String segText : groupSegmentTexts) {
+                assertThat(payload).doesNotContain(segText);
+            }
             for (String exp : explanations) {
                 assertThat(payload).doesNotContain(exp);
             }

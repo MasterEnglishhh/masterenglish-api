@@ -90,7 +90,9 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     LEFT JOIN LATERAL (
                         SELECT count(DISTINCT si.group_id) AS group_count,
                                count(q.id) AS question_count,
-                               bool_and(vq.id IS NOT NULL AND (si.group_id IS NULL OR vg.id IS NOT NULL)) AS all_visible
+                               bool_and(vq.id IS NOT NULL
+                                        AND q.category = ps.category
+                                        AND (si.group_id IS NULL OR (vg.id IS NOT NULL AND g.category = 'TOEIC'))) AS all_visible
                         FROM set_items si
                         LEFT JOIN question_groups g ON g.id = si.group_id
                         LEFT JOIN catalog_visible_items vg
@@ -116,7 +118,9 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     JOIN catalog_visible_items ci
                         ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
                     LEFT JOIN LATERAL (
-                        SELECT bool_and(vq.id IS NOT NULL AND (si.group_id IS NULL OR vg.id IS NOT NULL)) AS all_visible
+                        SELECT bool_and(vq.id IS NOT NULL
+                                        AND q.category = ps.category
+                                        AND (si.group_id IS NULL OR (vg.id IS NOT NULL AND g.category = 'TOEIC'))) AS all_visible
                         FROM set_items si
                         LEFT JOIN question_groups g ON g.id = si.group_id
                         LEFT JOIN catalog_visible_items vg
@@ -161,7 +165,9 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     LEFT JOIN LATERAL (
                         SELECT count(DISTINCT si.group_id) AS group_count,
                                count(q.id) AS question_count,
-                               bool_and(vq.id IS NOT NULL AND (si.group_id IS NULL OR vg.id IS NOT NULL)) AS all_visible
+                               bool_and(vq.id IS NOT NULL
+                                        AND q.category = ps.category
+                                        AND (si.group_id IS NULL OR (vg.id IS NOT NULL AND g.category = 'TOEIC'))) AS all_visible
                         FROM set_items si
                         LEFT JOIN question_groups g ON g.id = si.group_id
                         LEFT JOIN catalog_visible_items vg

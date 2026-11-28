@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.error.StaleSealSelectionException;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.MediaDescriptor;
 import com.masterenglish.api.common.events.GrammarEvents;
@@ -28,19 +29,20 @@ import com.masterenglish.api.modules.practice.service.impl.SealModels.RawOption;
 import com.masterenglish.api.modules.practice.service.impl.SealModels.RawQuestion;
 import com.masterenglish.api.modules.practice.service.impl.SealModels.RawUnit;
 import com.masterenglish.api.modules.practice.service.impl.SelectionPlanner.Candidate;
-import com.masterenglish.api.modules.practice.service.impl.SelectionPlanner.Selection;
 import com.masterenglish.api.modules.practice.service.impl.ToeicUnitPlanner.Unit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -51,6 +53,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class QuestionSelectionServiceImpl implements QuestionSelectionService {
 
     private static final UUID NIL = new UUID(0L, 0L);
+    static final int MAX_BACKFILL_ROUNDS = 20;
 
     private final PracticeSetRepository practiceSets;
     private final QuestionRepository questions;
@@ -111,7 +114,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             }
         }
 
-        LoadedSources loaded = loadSources(groupIds, questionIds);
+        LoadedSources loaded = loadSources(groupIds, questionIds, true);
         int requestedCount = countFixedRequested(slots, loaded);
 
         return validateAndAssemble(
@@ -177,29 +180,29 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                                 u.getSize()))
                         .toList();
 
-        List<Unit> chosen = ToeicUnitPlanner.plan(requestId, questionCount, partNumbers, eligible);
-
-        List<PlannedSlot> slots = new ArrayList<>(chosen.size());
-        Set<UUID> groupIds = new LinkedHashSet<>();
-        Set<UUID> questionIds = new LinkedHashSet<>();
-        for (Unit u : chosen) {
-            slots.add(new PlannedSlot(u.unitId(), u.grouped(), null));
-            if (u.grouped()) {
-                groupIds.add(u.unitId());
-            } else {
-                questionIds.add(u.unitId());
-            }
-        }
-
-        LoadedSources loaded = loadSources(groupIds, questionIds);
-        return validateAndAssemble(
+        List<RawUnit> validUnits =
+                planWithBackfill(
+                        header.getSetId(),
+                        "TOEIC",
+                        questionCount,
+                        rejected ->
+                                ToeicUnitPlanner.plan(
+                                                requestId,
+                                                questionCount,
+                                                partNumbers,
+                                                eligible.stream()
+                                                        .filter(u -> !rejected.contains(u.unitId()))
+                                                        .toList())
+                                        .stream()
+                                        .map(u -> new PlannedSlot(u.unitId(), u.grouped(), null))
+                                        .toList());
+        return assembleValidated(
                 header.getSetId(),
                 header.getSetRevisionId(),
                 "TOEIC",
                 header.getSetPartNumber(),
                 header.getTimeLimitSeconds(),
-                slots,
-                loaded,
+                validUnits,
                 questionCount);
     }
 
@@ -221,13 +224,6 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         List<UUID> candidates =
                 questions.findVocabularyCandidates(
                         hasDeck ? deckId : null, hasSenses ? senseIds : List.of(NIL));
-        if (candidates.isEmpty()) {
-            throw new BusinessException(
-                    ErrorCode.NO_ELIGIBLE_QUESTIONS,
-                    "No eligible questions.",
-                    Map.of("requestedCount", questionCount, "availableCount", 0));
-        }
-
         List<UUID> ordered =
                 candidates.stream()
                         .distinct()
@@ -238,27 +234,38 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                         .thenComparing(UUID::toString))
                         .toList();
 
-        if (ordered.size() < questionCount) {
-            throw new BusinessException(
-                    ErrorCode.INSUFFICIENT_QUESTIONS,
-                    "Not enough eligible questions.",
-                    Map.of("requestedCount", questionCount, "availableCount", ordered.size()));
-        }
-
-        List<UUID> chosenIds = ordered.subList(0, questionCount);
-        List<PlannedSlot> slots =
-                chosenIds.stream().map(id -> new PlannedSlot(id, false, null)).toList();
-
-        LoadedSources loaded = loadSources(Set.of(), chosenIds);
-        return validateAndAssemble(
+        List<RawUnit> validUnits =
+                planWithBackfill(
+                        header.getSetId(),
+                        "VOCABULARY",
+                        questionCount,
+                        rejected -> pickVocabulary(ordered, rejected, questionCount));
+        return assembleValidated(
                 header.getSetId(),
                 header.getSetRevisionId(),
                 "VOCABULARY",
                 null,
                 header.getTimeLimitSeconds(),
-                slots,
-                loaded,
+                validUnits,
                 questionCount);
+    }
+
+    private static List<PlannedSlot> pickVocabulary(
+            List<UUID> ordered, Set<UUID> rejected, int questionCount) {
+        List<UUID> remaining = ordered.stream().filter(id -> !rejected.contains(id)).toList();
+        if (remaining.size() < questionCount) {
+            throw new BusinessException(
+                    remaining.isEmpty()
+                            ? ErrorCode.NO_ELIGIBLE_QUESTIONS
+                            : ErrorCode.INSUFFICIENT_QUESTIONS,
+                    remaining.isEmpty()
+                            ? "No eligible questions."
+                            : "Not enough eligible questions.",
+                    Map.of("requestedCount", questionCount, "availableCount", remaining.size()));
+        }
+        return remaining.subList(0, questionCount).stream()
+                .map(id -> new PlannedSlot(id, false, null))
+                .toList();
     }
 
     private SealSource prepareDynamicGrammar(
@@ -314,38 +321,193 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                         .map(r -> new Candidate(r.getQuestionId(), toUuidSet(r.getTopicIds())))
                         .toList();
 
-        List<Selection> selections =
-                SelectionPlanner.plan(requestId, topicIds, questionCount, candidates);
-
-        List<PlannedSlot> slots = new ArrayList<>(selections.size());
-        Set<UUID> questionIds = new LinkedHashSet<>();
-        for (Selection sel : selections) {
-            slots.add(new PlannedSlot(sel.questionId(), false, sel.attributedTopicId()));
-            questionIds.add(sel.questionId());
-        }
-
-        LoadedSources loaded = loadSources(Set.of(), questionIds);
-        return validateAndAssemble(
+        List<RawUnit> validUnits =
+                planWithBackfill(
+                        practiceSetId,
+                        "GRAMMAR",
+                        questionCount,
+                        rejected ->
+                                SelectionPlanner.plan(
+                                                requestId,
+                                                topicIds,
+                                                questionCount,
+                                                candidates.stream()
+                                                        .filter(
+                                                                c ->
+                                                                        !rejected.contains(
+                                                                                c.questionId()))
+                                                        .toList())
+                                        .stream()
+                                        .map(
+                                                sel ->
+                                                        new PlannedSlot(
+                                                                sel.questionId(),
+                                                                false,
+                                                                sel.attributedTopicId()))
+                                        .toList());
+        return assembleValidated(
                 practiceSetId,
                 sourceRevisionId,
                 "GRAMMAR",
                 null,
                 timeLimitSeconds,
-                slots,
-                loaded,
+                validUnits,
                 questionCount);
     }
 
-    private LoadedSources loadSources(Collection<UUID> groupIds, Collection<UUID> questionIds) {
-        // S2: FOR SHARE OF g ORDER BY g.id (skipped if no groups)
+    /**
+     * Plans, incrementally loads and validates a DYNAMIC selection. Units that fail the integrity
+     * check are excluded and the plan is rebuilt, so the planner reports a shortage only when the
+     * valid bank is short. Bounded by {@link #MAX_BACKFILL_ROUNDS}.
+     */
+    private List<RawUnit> planWithBackfill(
+            UUID practiceSetId,
+            String category,
+            int requestedCount,
+            Function<Set<UUID>, List<PlannedSlot>> planner) {
+        Set<UUID> rejected = new HashSet<>();
+        Set<UUID> loadedGroups = new HashSet<>();
+        Set<UUID> loadedQuestions = new HashSet<>();
+        Set<UUID> validatedUnits = new HashSet<>();
+        LoadedSources cache = LoadedSources.empty();
+        int lastValidQuestionCount = 0;
+        List<PlannedSlot> convergedSlots = null;
+
+        for (int round = 0; round < MAX_BACKFILL_ROUNDS; round++) {
+            List<PlannedSlot> slots = planner.apply(rejected);
+            Set<UUID> newGroupIds = new LinkedHashSet<>();
+            Set<UUID> newQuestionIds = new LinkedHashSet<>();
+            for (PlannedSlot slot : slots) {
+                if (slot.grouped()) {
+                    if (!loadedGroups.contains(slot.unitId())) {
+                        newGroupIds.add(slot.unitId());
+                    }
+                } else if (!loadedQuestions.contains(slot.unitId())) {
+                    newQuestionIds.add(slot.unitId());
+                }
+            }
+            if (!newGroupIds.isEmpty() || !newQuestionIds.isEmpty()) {
+                cache.merge(loadSources(newGroupIds, newQuestionIds, false));
+                loadedGroups.addAll(newGroupIds);
+                loadedQuestions.addAll(newQuestionIds);
+            }
+
+            int before = rejected.size();
+            List<PlannedSlot> acceptedSlots = new ArrayList<>(slots.size());
+            int validQuestions = 0;
+            for (PlannedSlot slot : slots) {
+                RawUnit unit;
+                if (validatedUnits.contains(slot.unitId())) {
+                    unit = buildUnit(slot, cache);
+                    if (unit == null) {
+                        rejected.add(slot.unitId());
+                    }
+                } else {
+                    unit = validUnit(practiceSetId, category, slot, cache);
+                    if (unit == null) {
+                        rejected.add(slot.unitId());
+                    } else {
+                        validatedUnits.add(slot.unitId());
+                    }
+                }
+                if (unit != null) {
+                    acceptedSlots.add(slot);
+                    validQuestions += unit.questions().size();
+                }
+            }
+            lastValidQuestionCount = validQuestions;
+            if (rejected.size() == before) {
+                convergedSlots = acceptedSlots;
+                break;
+            }
+        }
+
+        if (convergedSlots == null) {
+            log.error(
+                    "Exceeded backfill round limit: practiceSetId={}, category={}, maxRounds={}, rejectedCount={}",
+                    practiceSetId,
+                    category,
+                    MAX_BACKFILL_ROUNDS,
+                    rejected.size());
+            throw new BusinessException(
+                    lastValidQuestionCount == 0
+                            ? ErrorCode.NO_ELIGIBLE_QUESTIONS
+                            : ErrorCode.INSUFFICIENT_QUESTIONS,
+                    lastValidQuestionCount == 0
+                            ? "No eligible questions."
+                            : "Not enough eligible questions.",
+                    Map.of(
+                            "requestedCount",
+                            requestedCount,
+                            "availableCount",
+                            lastValidQuestionCount));
+        }
+
+        Set<UUID> finalGroupIds = new LinkedHashSet<>();
+        Set<UUID> finalQuestionIds = new LinkedHashSet<>();
+        for (PlannedSlot slot : convergedSlots) {
+            if (slot.grouped()) {
+                finalGroupIds.add(slot.unitId());
+            } else {
+                finalQuestionIds.add(slot.unitId());
+            }
+        }
+        LoadedSources locked = loadSources(finalGroupIds, finalQuestionIds, true);
+        List<RawUnit> lockedUnits = new ArrayList<>(convergedSlots.size());
+        for (PlannedSlot slot : convergedSlots) {
+            RawUnit unit = validUnit(practiceSetId, category, slot, locked);
+            if (unit == null) {
+                throw new StaleSealSelectionException(
+                        "Selected question unit invalidated before canonical lock: "
+                                + slot.unitId());
+            }
+            lockedUnits.add(unit);
+        }
+        return lockedUnits;
+    }
+
+    /** Returns the unit when it may be sealed into a set of this category, otherwise null. */
+    private RawUnit validUnit(
+            UUID practiceSetId, String category, PlannedSlot slot, LoadedSources loaded) {
+        RawUnit unit = buildUnit(slot, loaded);
+        if (unit == null) {
+            log.error(
+                    "Source unit missing or invisible: practiceSetId={}, unitId={}",
+                    practiceSetId,
+                    slot.unitId());
+            return null;
+        }
+        List<String> violations = new ArrayList<>(validator.validateUnit(unit, loaded.media()));
+        // A foreign-category question would break the TOEIC score columns at submit time.
+        if (unit.questions().stream().anyMatch(q -> !category.equals(q.category()))) {
+            violations.add("CATEGORY");
+        }
+        if (!violations.isEmpty()) {
+            log.error(
+                    "Source unit failed integrity check: practiceSetId={}, unitId={}, rules={}",
+                    practiceSetId,
+                    slot.unitId(),
+                    violations);
+            return null;
+        }
+        return unit;
+    }
+
+    private LoadedSources loadSources(
+            Collection<UUID> groupIds, Collection<UUID> questionIds, boolean lock) {
+        // S2: ORDER BY g.id (FOR SHARE OF g when sealing the converged selection)
         Map<UUID, SealGroupRow> groupRows = new HashMap<>();
         if (!groupIds.isEmpty()) {
-            for (SealGroupRow g : questions.findSealGroups(groupIds)) {
+            List<SealGroupRow> rows =
+                    lock
+                            ? questions.findSealGroups(groupIds)
+                            : questions.findCandidateSealGroups(groupIds);
+            for (SealGroupRow g : rows) {
                 groupRows.put(g.getGroupId(), g);
             }
         }
 
-        // S3: FOR SHARE OF q ORDER BY q.id (skipped if both empty)
+        // S3: ORDER BY q.id (FOR SHARE OF q when sealing the converged selection)
         Map<UUID, SealQuestionRow> standaloneQuestions = new HashMap<>();
         Map<UUID, List<SealQuestionRow>> groupQuestions = new HashMap<>();
         Set<UUID> allLoadedQuestionIds = new LinkedHashSet<>();
@@ -353,7 +515,11 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         if (!questionIds.isEmpty() || !groupIds.isEmpty()) {
             Collection<UUID> qParam = questionIds.isEmpty() ? List.of(NIL) : questionIds;
             Collection<UUID> gParam = groupIds.isEmpty() ? List.of(NIL) : groupIds;
-            for (SealQuestionRow q : questions.findSealQuestions(qParam, gParam)) {
+            List<SealQuestionRow> rows =
+                    lock
+                            ? questions.findSealQuestions(qParam, gParam)
+                            : questions.findCandidateSealQuestions(qParam, gParam);
+            for (SealQuestionRow q : rows) {
                 allLoadedQuestionIds.add(q.getQuestionId());
                 if (q.getGroupId() != null) {
                     groupQuestions.computeIfAbsent(q.getGroupId(), k -> new ArrayList<>()).add(q);
@@ -422,29 +588,31 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             LoadedSources loaded,
             int requestedCount) {
         List<RawUnit> validUnits = new ArrayList<>();
-        int validQuestionCount = 0;
-
         for (PlannedSlot slot : slots) {
-            RawUnit unit = buildUnit(slot, loaded);
-            if (unit == null) {
-                log.error(
-                        "Source unit missing or invisible: practiceSetId={}, unitId={}",
-                        practiceSetId,
-                        slot.unitId());
-                continue;
+            RawUnit unit = validUnit(practiceSetId, category, slot, loaded);
+            if (unit != null) {
+                validUnits.add(unit);
             }
-            List<String> violations = validator.validateUnit(unit, loaded.media());
-            if (!violations.isEmpty()) {
-                log.error(
-                        "Source unit failed integrity check: practiceSetId={}, unitId={}, rules={}",
-                        practiceSetId,
-                        slot.unitId(),
-                        violations);
-                continue;
-            }
-            validUnits.add(unit);
-            validQuestionCount += unit.questions().size();
         }
+        return assembleValidated(
+                practiceSetId,
+                sourceRevisionId,
+                category,
+                partNumber,
+                timeLimitSeconds,
+                validUnits,
+                requestedCount);
+    }
+
+    private SealSource assembleValidated(
+            UUID practiceSetId,
+            UUID sourceRevisionId,
+            String category,
+            Integer partNumber,
+            Integer timeLimitSeconds,
+            List<RawUnit> validUnits,
+            int requestedCount) {
+        int validQuestionCount = validUnits.stream().mapToInt(u -> u.questions().size()).sum();
 
         if (validQuestionCount == 0) {
             throw new BusinessException(
@@ -647,5 +815,25 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             Map<UUID, List<SealQuestionRow>> groupQuestions,
             Map<UUID, List<RawMaterial>> groupMaterials,
             Map<UUID, List<RawMaterial>> questionMaterials,
-            Map<UUID, MediaDescriptor> media) {}
+            Map<UUID, MediaDescriptor> media) {
+
+        static LoadedSources empty() {
+            return new LoadedSources(
+                    new HashMap<>(),
+                    new HashMap<>(),
+                    new HashMap<>(),
+                    new HashMap<>(),
+                    new HashMap<>(),
+                    new HashMap<>());
+        }
+
+        void merge(LoadedSources other) {
+            groupRows.putAll(other.groupRows);
+            standaloneQuestions.putAll(other.standaloneQuestions);
+            groupQuestions.putAll(other.groupQuestions);
+            groupMaterials.putAll(other.groupMaterials);
+            questionMaterials.putAll(other.questionMaterials);
+            media.putAll(other.media);
+        }
+    }
 }

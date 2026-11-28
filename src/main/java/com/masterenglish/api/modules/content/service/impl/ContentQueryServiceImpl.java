@@ -97,6 +97,7 @@ public class ContentQueryServiceImpl implements ContentQueryService {
                         asset ->
                                 backend.bucket().equals(asset.getBucket())
                                         && asset.getObjectKey() != null)
+                .filter(asset -> !mediaAssetRepository.isMediaAccessRevoked(asset.getId()))
                 .map(asset -> backend.signGet(asset.getObjectKey()));
     }
 }

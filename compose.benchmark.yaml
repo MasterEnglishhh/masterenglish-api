@@ -1,0 +1,74 @@
+# Benchmark stack for the t3.small target (T7). Not for development or production.
+name: masterenglish-bench
+
+services:
+  postgres:
+    image: postgres:17
+    mem_limit: 384m
+    cpus: 0.5
+    shm_size: 64mb
+    environment:
+      POSTGRES_DB: masterenglish
+      POSTGRES_USER: masterenglish
+      POSTGRES_PASSWORD: ${BENCH_DB_PASSWORD:?set in .env.benchmark}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - max_connections=30
+      - -c
+      - work_mem=4MB
+      - -c
+      - effective_cache_size=192MB
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - pg_stat_statements.track_utility=off
+    ports: ["127.0.0.1:25432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U masterenglish -d masterenglish"]
+      interval: 5s
+      retries: 12
+
+  api:
+    build: .
+    mem_limit: 768m
+    cpus: 1.0
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/masterenglish
+      SPRING_DATASOURCE_USERNAME: masterenglish
+      SPRING_DATASOURCE_PASSWORD: ${BENCH_DB_PASSWORD}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "5"
+      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "30000"
+      JWT_SECRET: ${BENCH_JWT_SECRET:?}
+      OTP_HMAC_SECRET: ${BENCH_OTP_SECRET:?}
+      RATE_LIMIT_SECRET: ${BENCH_RATE_LIMIT_SECRET:?}
+      APP_SECURITY_COOKIE_SECURE: "false"
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,metrics"
+    ports: ["127.0.0.1:28080:8080"]
+
+  web:
+    build:
+      context: ../masterenglish-web
+      args: { BACKEND_URL: "http://api:8080" }
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=256"
+    depends_on: [api]
+    ports: ["127.0.0.1:23000:3000"]
+
+  k6:
+    image: grafana/k6:1.0.0
+    profiles: ["load"]
+    depends_on: [web]
+    environment:
+      BASE_URL: http://web:3000
+      BENCH_PASSWORD: ${BENCH_PASSWORD:?}
+    volumes: ["./scripts/benchmark:/scripts:ro", "./build/benchmark:/out"]
+    command: ["run", "--summary-export=/out/k6-summary.json", "--out", "json=/out/k6-raw.json", "/scripts/m05.js"]

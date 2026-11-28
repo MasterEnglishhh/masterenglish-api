@@ -387,7 +387,7 @@ class SnapshotBuilderTests {
                         REV_ID,
                         1,
                         3,
-                        "AUDIO_CONVERSATION",
+                        "CONVERSATION",
                         "Group title",
                         1,
                         2,
@@ -399,14 +399,14 @@ class SnapshotBuilderTests {
                                         "BEFORE_SUBMIT",
                                         1,
                                         MEDIA_ID,
-                                        "{\"duration_ms\":10000}"),
+                                        "{\"duration_seconds\":41}"),
                                 new SealMaterial(
                                         "transcript",
                                         "TRANSCRIPT",
                                         "AFTER_SUBMIT",
                                         2,
                                         null,
-                                        "{\"turns\":[{\"speaker\":\"A\",\"text\":\"hello\"}]}")));
+                                        "{\"segments\":[{\"type\":\"speech\",\"speaker\":\"W-Am\",\"text\":\"hello\"}]}")));
         SealSource seal =
                 new SealSource(
                         SET_ID,
@@ -438,40 +438,66 @@ class SnapshotBuilderTests {
         assertThat(sourceConfig.path("practiceSetId").asText()).isEqualTo(SET_ID.toString());
 
         JsonNode pub = MAPPER.readTree(built.groupRows().getFirst().publicJson());
+        assertThat(pub.path("schema_version").isInt()).isTrue();
         assertThat(pub.path("schema_version").asInt()).isEqualTo(1);
         assertThat(pub.path("category").asText()).isEqualTo("TOEIC");
+        assertThat(pub.path("part_number").isInt()).isTrue();
         assertThat(pub.path("part_number").asInt()).isEqualTo(3);
-        assertThat(pub.path("group_type").asText()).isEqualTo("AUDIO_CONVERSATION");
+        assertThat(pub.path("group_type").asText())
+                .isIn("CONVERSATION", "TALK", "TEXT_COMPLETION", "PASSAGE");
+        assertThat(pub.path("group_type").asText()).isEqualTo("CONVERSATION");
+        assertThat(pub.path("title").asText()).isEqualTo("Group title");
+        assertThat(pub.path("speaker_count").isInt()).isTrue();
         assertThat(pub.path("speaker_count").asInt()).isEqualTo(2);
         assertThat(pub.path("materials").isArray()).isTrue();
-        assertThat(pub.path("materials").get(0).path("visibility").asText())
-                .isEqualTo("BEFORE_SUBMIT");
+        JsonNode audioMat = pub.path("materials").get(0);
+        assertThat(audioMat.path("material_key").asText()).isEqualTo("audio");
+        assertThat(audioMat.path("material_type").asText()).isEqualTo("AUDIO");
+        assertThat(audioMat.path("visibility").asText()).isEqualTo("BEFORE_SUBMIT");
+        assertThat(audioMat.path("position").isInt()).isTrue();
+        assertThat(audioMat.path("media_asset_id").asText()).isEqualTo(MEDIA_ID.toString());
+        assertThat(audioMat.path("body").path("duration_seconds").asInt()).isEqualTo(41);
 
         JsonNode priv = MAPPER.readTree(built.groupRows().getFirst().privateJson());
         assertThat(priv.path("schema_version").asInt()).isEqualTo(1);
-        assertThat(priv.path("materials").get(0).path("visibility").asText())
-                .isEqualTo("AFTER_SUBMIT");
+        assertThat(priv.path("materials").isArray()).isTrue();
+        JsonNode trMat = priv.path("materials").get(0);
+        assertThat(trMat.path("material_key").asText()).isEqualTo("transcript");
+        assertThat(trMat.path("material_type").asText()).isEqualTo("TRANSCRIPT");
+        assertThat(trMat.path("visibility").asText()).isEqualTo("AFTER_SUBMIT");
+        JsonNode seg0 = trMat.path("body").path("segments").get(0);
+        assertThat(seg0.path("type").asText()).isEqualTo("speech");
+        assertThat(seg0.path("speaker").asText()).isEqualTo("W-Am");
+        assertThat(seg0.path("text").asText()).isEqualTo("hello");
 
         QuestionSnapshotRow qRow = built.questionRows().getFirst();
         JsonNode qJson = MAPPER.readTree(qRow.questionJson());
         assertThat(qJson.path("schema_version").asInt()).isEqualTo(1);
         assertThat(qJson.path("category").asText()).isEqualTo("TOEIC");
+        assertThat(qJson.path("part_number").isInt()).isTrue();
         assertThat(qJson.path("part_number").asInt()).isEqualTo(3);
-        assertThat(qJson.path("question_type_code").asText()).isEqualTo("LISTENING_MCQ");
-        assertThat(qJson.path("practice_mode").asText()).isEqualTo("PRACTICE");
+        assertThat(qJson.path("question_type_code").asText()).isEqualTo("SINGLE_CHOICE");
+        assertThat(qJson.path("practice_mode").asText()).isEqualTo("STANDARD");
         assertThat(qJson.path("option_order").asText()).isEqualTo("FIXED");
-        assertThat(qJson.path("option_display").asText()).isEqualTo("PROMPT_AND_OPTIONS");
-        assertThat(qJson.path("question_kind").asText()).isEqualTo("MCQ");
+        assertThat(qJson.path("option_display").asText()).isEqualTo("TEXT");
+        assertThat(qJson.path("question_kind").asText()).isEqualTo("STANDARD");
+        assertThat(qJson.path("prompt").isTextual()).isTrue();
         assertThat(qJson.path("refs").get(0).path("material_key").asText()).isEqualTo("audio");
+        assertThat(qJson.path("materials").isArray()).isTrue();
         assertThat(qJson.path("meta").has("topic_ids")).isTrue();
+        assertThat(qJson.path("meta").path("topic_ids").isArray()).isTrue();
         assertThat(qJson.path("meta").has("word_sense_ids")).isTrue();
+        assertThat(qJson.path("meta").path("word_sense_ids").isArray()).isTrue();
 
         JsonNode keyJson = MAPPER.readTree(qRow.keyJson());
         assertThat(keyJson.path("schema_version").asInt()).isEqualTo(1);
         assertThat(keyJson.hasNonNull("correct_option_snapshot_id")).isTrue();
+        assertThat(keyJson.path("correct_option_ordinal").isInt()).isTrue();
         assertThat(keyJson.path("correct_option_ordinal").asInt()).isEqualTo(1);
         assertThat(keyJson.path("explanation").asText()).isEqualTo("Explained.");
-        assertThat(keyJson.path("evidence").get(0).path("anchor").asText()).isEqualTo("turn:1");
+        assertThat(keyJson.path("evidence").get(0).path("material_key").asText())
+                .isEqualTo("transcript");
+        assertThat(keyJson.path("evidence").get(0).has("anchor")).isFalse();
     }
 
     private static SealQuestion groupedQuestion(int displayNumber, UUID groupId) {
@@ -485,22 +511,22 @@ class SnapshotBuilderTests {
                 1,
                 "TOEIC",
                 3,
-                "LISTENING_MCQ",
-                "PRACTICE",
-                "MCQ",
+                "SINGLE_CHOICE",
+                "STANDARD",
+                "STANDARD",
                 "FIXED",
-                "PROMPT_AND_OPTIONS",
+                "TEXT",
                 null,
                 "Where does this conversation take place?",
                 null,
-                List.of(new SealRef("audio", "turn:1")),
+                List.of(new SealRef("audio", null)),
                 List.of(),
                 List.of(
                         new SealOption(opt1, 1, "A", "At an office.", null),
                         new SealOption(opt2, 2, "B", "At a park.", null)),
                 opt1,
                 "Explained.",
-                List.of(new SealRef("transcript", "turn:1")),
+                List.of(new SealRef("transcript", null)),
                 null,
                 null,
                 Set.of(),

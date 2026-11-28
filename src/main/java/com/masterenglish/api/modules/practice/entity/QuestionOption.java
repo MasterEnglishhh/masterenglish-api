@@ -29,11 +29,20 @@ public class QuestionOption {
     @Column(name = "is_correct", nullable = false)
     private boolean correct;
 
+    @Column(length = 8)
+    private String speaker;
+
     public QuestionOption(UUID id, UUID questionId, int position, String body, boolean correct) {
+        this(id, questionId, position, body, correct, null);
+    }
+
+    public QuestionOption(
+            UUID id, UUID questionId, int position, String body, boolean correct, String speaker) {
         this.id = id;
         this.questionId = questionId;
         this.position = position;
         this.body = body;
         this.correct = correct;
+        this.speaker = speaker;
     }
 }

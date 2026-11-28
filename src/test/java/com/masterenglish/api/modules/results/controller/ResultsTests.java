@@ -29,6 +29,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -194,6 +195,8 @@ class ResultsTests {
 
     @Test
     void readsOnlyResultsTables() {
+        Pattern forbiddenTables =
+                Pattern.compile("\\b(questions|question_groups)\\b", Pattern.CASE_INSENSITIVE);
         List<String> resultQueryMethods =
                 List.of(
                         "findHeaderForResult",
@@ -208,7 +211,7 @@ class ResultsTests {
                 String sql = query.value();
                 assertThat(sql)
                         .as("Query %s must read only results tables", method.getName())
-                        .doesNotContain("questions ")
+                        .doesNotContainPattern(forbiddenTables)
                         .doesNotContain("question_options")
                         .doesNotContain("group_materials")
                         .doesNotContain("question_materials");

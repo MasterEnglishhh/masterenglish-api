@@ -1,8 +1,10 @@
 package com.masterenglish.api.modules.results.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.error.StaleSealSelectionException;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.events.PracticeEvents;
@@ -16,10 +18,12 @@ import com.masterenglish.api.modules.results.dto.request.StartAttemptRequest;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptResultResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptSubmitResponse;
+import com.masterenglish.api.modules.results.dto.response.AttemptSummaryResponse;
 import com.masterenglish.api.modules.results.dto.response.SaveAnswerResponse;
 import com.masterenglish.api.modules.results.repository.AttemptRepository;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.AnswerSlotRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.AttemptHeaderRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.AttemptHistoryRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.LockAttemptRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.OpenAttemptRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.PartBreakdownRow;
@@ -53,8 +57,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -68,6 +76,17 @@ public class AttemptServiceImpl implements AttemptService {
     private static final int MIN_MIXED_TOPICS = 2;
     private static final int MAX_MIXED_TOPICS = 10;
     private static final int MAX_ACTIVE_IDS_IN_ERROR = 10;
+    private static final int MAX_STALE_SEAL_RETRIES = 2;
+    private static final Set<String> ALLOWED_STATUSES =
+            Set.of("IN_PROGRESS", "SUBMITTED", "ABANDONED");
+    private static final Set<String> ALLOWED_SOURCE_TYPES =
+            Set.of("GRAMMAR_TOPIC", "MIXED_GRAMMAR", "PRACTICE_SET");
+    private static final Set<String> ALLOWED_CATEGORIES = Set.of("GRAMMAR", "VOCABULARY", "TOEIC");
+    private static final Pattern UUID_PATTERN =
+            Pattern.compile(
+                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+    private static final Pattern ATTEMPTS_C2_PATTERN =
+            Pattern.compile("\\battempts_c2\\b", Pattern.CASE_INSENSITIVE);
 
     private final IdentityEvents identityEvents;
     private final PracticeEvents practiceEvents;
@@ -77,6 +96,7 @@ public class AttemptServiceImpl implements AttemptService {
     private final TransactionTemplate tx;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final AttemptRateLimiter rateLimiter;
 
     public AttemptServiceImpl(
             IdentityEvents identityEvents,
@@ -95,6 +115,7 @@ public class AttemptServiceImpl implements AttemptService {
         this.tx = new TransactionTemplate(transactionManager);
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.rateLimiter = new AttemptRateLimiter(clock);
     }
 
     @Override
@@ -105,40 +126,101 @@ public class AttemptServiceImpl implements AttemptService {
                 request.mode() == null || request.mode().isBlank() ? "PRACTICE" : request.mode();
         String requestHash = RequestHasher.hash(request);
 
-        try {
-            return tx.execute(status -> doStart(userId, requestId, requestHash, mode, request));
-        } catch (DataIntegrityViolationException ex) {
-            if (isAttemptsC2Violation(ex)) {
-                return tx.execute(status -> replay(userId, requestId, requestHash));
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return tx.execute(status -> doStart(userId, requestId, requestHash, mode, request));
+            } catch (StaleSealSelectionException ex) {
+                if (attempt >= MAX_STALE_SEAL_RETRIES) {
+                    throw new BusinessException(
+                            ErrorCode.CONFLICT,
+                            "Question sources changed concurrently. Please retry.");
+                }
+            } catch (DataIntegrityViolationException ex) {
+                if (isAttemptsC2Violation(ex)) {
+                    return tx.execute(status -> replay(userId, requestId, requestHash));
+                }
+                throw ex;
             }
-            throw ex;
         }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<AttemptSummaryResponse> listAttempts(
+            UUID userId, String status, String sourceType, String category, Pageable pageable) {
+        String normalizedStatus =
+                normalizeFilter(status, ALLOWED_STATUSES, "Unsupported attempt status filter.");
+        String normalizedSourceType =
+                normalizeFilter(sourceType, ALLOWED_SOURCE_TYPES, "Unsupported sourceType filter.");
+        String normalizedCategory =
+                normalizeFilter(category, ALLOWED_CATEGORIES, "Unsupported category filter.");
+        Page<AttemptHistoryRow> page =
+                attempts.findHistory(
+                        userId,
+                        normalizedStatus != null,
+                        normalizedStatus == null ? "" : normalizedStatus,
+                        normalizedSourceType != null,
+                        normalizedSourceType == null ? "" : normalizedSourceType,
+                        normalizedCategory != null,
+                        normalizedCategory == null ? "" : normalizedCategory,
+                        pageable);
+        return PageResponse.from(page, AttemptServiceImpl::toSummaryResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsOwnedAttempt(UUID userId, UUID attemptId) {
+        return attempts.existsByIdAndUserId(attemptId, userId);
+    }
+
+    private static String normalizeFilter(String raw, Set<String> allowed, String errorMessage) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if (!allowed.contains(normalized)) {
+            throw validation(errorMessage);
+        }
+        return normalized;
+    }
+
+    private static AttemptSummaryResponse toSummaryResponse(AttemptHistoryRow row) {
+        List<UUID> topicIds =
+                row.getTopicIds() != null && row.getTopicIds().length > 0
+                        ? List.of(row.getTopicIds())
+                        : (row.getSourceTopicId() != null
+                                ? List.of(row.getSourceTopicId())
+                                : List.of());
+        Integer score;
+        if (!"SUBMITTED".equals(row.getStatus()) || "TOEIC".equals(row.getCategory())) {
+            score = null;
+        } else if (row.getScoringVersion() == 1) {
+            score = row.getScore();
+        } else {
+            score =
+                    row.getCorrectCount() == null
+                            ? null
+                            : AttemptGradingEngine.percent(
+                                    row.getCorrectCount(), row.getTotalCount());
+        }
+        return new AttemptSummaryResponse(
+                row.getId(),
+                row.getCategory(),
+                row.getSourceType(),
+                row.getSourceSetId(),
+                topicIds,
+                row.getStatus(),
+                row.getTotalCount(),
+                row.getCorrectCount(),
+                score,
+                row.getStartedAt(),
+                row.getSubmittedAt());
     }
 
     @Override
     @Transactional
     public ActiveAttemptResponse get(UUID userId, UUID attemptId) {
-        AttemptHeaderRow header =
-                attempts.findHeader(attemptId, userId)
-                        .orElseThrow(
-                                () ->
-                                        new BusinessException(
-                                                ErrorCode.RESOURCE_NOT_FOUND,
-                                                "Attempt not found."));
-        Instant now = now();
-        if ("IN_PROGRESS".equals(header.getStatus())
-                && header.getDeadlineAt() != null
-                && !header.getDeadlineAt().isAfter(now)) {
-            gradeOverdueIfStillOpen(attemptId, userId, now);
-            header =
-                    attempts.findHeader(attemptId, userId)
-                            .orElseThrow(
-                                    () ->
-                                            new BusinessException(
-                                                    ErrorCode.RESOURCE_NOT_FOUND,
-                                                    "Attempt not found."));
-        }
-        return loadActiveAttempt(header);
+        return loadActiveAttemptAutoSubmittingOverdue(attemptId, userId);
     }
 
     @Override
@@ -285,6 +367,7 @@ public class AttemptServiceImpl implements AttemptService {
                     resultsUrl(attemptId));
         }
         Instant now = now();
+        rateLimiter.checkSubmit(userId);
         SubmitReason reason =
                 locked.getDeadlineAt() != null && !locked.getDeadlineAt().isAfter(now)
                         ? SubmitReason.TIME_LIMIT
@@ -387,11 +470,9 @@ public class AttemptServiceImpl implements AttemptService {
     @Override
     @Transactional(readOnly = true)
     public URI mediaLocation(UUID userId, UUID attemptId, UUID mediaAssetId) {
-        attempts.findHeader(attemptId, userId)
-                .orElseThrow(
-                        () ->
-                                new BusinessException(
-                                        ErrorCode.RESOURCE_NOT_FOUND, "Attempt not found."));
+        if (!attempts.existsByIdAndUserId(attemptId, userId)) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Attempt not found.");
+        }
         if (!attempts.hasMediaRef(attemptId, mediaAssetId)) {
             throw new BusinessException(
                     ErrorCode.RESOURCE_NOT_FOUND, "Media not found in this attempt.");
@@ -416,6 +497,8 @@ public class AttemptServiceImpl implements AttemptService {
         if (existing.isPresent()) {
             return replayExisting(userId, requestHash, existing.get());
         }
+
+        rateLimiter.checkStart(userId);
 
         Instant now = now();
         attempts.abandonIdleAttempts(userId, now.minus(ResultsLimits.ABANDON_AFTER), now);
@@ -497,10 +580,11 @@ public class AttemptServiceImpl implements AttemptService {
                     ErrorCode.IDEMPOTENCY_CONFLICT,
                     "Idempotency-Key was already used with a different payload.");
         }
-        return StartResult.of(loadActiveAttempt(row.getId(), userId), false);
+        return StartResult.of(loadActiveAttemptAutoSubmittingOverdue(row.getId(), userId), false);
     }
 
-    private ActiveAttemptResponse loadActiveAttempt(UUID attemptId, UUID userId) {
+    private ActiveAttemptResponse loadActiveAttemptAutoSubmittingOverdue(
+            UUID attemptId, UUID userId) {
         AttemptHeaderRow header =
                 attempts.findHeader(attemptId, userId)
                         .orElseThrow(
@@ -508,6 +592,19 @@ public class AttemptServiceImpl implements AttemptService {
                                         new BusinessException(
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Attempt not found."));
+        Instant now = now();
+        if ("IN_PROGRESS".equals(header.getStatus())
+                && header.getDeadlineAt() != null
+                && !header.getDeadlineAt().isAfter(now)) {
+            gradeOverdueIfStillOpen(attemptId, userId, now);
+            header =
+                    attempts.findHeader(attemptId, userId)
+                            .orElseThrow(
+                                    () ->
+                                            new BusinessException(
+                                                    ErrorCode.RESOURCE_NOT_FOUND,
+                                                    "Attempt not found."));
+        }
         return loadActiveAttempt(header);
     }
 
@@ -525,11 +622,11 @@ public class AttemptServiceImpl implements AttemptService {
         if (raw == null || raw.isBlank()) {
             throw validation("Idempotency-Key header must be a UUID.");
         }
-        try {
-            return UUID.fromString(raw.trim().toLowerCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
+        String trimmed = raw.trim();
+        if (!UUID_PATTERN.matcher(trimmed).matches()) {
             throw validation("Idempotency-Key header must be a UUID.");
         }
+        return UUID.fromString(trimmed.toLowerCase(Locale.ROOT));
     }
 
     private static void validateStartRequest(StartAttemptRequest request) {
@@ -578,7 +675,7 @@ public class AttemptServiceImpl implements AttemptService {
                 }
                 validateQuestionCount(count);
             }
-            default -> throw validation("Unsupported source.type: " + src.type());
+            default -> throw validation("Unsupported source.type.");
         }
     }
 
@@ -597,14 +694,24 @@ public class AttemptServiceImpl implements AttemptService {
         };
     }
 
-    private static boolean isAttemptsC2Violation(DataIntegrityViolationException ex) {
+    static boolean isAttemptsC2Violation(DataIntegrityViolationException ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            if (t instanceof ConstraintViolationException cve && cve.getConstraintName() != null) {
+                String name = cve.getConstraintName();
+                int dot = name.lastIndexOf('.');
+                if (dot >= 0) {
+                    name = name.substring(dot + 1);
+                }
+                return "attempts_c2".equalsIgnoreCase(name);
+            }
+        }
         Throwable specific = NestedExceptionUtils.getMostSpecificCause(ex);
         String msg = specific.getMessage();
-        if (msg != null && msg.toLowerCase(Locale.ROOT).contains("attempts_c2")) {
+        if (msg != null && ATTEMPTS_C2_PATTERN.matcher(msg).find()) {
             return true;
         }
         String top = ex.getMessage();
-        return top != null && top.toLowerCase(Locale.ROOT).contains("attempts_c2");
+        return top != null && ATTEMPTS_C2_PATTERN.matcher(top).find();
     }
 
     private static BusinessException validation(String message) {

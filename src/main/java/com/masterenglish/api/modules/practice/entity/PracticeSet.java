@@ -4,12 +4,15 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Instant;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
-/** Read-only projection entity for published practice sets. */
+/** Read model entity for published practice sets. */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
@@ -38,6 +41,79 @@ public class PracticeSet {
     @Column(name = "selection_mode", nullable = false, length = 8)
     private String selectionMode;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "selection_config", nullable = false, columnDefinition = "jsonb")
+    private String selectionConfig;
+
+    @Column(name = "deck_id")
+    private UUID deckId;
+
+    @Column(name = "topic_id")
+    private UUID topicId;
+
     @Column(name = "time_limit_seconds")
     private Integer timeLimitSeconds;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    public PracticeSet(
+            UUID id,
+            UUID publishedRevisionId,
+            String category,
+            String title,
+            Short partNumber,
+            String difficulty,
+            String description,
+            String selectionMode,
+            String selectionConfig,
+            UUID deckId,
+            UUID topicId,
+            Integer timeLimitSeconds,
+            Instant now) {
+        this.id = id;
+        this.publishedRevisionId = publishedRevisionId;
+        this.category = category;
+        this.title = title;
+        this.partNumber = partNumber;
+        this.difficulty = difficulty;
+        this.description = description;
+        this.selectionMode = selectionMode;
+        this.selectionConfig = selectionConfig;
+        this.deckId = deckId;
+        this.topicId = topicId;
+        this.timeLimitSeconds = timeLimitSeconds;
+        this.createdAt = now;
+        this.updatedAt = now;
+    }
+
+    public void replaceWith(
+            UUID publishedRevisionId,
+            String category,
+            String title,
+            Short partNumber,
+            String difficulty,
+            String description,
+            String selectionMode,
+            String selectionConfig,
+            UUID deckId,
+            UUID topicId,
+            Integer timeLimitSeconds,
+            Instant now) {
+        this.publishedRevisionId = publishedRevisionId;
+        this.category = category;
+        this.title = title;
+        this.partNumber = partNumber;
+        this.difficulty = difficulty;
+        this.description = description;
+        this.selectionMode = selectionMode;
+        this.selectionConfig = selectionConfig;
+        this.deckId = deckId;
+        this.topicId = topicId;
+        this.timeLimitSeconds = timeLimitSeconds;
+        this.updatedAt = now;
+    }
 }

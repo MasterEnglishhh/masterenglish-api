@@ -80,7 +80,7 @@ Nhãn: `[CREATE]`, `[MODIFY]`, `[DO NOT TOUCH]`.
 | T7-D03 | Đẩy `updated_at`/`created_at` lùi 8 ngày | T3 3.M3: abandon lazy theo `last_active_at <= now − 7 ngày` và `deadline_at IS NULL` | Test sửa `last_active_at`. Thêm ca biên 7 ngày − 1 phút. |
 | T7-D04 | `optionText == null` | Cột `attempt_snapshot_options.body`; DTO `options[].body` | Assert cả DB lẫn JSON |
 | T7-D05 | `AttemptSubmittedEvent` | `ResultsEvents.AttemptSubmitted` (T4). Mỗi listener một dòng `event_publication`; T5 có đúng 1 listener (`learning.mistake-records`). | Đếm theo `event_type` và `listener_id` |
-| T7-D06 | Sửa stem, đổi đáp án, xóa lựa chọn, đổi media "trên bảng gốc" | Revision đã publish bất biến (V7 `published_revision_immutable`). Projection `questions`/`question_options` được ghi lại khi publish revision mới (`QuestionProjectionListener:94-108` xóa rồi chèn lại option). `attempt_snapshot_options.source_option_id` không có FK (T1). | Thay đổi bằng **publish revision mới** qua `ContentAuthoringService` (đường thật). Thêm một ca `UPDATE` SQL trực tiếp lên `questions.prompt` để chứng minh không có đọc ngầm. |
+| T7-D06 | Sửa stem, đổi đáp án, xóa lựa chọn, đổi media "trên bảng gốc" | Revision đã publish bất biến (V7 `published_revision_immutable`). Projection `questions`/`question_options` được ghi lại khi publish revision mới (`QuestionProjectionListener:94-108` xóa rồi chèn lại option). `attempt_snapshot_options.source_option_id` không có FK (T1). | GRAMMAR: **publish revision mới** qua `ContentAuthoringService` (đường thật). TOEIC (sửa 27/11/2026): `QuestionSnapshotValidator` chỉ nhận GRAMMAR không học liệu và `QUESTION_GROUP` chưa có validator, nên mô phỏng bằng `UPDATE` SQL lên bảng đọc; cách này cũng chứng minh không có đọc ngầm. |
 | T7-D07 | Không có file Compose / Hikari cho benchmark | Xem 2.1 | Tạo `compose.benchmark.yaml` riêng. Không sửa `compose.local.yaml` hay `Dockerfile`; JVM flag qua `JAVA_TOOL_OPTIONS`, Hikari qua biến môi trường. |
 | T7-D08 | Đếm SQL "qua p6spy" | p6spy không có trong build | `pg_stat_statements` trong container benchmark và Hibernate `Statistics` trong test. Không thêm dependency. (O2) |
 | T7-D09 | Seed T1 dùng cho Full Test 200 câu | Seed S01 chỉ có 24 câu, 5 nhóm | Fixture riêng 200 câu, 42 nhóm, 775 lựa chọn (4.3) |
@@ -142,7 +142,7 @@ Quy ước chung:
 
 | Test | Bước | Assert |
 |---|---|---|
-| `republishDoesNotChangeOpenAttempt` | 1) L1 start S01 → lưu JSON `GET` (A0) và chọn đáp án đúng cho câu P5 `q5`. 2) Publish revision mới cho `q5`: đổi `prompt`, đổi lựa chọn đúng từ B sang D. Với câu P3 `g3`, đổi `media_asset_id` của audio sang media mới. 3) Publish revision mới cho câu GRAMMAR (lượt khác của L1 từ S03) bỏ 1 lựa chọn. 4) `GET` lại (A1), nộp, `/results`. | `A1` giống `A0` từng byte, sau khi bỏ `lastActiveAt` và `savedAnswers`. Kết quả chấm `q5` đúng (đáp án cũ B). `review.correctOptionLabel = "B"`. `mediaUrl` của `g3` vẫn trỏ media cũ. `attempt_media_refs` vẫn có media cũ. Lựa chọn đã xóa khỏi `question_options` vẫn có trong `attempt_snapshot_options` và vẫn chọn được. |
+| `republishDoesNotChangeOpenAttempt` | 1) L1 start S01 → lưu JSON `GET` (A0) và chọn đáp án đúng cho câu P5 `q5`. 2) (sửa 27/11/2026: authoring chưa publish được TOEIC, nên mô phỏng bằng SQL trên bảng đọc) Cho `q5`: `UPDATE` `questions.prompt` và chuyển `question_options.is_correct` từ B sang D. Với câu P3 `g3`: `UPDATE` `group_materials.media_id` của audio sang media mới. 3) Publish revision mới cho câu GRAMMAR (lượt khác của L1 từ S03) bỏ 1 lựa chọn. 4) `GET` lại (A1), nộp, `/results`. | `A1` giống `A0` từng byte, sau khi bỏ `lastActiveAt` và `savedAnswers`. Kết quả chấm `q5` đúng (đáp án cũ B). `review.correctOptionLabel = "B"`. `mediaUrl` của `g3` vẫn trỏ media cũ. `attempt_media_refs` vẫn có media cũ. Lựa chọn đã xóa khỏi `question_options` vẫn có trong `attempt_snapshot_options` và vẫn chọn được. |
 | `directProjectionUpdateIsInvisible` | `UPDATE questions SET prompt = 'MUTATED' WHERE id = :q5` (JDBC) sau khi start | `GET` và `/results` không chứa `MUTATED` |
 | `newAttemptSeesNewRevision` | Start lượt mới sau khi publish | Có prompt mới, đáp án D. Đối chứng cho thấy test trên không xanh giả. |
 
@@ -190,8 +190,8 @@ Hàm `JsonLeakScanner.scan(JsonNode)` duyệt đệ quy mọi object và mảng:
 | | (2) Gửi lại K1, `expectedVersion = 0`, X | 200, `version = 1` (replay, **không** 409) |
 | | (3) K2, `expectedVersion = 0`, X | 409 `VERSION_CONFLICT`, `currentVersion = 1` (số), `currentSelectedOptionId = X` (chuỗi UUID) |
 | | (4) K3, `expectedVersion = 1`, `selectedOptionId = null` | 200, `version = 2`, khóa `selectedOptionId` **có mặt** với giá trị `null` |
-| | (5) K4, `expectedVersion = 2`, X; sau đó K5, `expectedVersion = 2` | 409 `VERSION_CONFLICT` với `currentSelectedOptionId = X` |
-| | (6) K3 với body khác (chọn Y, `expectedVersion = 1`) | 409 `IDEMPOTENCY_CONFLICT` |
+| | (5) K3 với body khác (chọn Y, `expectedVersion = 1`), khi K3 còn là key gần nhất | 409 `IDEMPOTENCY_CONFLICT` |
+| | (6) K4, `expectedVersion = 2`, X; sau đó K5, `expectedVersion = 2` | K4: 200, `version = 3`. K5: 409 `VERSION_CONFLICT` với `currentSelectedOptionId = X` |
 | `conflictMetadataNullIsJsonNull` | Đưa câu về `null` (v n), rồi gửi `expectedVersion = n − 1` | `currentSelectedOptionId` có mặt và là JSON `null` (R8 `UUID_OR_NULL`) |
 | `optionOfOtherQuestionBlockedTwice` | Service: `PUT` câu A với option của câu B | 400 `OPTION_NOT_IN_SNAPSHOT`; `attempt_answers` không đổi |
 | | DB: `UPDATE attempt_answers SET selected_option_id = :optionOfB WHERE snapshot_id = :snapshotA` (JDBC) | SQLState `23503`, constraint `fk_attempt_answers_snapshot_option` (FK kép S7) |

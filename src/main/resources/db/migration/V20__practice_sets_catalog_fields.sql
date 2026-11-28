@@ -1,4 +1,4 @@
--- V16: Trường catalog cho practice_sets (additive, D8 v2).
+-- V20: Trường catalog cho practice_sets (additive, D8 v2).
 ALTER TABLE practice_sets
     ADD COLUMN difficulty  VARCHAR(8),
     ADD COLUMN description TEXT,

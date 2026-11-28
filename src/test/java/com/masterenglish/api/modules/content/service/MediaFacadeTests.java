@@ -175,5 +175,51 @@ class MediaFacadeTests {
                         failedId);
             }
         }
+
+        @Test
+        void playbackRejectsRevokedContentWithoutSigning() {
+            when(storage.bucket()).thenReturn(SEED_BUCKET);
+            UUID revokedMediaId = UUID.randomUUID();
+            String revokedKey = "content/" + revokedMediaId + ".mp3";
+            UUID itemId = UUID.randomUUID();
+            UUID revisionId = UUID.randomUUID();
+            nestedJdbc.update(
+                    "INSERT INTO media_assets (id, media_type, purpose, bucket, object_key, original_filename,"
+                            + " mime_type, file_size_bytes, duration_ms, checksum_sha256, uploaded_by, status)"
+                            + " VALUES (?, 'AUDIO', 'CONTENT', ?, ?, 'revoked.mp3', 'audio/mpeg', 10000, 5000,"
+                            + " '00000000000000000000000000000000000000000000000000000000000000dd', ?, 'READY')",
+                    revokedMediaId,
+                    SEED_BUCKET,
+                    revokedKey,
+                    SEED_USER);
+            nestedJdbc.update(
+                    "INSERT INTO content_items (id, content_type, created_by, access_revoked_at,"
+                            + " access_revoke_reason) VALUES (?, 'QUESTION', ?, CURRENT_TIMESTAMP,"
+                            + " 'Copyright takedown')",
+                    itemId,
+                    SEED_USER);
+            nestedJdbc.update(
+                    "INSERT INTO content_revisions (id, content_item_id, version_no, schema_version,"
+                            + " snapshot, status, created_by) VALUES (?, ?, 1, 1, '{}'::jsonb,"
+                            + " 'DRAFT', ?)",
+                    revisionId,
+                    itemId,
+                    SEED_USER);
+            nestedJdbc.update(
+                    "INSERT INTO revision_media_refs (revision_id, media_id, usage_role)"
+                            + " VALUES (?, ?, 'STIMULUS')",
+                    revisionId,
+                    revokedMediaId);
+            try {
+                assertThat(nestedContentEvents.mediaPlaybackLocation(revokedMediaId)).isEmpty();
+                verify(storage, never()).signGet(anyString());
+            } finally {
+                nestedJdbc.update(
+                        "DELETE FROM revision_media_refs WHERE revision_id = ?", revisionId);
+                nestedJdbc.update("DELETE FROM content_revisions WHERE id = ?", revisionId);
+                nestedJdbc.update("DELETE FROM content_items WHERE id = ?", itemId);
+                nestedJdbc.update("DELETE FROM media_assets WHERE id = ?", revokedMediaId);
+            }
+        }
     }
 }

@@ -1,17 +1,25 @@
 package com.masterenglish.api.modules.results.service;
 
+import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.modules.results.dto.request.SaveAnswerRequest;
 import com.masterenglish.api.modules.results.dto.request.StartAttemptRequest;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptResultResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptSubmitResponse;
+import com.masterenglish.api.modules.results.dto.response.AttemptSummaryResponse;
 import com.masterenglish.api.modules.results.dto.response.SaveAnswerResponse;
 import java.net.URI;
 import java.util.UUID;
+import org.springframework.data.domain.Pageable;
 
 public interface AttemptService {
 
     StartResult start(UUID userId, String idempotencyKey, StartAttemptRequest request);
+
+    PageResponse<AttemptSummaryResponse> listAttempts(
+            UUID userId, String status, String sourceType, String category, Pageable pageable);
+
+    boolean existsOwnedAttempt(UUID userId, UUID attemptId);
 
     ActiveAttemptResponse get(UUID userId, UUID attemptId);
 
