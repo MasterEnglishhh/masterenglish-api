@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import tools.jackson.databind.JsonNode;
 
 /** Active/read-only attempt response; never carries answer keys, explanations, or transcripts. */
 public record ActiveAttemptResponse(
@@ -36,8 +37,7 @@ public record ActiveAttemptResponse(
             String materialType,
             int position,
             String mediaUrl,
-            // Plain map: the web layer uses Jackson 3 and cannot serialize a Jackson 2 tree.
-            Map<String, Object> body) {}
+            JsonNode body) {}
 
     public record QuestionResponse(
             UUID snapshotId,

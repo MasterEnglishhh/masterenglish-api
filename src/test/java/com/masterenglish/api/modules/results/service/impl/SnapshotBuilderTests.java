@@ -2,8 +2,6 @@ package com.masterenglish.api.modules.results.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.events.PracticeEvents.SealGroup;
 import com.masterenglish.api.common.events.PracticeEvents.SealMaterial;
 import com.masterenglish.api.common.events.PracticeEvents.SealOption;
@@ -22,10 +20,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 class SnapshotBuilderTests {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final UUID USER_ID = UUID.fromString("e5000000-0001-4000-8000-000000000001");
     private static final UUID SET_ID = UUID.fromString("e5000000-0030-4000-8000-000000000001");
     private static final UUID REV_ID = UUID.fromString("e5000000-0031-4000-8000-000000000001");
@@ -97,15 +97,25 @@ class SnapshotBuilderTests {
         assertThat(built.activeResponse().questions().getFirst().options())
                 .extracting(ActiveAttemptResponse.OptionResponse::body)
                 .containsOnlyNulls();
+        assertThat(
+                        built.activeResponse()
+                                .questions()
+                                .getFirst()
+                                .materials()
+                                .getFirst()
+                                .body()
+                                .path("duration_ms")
+                                .asInt())
+                .isEqualTo(5000);
 
         JsonNode answerKey = MAPPER.readTree(built.questionRows().getFirst().keyJson());
         JsonNode transcripts = answerKey.path("option_transcripts");
         assertThat(transcripts.size()).isEqualTo(3);
-        assertThat(transcripts.get(0).path("label").asText()).isEqualTo("A");
-        assertThat(transcripts.get(0).path("speaker").asText()).isEqualTo("B");
-        assertThat(transcripts.get(0).path("text").asText()).isEqualTo("In the conference room.");
-        assertThat(transcripts.get(1).path("text").asText()).isEqualTo("At three o'clock.");
-        assertThat(answerKey.path("prompt_transcript").path("text").asText())
+        assertThat(transcripts.get(0).path("label").asString()).isEqualTo("A");
+        assertThat(transcripts.get(0).path("speaker").asString()).isEqualTo("B");
+        assertThat(transcripts.get(0).path("text").asString()).isEqualTo("In the conference room.");
+        assertThat(transcripts.get(1).path("text").asString()).isEqualTo("At three o'clock.");
+        assertThat(answerKey.path("prompt_transcript").path("text").asString())
                 .isEqualTo("When is the meeting?");
     }
 
@@ -367,7 +377,7 @@ class SnapshotBuilderTests {
                         second.optionRows().stream().map(OptionRow::sourceOptionId).toList());
 
         JsonNode answerKey = MAPPER.readTree(first.questionRows().getFirst().keyJson());
-        UUID keyOptionId = UUID.fromString(answerKey.path("correct_option_snapshot_id").asText());
+        UUID keyOptionId = UUID.fromString(answerKey.path("correct_option_snapshot_id").asString());
         int keyOrdinal = answerKey.path("correct_option_ordinal").asInt();
 
         OptionRow matched =
@@ -432,57 +442,57 @@ class SnapshotBuilderTests {
                         MAPPER);
 
         JsonNode sourceConfig = MAPPER.readTree(built.attemptRow().sourceConfigJson());
-        assertThat(sourceConfig.path("category").asText()).isEqualTo("TOEIC");
-        assertThat(sourceConfig.path("mode").asText()).isEqualTo("PRACTICE");
+        assertThat(sourceConfig.path("category").asString()).isEqualTo("TOEIC");
+        assertThat(sourceConfig.path("mode").asString()).isEqualTo("PRACTICE");
         assertThat(sourceConfig.path("questionCount").asInt()).isEqualTo(1);
-        assertThat(sourceConfig.path("practiceSetId").asText()).isEqualTo(SET_ID.toString());
+        assertThat(sourceConfig.path("practiceSetId").asString()).isEqualTo(SET_ID.toString());
 
         JsonNode pub = MAPPER.readTree(built.groupRows().getFirst().publicJson());
         assertThat(pub.path("schema_version").isInt()).isTrue();
         assertThat(pub.path("schema_version").asInt()).isEqualTo(1);
-        assertThat(pub.path("category").asText()).isEqualTo("TOEIC");
+        assertThat(pub.path("category").asString()).isEqualTo("TOEIC");
         assertThat(pub.path("part_number").isInt()).isTrue();
         assertThat(pub.path("part_number").asInt()).isEqualTo(3);
-        assertThat(pub.path("group_type").asText())
+        assertThat(pub.path("group_type").asString())
                 .isIn("CONVERSATION", "TALK", "TEXT_COMPLETION", "PASSAGE");
-        assertThat(pub.path("group_type").asText()).isEqualTo("CONVERSATION");
-        assertThat(pub.path("title").asText()).isEqualTo("Group title");
+        assertThat(pub.path("group_type").asString()).isEqualTo("CONVERSATION");
+        assertThat(pub.path("title").asString()).isEqualTo("Group title");
         assertThat(pub.path("speaker_count").isInt()).isTrue();
         assertThat(pub.path("speaker_count").asInt()).isEqualTo(2);
         assertThat(pub.path("materials").isArray()).isTrue();
         JsonNode audioMat = pub.path("materials").get(0);
-        assertThat(audioMat.path("material_key").asText()).isEqualTo("audio");
-        assertThat(audioMat.path("material_type").asText()).isEqualTo("AUDIO");
-        assertThat(audioMat.path("visibility").asText()).isEqualTo("BEFORE_SUBMIT");
+        assertThat(audioMat.path("material_key").asString()).isEqualTo("audio");
+        assertThat(audioMat.path("material_type").asString()).isEqualTo("AUDIO");
+        assertThat(audioMat.path("visibility").asString()).isEqualTo("BEFORE_SUBMIT");
         assertThat(audioMat.path("position").isInt()).isTrue();
-        assertThat(audioMat.path("media_asset_id").asText()).isEqualTo(MEDIA_ID.toString());
+        assertThat(audioMat.path("media_asset_id").asString()).isEqualTo(MEDIA_ID.toString());
         assertThat(audioMat.path("body").path("duration_seconds").asInt()).isEqualTo(41);
 
         JsonNode priv = MAPPER.readTree(built.groupRows().getFirst().privateJson());
         assertThat(priv.path("schema_version").asInt()).isEqualTo(1);
         assertThat(priv.path("materials").isArray()).isTrue();
         JsonNode trMat = priv.path("materials").get(0);
-        assertThat(trMat.path("material_key").asText()).isEqualTo("transcript");
-        assertThat(trMat.path("material_type").asText()).isEqualTo("TRANSCRIPT");
-        assertThat(trMat.path("visibility").asText()).isEqualTo("AFTER_SUBMIT");
+        assertThat(trMat.path("material_key").asString()).isEqualTo("transcript");
+        assertThat(trMat.path("material_type").asString()).isEqualTo("TRANSCRIPT");
+        assertThat(trMat.path("visibility").asString()).isEqualTo("AFTER_SUBMIT");
         JsonNode seg0 = trMat.path("body").path("segments").get(0);
-        assertThat(seg0.path("type").asText()).isEqualTo("speech");
-        assertThat(seg0.path("speaker").asText()).isEqualTo("W-Am");
-        assertThat(seg0.path("text").asText()).isEqualTo("hello");
+        assertThat(seg0.path("type").asString()).isEqualTo("speech");
+        assertThat(seg0.path("speaker").asString()).isEqualTo("W-Am");
+        assertThat(seg0.path("text").asString()).isEqualTo("hello");
 
         QuestionSnapshotRow qRow = built.questionRows().getFirst();
         JsonNode qJson = MAPPER.readTree(qRow.questionJson());
         assertThat(qJson.path("schema_version").asInt()).isEqualTo(1);
-        assertThat(qJson.path("category").asText()).isEqualTo("TOEIC");
+        assertThat(qJson.path("category").asString()).isEqualTo("TOEIC");
         assertThat(qJson.path("part_number").isInt()).isTrue();
         assertThat(qJson.path("part_number").asInt()).isEqualTo(3);
-        assertThat(qJson.path("question_type_code").asText()).isEqualTo("SINGLE_CHOICE");
-        assertThat(qJson.path("practice_mode").asText()).isEqualTo("STANDARD");
-        assertThat(qJson.path("option_order").asText()).isEqualTo("FIXED");
-        assertThat(qJson.path("option_display").asText()).isEqualTo("TEXT");
-        assertThat(qJson.path("question_kind").asText()).isEqualTo("STANDARD");
+        assertThat(qJson.path("question_type_code").asString()).isEqualTo("SINGLE_CHOICE");
+        assertThat(qJson.path("practice_mode").asString()).isEqualTo("STANDARD");
+        assertThat(qJson.path("option_order").asString()).isEqualTo("FIXED");
+        assertThat(qJson.path("option_display").asString()).isEqualTo("TEXT");
+        assertThat(qJson.path("question_kind").asString()).isEqualTo("STANDARD");
         assertThat(qJson.path("prompt").isTextual()).isTrue();
-        assertThat(qJson.path("refs").get(0).path("material_key").asText()).isEqualTo("audio");
+        assertThat(qJson.path("refs").get(0).path("material_key").asString()).isEqualTo("audio");
         assertThat(qJson.path("materials").isArray()).isTrue();
         assertThat(qJson.path("meta").has("topic_ids")).isTrue();
         assertThat(qJson.path("meta").path("topic_ids").isArray()).isTrue();
@@ -494,8 +504,8 @@ class SnapshotBuilderTests {
         assertThat(keyJson.hasNonNull("correct_option_snapshot_id")).isTrue();
         assertThat(keyJson.path("correct_option_ordinal").isInt()).isTrue();
         assertThat(keyJson.path("correct_option_ordinal").asInt()).isEqualTo(1);
-        assertThat(keyJson.path("explanation").asText()).isEqualTo("Explained.");
-        assertThat(keyJson.path("evidence").get(0).path("material_key").asText())
+        assertThat(keyJson.path("explanation").asString()).isEqualTo("Explained.");
+        assertThat(keyJson.path("evidence").get(0).path("material_key").asString())
                 .isEqualTo("transcript");
         assertThat(keyJson.path("evidence").get(0).has("anchor")).isFalse();
     }

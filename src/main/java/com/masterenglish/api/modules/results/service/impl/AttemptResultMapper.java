@@ -1,7 +1,5 @@
 package com.masterenglish.api.modules.results.service.impl;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.MaterialResponse;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.OptionResponse;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.SourceResponse;
@@ -23,11 +21,12 @@ import com.masterenglish.api.modules.results.repository.AttemptRepository.Result
 import com.masterenglish.api.modules.results.service.GradingOutcome;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Maps grading outcomes and Q1–Q5 result projections to response DTOs (T4 §3.M4–M6). */
 final class AttemptResultMapper {
@@ -96,8 +95,9 @@ final class AttemptResultMapper {
             List<ResultQuestionRow> questionRows,
             List<ResultOptionRow> optionRows,
             List<ResultAnswerRow> answerRows,
-            ObjectMapper objectMapper) {
+            JsonMapper jsonMapper) {
         UUID attemptId = header.getId();
+        String mediaUrlPrefix = SnapshotBuilder.mediaUrlPrefix(attemptId);
         List<UUID> topicIds =
                 ActiveAttemptMapper.resolveSourceTopics(
                         header.getSourceType(), header.getSourceTopicId(), header.getTopicIds());
@@ -106,16 +106,16 @@ final class AttemptResultMapper {
 
         List<GroupResultResponse> groups = new ArrayList<>(groupRows.size());
         for (ResultGroupRow row : groupRows) {
-            JsonNode pub = ActiveAttemptMapper.readTree(objectMapper, row.getPublicJson());
+            JsonNode pub = ActiveAttemptMapper.readTree(jsonMapper, row.getPublicJson());
             List<MaterialResponse> pubMaterials =
                     ActiveAttemptMapper.mapMaterials(
-                            attemptId, pub.path("materials"), objectMapper);
+                            mediaUrlPrefix, pub.path("materials"), jsonMapper);
             List<MaterialResponse> reviewMaterials = List.of();
             if (row.getPrivateJson() != null) {
-                JsonNode priv = ActiveAttemptMapper.readTree(objectMapper, row.getPrivateJson());
+                JsonNode priv = ActiveAttemptMapper.readTree(jsonMapper, row.getPrivateJson());
                 reviewMaterials =
                         ActiveAttemptMapper.mapMaterials(
-                                attemptId, priv.path("materials"), objectMapper);
+                                mediaUrlPrefix, priv.path("materials"), jsonMapper);
             }
             groups.add(
                     new GroupResultResponse(
@@ -124,25 +124,24 @@ final class AttemptResultMapper {
                             row.getPartNumber(),
                             ActiveAttemptMapper.textOrNull(pub, "group_type"),
                             ActiveAttemptMapper.textOrNull(pub, "title"),
-                            pub.hasNonNull("speaker_count")
-                                    ? pub.get("speaker_count").asInt()
-                                    : null,
+                            ActiveAttemptMapper.intOrNull(pub, "speaker_count"),
                             pubMaterials,
                             reviewMaterials));
         }
 
-        Map<UUID, List<OptionResponse>> optionsBySnapshot = new LinkedHashMap<>();
-        Map<UUID, Map<UUID, String>> optionLabelsBySnapshot = new HashMap<>();
+        Map<UUID, List<OptionResponse>> optionsBySnapshot = HashMap.newHashMap(questionRows.size());
+        Map<UUID, Map<UUID, String>> optionLabelsBySnapshot =
+                HashMap.newHashMap(questionRows.size());
         for (ResultOptionRow row : optionRows) {
             optionsBySnapshot
-                    .computeIfAbsent(row.getSnapshotId(), k -> new ArrayList<>())
+                    .computeIfAbsent(row.getSnapshotId(), k -> new ArrayList<>(4))
                     .add(new OptionResponse(row.getId(), row.getLabel(), row.getBody()));
             optionLabelsBySnapshot
-                    .computeIfAbsent(row.getSnapshotId(), k -> new HashMap<>())
+                    .computeIfAbsent(row.getSnapshotId(), k -> HashMap.newHashMap(4))
                     .put(row.getId(), row.getLabel());
         }
 
-        Map<UUID, ResultAnswerRow> answerBySnapshot = new HashMap<>();
+        Map<UUID, ResultAnswerRow> answerBySnapshot = HashMap.newHashMap(answerRows.size());
         for (ResultAnswerRow row : answerRows) {
             answerBySnapshot.put(row.getSnapshotId(), row);
         }
@@ -152,8 +151,8 @@ final class AttemptResultMapper {
         List<QuestionResultResponse> questions = new ArrayList<>(questionRows.size());
 
         for (ResultQuestionRow row : questionRows) {
-            JsonNode qJson = ActiveAttemptMapper.readTree(objectMapper, row.getQuestionJson());
-            JsonNode keyJson = ActiveAttemptMapper.readTree(objectMapper, row.getAnswerKeyJson());
+            JsonNode qJson = ActiveAttemptMapper.readTree(jsonMapper, row.getQuestionJson());
+            JsonNode keyJson = ActiveAttemptMapper.readTree(jsonMapper, row.getAnswerKeyJson());
 
             List<OptionResponse> opts = optionsBySnapshot.getOrDefault(row.getId(), List.of());
             ResultAnswerRow ans = answerBySnapshot.get(row.getId());
@@ -172,13 +171,13 @@ final class AttemptResultMapper {
             }
 
             UUID correctOptionId =
-                    UUID.fromString(keyJson.path("correct_option_snapshot_id").asText());
-            String correctOptionLabel =
-                    optionLabelsBySnapshot
-                            .getOrDefault(row.getId(), Map.of())
-                            .getOrDefault(
-                                    correctOptionId,
-                                    ordinalToLabel(keyJson.path("correct_option_ordinal").asInt()));
+                    UUID.fromString(keyJson.path("correct_option_snapshot_id").asString());
+            Map<UUID, String> labels = optionLabelsBySnapshot.get(row.getId());
+            String correctOptionLabel = labels != null ? labels.get(correctOptionId) : null;
+            if (correctOptionLabel == null) {
+                correctOptionLabel =
+                        ordinalToLabel(keyJson.path("correct_option_ordinal").asInt(0));
+            }
 
             ReviewResponse review =
                     new ReviewResponse(
@@ -203,7 +202,7 @@ final class AttemptResultMapper {
                             ActiveAttemptMapper.textOrNull(qJson, "insert_sentence"),
                             ActiveAttemptMapper.mapRefs(qJson.path("refs")),
                             ActiveAttemptMapper.mapMaterials(
-                                    attemptId, qJson.path("materials"), objectMapper),
+                                    mediaUrlPrefix, qJson.path("materials"), jsonMapper),
                             opts,
                             new AnswerResultResponse(selectedOptionId, isCorrect),
                             review));

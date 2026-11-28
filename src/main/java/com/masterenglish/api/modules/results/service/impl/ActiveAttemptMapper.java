@@ -1,9 +1,5 @@
 package com.masterenglish.api.modules.results.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.GroupResponse;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.MaterialResponse;
@@ -19,13 +15,19 @@ import com.masterenglish.api.modules.results.repository.AttemptRepository.Public
 import com.masterenglish.api.modules.results.repository.AttemptRepository.SavedAnswerRow;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Maps public R1–R5 projections to {@link ActiveAttemptResponse} (brief T3 §3.M6). */
 final class ActiveAttemptMapper {
+
+    private static final SavedAnswerResponse EMPTY_SAVED_ANSWER = new SavedAnswerResponse(null, 0);
 
     private ActiveAttemptMapper() {}
 
@@ -35,8 +37,9 @@ final class ActiveAttemptMapper {
             List<PublicQuestionRow> questionRows,
             List<PublicOptionRow> optionRows,
             List<SavedAnswerRow> answerRows,
-            ObjectMapper objectMapper) {
+            JsonMapper jsonMapper) {
         UUID attemptId = header.getId();
+        String mediaUrlPrefix = SnapshotBuilder.mediaUrlPrefix(attemptId);
 
         List<UUID> topicIds =
                 resolveSourceTopics(
@@ -46,13 +49,12 @@ final class ActiveAttemptMapper {
 
         List<GroupResponse> groups = new ArrayList<>(groupRows.size());
         for (PublicGroupRow row : groupRows) {
-            JsonNode json = readTree(objectMapper, row.getPublicJson());
+            JsonNode json = readTree(jsonMapper, row.getPublicJson());
             String groupType = textOrNull(json, "group_type");
             String title = textOrNull(json, "title");
-            Integer speakerCount =
-                    json.hasNonNull("speaker_count") ? json.get("speaker_count").asInt() : null;
+            Integer speakerCount = intOrNull(json, "speaker_count");
             List<MaterialResponse> materials =
-                    mapMaterials(attemptId, json.path("materials"), objectMapper);
+                    mapMaterials(mediaUrlPrefix, json.path("materials"), jsonMapper);
             groups.add(
                     new GroupResponse(
                             row.getId(),
@@ -64,14 +66,14 @@ final class ActiveAttemptMapper {
                             materials));
         }
 
-        Map<UUID, List<OptionResponse>> optionsBySnapshot = new LinkedHashMap<>();
+        Map<UUID, List<OptionResponse>> optionsBySnapshot = HashMap.newHashMap(questionRows.size());
         for (PublicOptionRow row : optionRows) {
             optionsBySnapshot
-                    .computeIfAbsent(row.getSnapshotId(), k -> new ArrayList<>())
+                    .computeIfAbsent(row.getSnapshotId(), k -> new ArrayList<>(4))
                     .add(new OptionResponse(row.getId(), row.getLabel(), row.getBody()));
         }
 
-        Map<UUID, SavedAnswerResponse> answerBySnapshot = new LinkedHashMap<>();
+        Map<UUID, SavedAnswerResponse> answerBySnapshot = HashMap.newHashMap(answerRows.size());
         for (SavedAnswerRow row : answerRows) {
             answerBySnapshot.put(
                     row.getSnapshotId(),
@@ -79,9 +81,10 @@ final class ActiveAttemptMapper {
         }
 
         List<QuestionResponse> questions = new ArrayList<>(questionRows.size());
-        Map<UUID, SavedAnswerResponse> orderedSavedAnswers = new LinkedHashMap<>();
+        Map<UUID, SavedAnswerResponse> orderedSavedAnswers =
+                LinkedHashMap.newLinkedHashMap(questionRows.size());
         for (PublicQuestionRow row : questionRows) {
-            JsonNode json = readTree(objectMapper, row.getQuestionJson());
+            JsonNode json = readTree(jsonMapper, row.getQuestionJson());
             String questionKind = textOrNull(json, "question_kind");
             String optionDisplay = textOrNull(json, "option_display");
             String prompt = textOrNull(json, "prompt");
@@ -89,7 +92,7 @@ final class ActiveAttemptMapper {
             String insertSentence = textOrNull(json, "insert_sentence");
             List<RefResponse> refs = mapRefs(json.path("refs"));
             List<MaterialResponse> materials =
-                    mapMaterials(attemptId, json.path("materials"), objectMapper);
+                    mapMaterials(mediaUrlPrefix, json.path("materials"), jsonMapper);
             List<OptionResponse> opts = optionsBySnapshot.getOrDefault(row.getId(), List.of());
 
             questions.add(
@@ -108,8 +111,7 @@ final class ActiveAttemptMapper {
                             materials,
                             opts));
             orderedSavedAnswers.put(
-                    row.getId(),
-                    answerBySnapshot.getOrDefault(row.getId(), new SavedAnswerResponse(null, 0)));
+                    row.getId(), answerBySnapshot.getOrDefault(row.getId(), EMPTY_SAVED_ANSWER));
         }
 
         return new ActiveAttemptResponse(
@@ -152,7 +154,7 @@ final class ActiveAttemptMapper {
     }
 
     static List<MaterialResponse> mapMaterials(
-            UUID attemptId, JsonNode matsNode, ObjectMapper mapper) {
+            String mediaUrlPrefix, JsonNode matsNode, JsonMapper mapper) {
         if (!matsNode.isArray() || matsNode.isEmpty()) {
             return List.of();
         }
@@ -160,12 +162,10 @@ final class ActiveAttemptMapper {
         for (JsonNode m : matsNode) {
             String key = textOrNull(m, "material_key");
             String type = textOrNull(m, "material_type");
-            int position = m.path("position").asInt();
+            int position = m.path("position").asInt(0);
             String mediaIdStr = textOrNull(m, "media_asset_id");
             String mediaUrl =
-                    mediaIdStr != null
-                            ? SnapshotBuilder.mediaUrl(attemptId, UUID.fromString(mediaIdStr))
-                            : null;
+                    mediaIdStr != null ? mediaUrlPrefix + UUID.fromString(mediaIdStr) : null;
             out.add(
                     new MaterialResponse(
                             key, type, position, mediaUrl, toBody(mapper, m.path("body"))));
@@ -173,20 +173,24 @@ final class ActiveAttemptMapper {
         return out;
     }
 
-    static Map<String, Object> toBody(ObjectMapper mapper, JsonNode body) {
-        return body.isObject()
-                ? mapper.convertValue(body, new TypeReference<LinkedHashMap<String, Object>>() {})
-                : Map.of();
+    static JsonNode toBody(JsonMapper mapper, JsonNode body) {
+        return body.isObject() ? body : mapper.createObjectNode();
     }
 
     static String textOrNull(JsonNode node, String field) {
-        return node.hasNonNull(field) ? node.get(field).asText() : null;
+        JsonNode value = node.get(field);
+        return value != null && !value.isNull() ? value.asString() : null;
     }
 
-    static JsonNode readTree(ObjectMapper mapper, String json) {
+    static Integer intOrNull(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value != null && !value.isNull() ? value.asInt() : null;
+    }
+
+    static JsonNode readTree(JsonMapper mapper, String json) {
         try {
             return mapper.readTree(json);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Malformed snapshot JSON", e);
         }
     }

@@ -1,10 +1,5 @@
 package com.masterenglish.api.modules.results.service.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.events.PracticeEvents.SealGroup;
 import com.masterenglish.api.common.events.PracticeEvents.SealMaterial;
 import com.masterenglish.api.common.events.PracticeEvents.SealOption;
@@ -37,6 +32,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Pure snapshot builder mapping {@link SealSource} into DB write rows and active DTOs (02 §6). */
 final class SnapshotBuilder {
@@ -63,7 +63,7 @@ final class SnapshotBuilder {
             UUID singleTopicId,
             List<UUID> requestedTopicIds,
             SealSource seal,
-            ObjectMapper objectMapper) {
+            JsonMapper jsonMapper) {
         List<UUID> sortedMixedTopics =
                 "MIXED_GRAMMAR".equals(sourceType) && requestedTopicIds != null
                         ? requestedTopicIds.stream()
@@ -85,7 +85,7 @@ final class SnapshotBuilder {
                         seal.questions().size(),
                         seal.practiceSetId(),
                         responseTopics,
-                        objectMapper);
+                        jsonMapper);
 
         NewAttemptRow attemptRow =
                 new NewAttemptRow(
@@ -103,8 +103,9 @@ final class SnapshotBuilder {
                         attemptMode,
                         now);
 
+        String mediaPrefix = mediaUrlPrefix(attemptId);
         Set<UUID> mediaAssetIds = new LinkedHashSet<>();
-        Map<UUID, UUID> groupSnapshotIdBySource = new HashMap<>();
+        Map<UUID, UUID> groupSnapshotIdBySource = HashMap.newHashMap(seal.groups().size());
         List<GroupSnapshotRow> groupRows = new ArrayList<>(seal.groups().size());
         List<GroupResponse> groupResponses = new ArrayList<>(seal.groups().size());
 
@@ -125,8 +126,10 @@ final class SnapshotBuilder {
                 }
             }
 
-            String publicJson = buildGroupPublicJson(group, publicMaterials, objectMapper);
-            String privateJson = buildGroupPrivateJson(privateMaterials, objectMapper);
+            List<JsonNode> publicBodies = parseMaterialBodies(publicMaterials, jsonMapper);
+            String publicJson =
+                    buildGroupPublicJson(group, publicMaterials, publicBodies, jsonMapper);
+            String privateJson = buildGroupPrivateJson(privateMaterials, jsonMapper);
 
             groupRows.add(
                     new GroupSnapshotRow(
@@ -140,7 +143,7 @@ final class SnapshotBuilder {
                             privateJson));
 
             List<MaterialResponse> matDtos =
-                    toMaterialResponses(attemptId, publicMaterials, objectMapper);
+                    toMaterialResponses(mediaPrefix, publicMaterials, publicBodies, jsonMapper);
             groupResponses.add(
                     new GroupResponse(
                             groupSnapshotId,
@@ -153,9 +156,10 @@ final class SnapshotBuilder {
         }
 
         List<QuestionSnapshotRow> questionRows = new ArrayList<>(seal.questions().size());
-        List<OptionRow> optionRows = new ArrayList<>();
+        List<OptionRow> optionRows = new ArrayList<>(seal.questions().size() * 4);
         List<QuestionResponse> questionResponses = new ArrayList<>(seal.questions().size());
-        Map<UUID, SavedAnswerResponse> savedAnswers = new LinkedHashMap<>();
+        Map<UUID, SavedAnswerResponse> savedAnswers =
+                LinkedHashMap.newLinkedHashMap(seal.questions().size());
 
         for (SealQuestion q : seal.questions()) {
             UUID snapshotId = UUID.randomUUID();
@@ -177,10 +181,10 @@ final class SnapshotBuilder {
 
             List<SealOption> orderedOptions = orderOptions(requestId, q);
             List<OptionResponse> optionDtos = new ArrayList<>(orderedOptions.size());
-            ArrayNode optionTranscripts = objectMapper.createArrayNode();
+            boolean labelOnly = "LABEL_ONLY".equals(q.optionDisplay());
+            ArrayNode optionTranscripts = labelOnly ? jsonMapper.createArrayNode() : null;
             UUID correctOptionSnapshotId = null;
             Integer correctOrdinal = null;
-            boolean labelOnly = "LABEL_ONLY".equals(q.optionDisplay());
 
             for (int i = 0; i < orderedOptions.size(); i++) {
                 SealOption srcOpt = orderedOptions.get(i);
@@ -205,7 +209,7 @@ final class SnapshotBuilder {
                 optionDtos.add(new OptionResponse(optionSnapshotId, label, storedBody));
 
                 if (labelOnly) {
-                    ObjectNode tr = objectMapper.createObjectNode();
+                    ObjectNode tr = jsonMapper.createObjectNode();
                     tr.put("ordinal", position);
                     tr.put("label", label);
                     tr.put("speaker", srcOpt.speaker());
@@ -219,14 +223,15 @@ final class SnapshotBuilder {
                         "Missing correct option in sealed question " + q.questionId());
             }
 
-            String questionJson = buildQuestionJson(q, publicMaterials, objectMapper);
+            List<JsonNode> publicBodies = parseMaterialBodies(publicMaterials, jsonMapper);
+            String questionJson = buildQuestionJson(q, publicMaterials, publicBodies, jsonMapper);
             String keyJson =
                     buildAnswerKeyJson(
                             q,
                             correctOptionSnapshotId,
                             correctOrdinal,
-                            labelOnly ? optionTranscripts : null,
-                            objectMapper);
+                            optionTranscripts,
+                            jsonMapper);
 
             UUID attributedTopicId =
                     "GRAMMAR".equals(q.category()) ? resolveGrammarTopicId(q) : null;
@@ -247,11 +252,13 @@ final class SnapshotBuilder {
                             keyJson));
 
             List<RefResponse> refDtos =
-                    q.refs().stream()
-                            .map(r -> new RefResponse(r.materialKey(), r.anchor()))
-                            .toList();
+                    q.refs().isEmpty()
+                            ? List.of()
+                            : q.refs().stream()
+                                    .map(r -> new RefResponse(r.materialKey(), r.anchor()))
+                                    .toList();
             List<MaterialResponse> qMatDtos =
-                    toMaterialResponses(attemptId, publicMaterials, objectMapper);
+                    toMaterialResponses(mediaPrefix, publicMaterials, publicBodies, jsonMapper);
 
             questionResponses.add(
                     new QuestionResponse(
@@ -347,7 +354,7 @@ final class SnapshotBuilder {
             int questionCount,
             UUID practiceSetId,
             List<UUID> topicIds,
-            ObjectMapper mapper) {
+            JsonMapper mapper) {
         ObjectNode node = mapper.createObjectNode();
         node.put("category", category);
         node.put("mode", mode);
@@ -363,7 +370,10 @@ final class SnapshotBuilder {
     }
 
     private static String buildGroupPublicJson(
-            SealGroup group, List<SealMaterial> publicMaterials, ObjectMapper mapper) {
+            SealGroup group,
+            List<SealMaterial> publicMaterials,
+            List<JsonNode> publicBodies,
+            JsonMapper mapper) {
         ObjectNode node = mapper.createObjectNode();
         node.put("schema_version", 1);
         node.put("category", "TOEIC");
@@ -375,23 +385,29 @@ final class SnapshotBuilder {
         if (group.speakerCount() != null) {
             node.put("speaker_count", group.speakerCount());
         }
-        node.set("materials", toMaterialNodes(publicMaterials, mapper));
+        node.set("materials", toMaterialNodes(publicMaterials, publicBodies, mapper));
         return writeJson(mapper, node);
     }
 
     private static String buildGroupPrivateJson(
-            List<SealMaterial> privateMaterials, ObjectMapper mapper) {
+            List<SealMaterial> privateMaterials, JsonMapper mapper) {
         if (privateMaterials.isEmpty()) {
             return null;
         }
         ObjectNode node = mapper.createObjectNode();
         node.put("schema_version", 1);
-        node.set("materials", toMaterialNodes(privateMaterials, mapper));
+        node.set(
+                "materials",
+                toMaterialNodes(
+                        privateMaterials, parseMaterialBodies(privateMaterials, mapper), mapper));
         return writeJson(mapper, node);
     }
 
     private static String buildQuestionJson(
-            SealQuestion q, List<SealMaterial> publicMaterials, ObjectMapper mapper) {
+            SealQuestion q,
+            List<SealMaterial> publicMaterials,
+            List<JsonNode> publicBodies,
+            JsonMapper mapper) {
         ObjectNode node = mapper.createObjectNode();
         node.put("schema_version", 1);
         node.put("category", q.category());
@@ -417,7 +433,7 @@ final class SnapshotBuilder {
             node.put("insert_sentence", q.insertSentence());
         }
         node.set("refs", toRefNodes(q.refs(), mapper));
-        node.set("materials", toMaterialNodes(publicMaterials, mapper));
+        node.set("materials", toMaterialNodes(publicMaterials, publicBodies, mapper));
 
         ObjectNode meta = node.putObject("meta");
         ArrayNode topicArr = meta.putArray("topic_ids");
@@ -432,7 +448,7 @@ final class SnapshotBuilder {
             UUID correctOptionSnapshotId,
             int correctOrdinal,
             ArrayNode optionTranscripts,
-            ObjectMapper mapper) {
+            JsonMapper mapper) {
         ObjectNode node = mapper.createObjectNode();
         node.put("schema_version", 1);
         node.put("correct_option_snapshot_id", correctOptionSnapshotId.toString());
@@ -450,7 +466,7 @@ final class SnapshotBuilder {
         return writeJson(mapper, node);
     }
 
-    private static ArrayNode toRefNodes(List<SealRef> refs, ObjectMapper mapper) {
+    private static ArrayNode toRefNodes(List<SealRef> refs, JsonMapper mapper) {
         ArrayNode arr = mapper.createArrayNode();
         for (SealRef ref : refs) {
             ObjectNode r = mapper.createObjectNode();
@@ -463,9 +479,23 @@ final class SnapshotBuilder {
         return arr;
     }
 
-    private static ArrayNode toMaterialNodes(List<SealMaterial> materials, ObjectMapper mapper) {
-        ArrayNode arr = mapper.createArrayNode();
+    private static List<JsonNode> parseMaterialBodies(
+            List<SealMaterial> materials, JsonMapper mapper) {
+        if (materials.isEmpty()) {
+            return List.of();
+        }
+        List<JsonNode> bodies = new ArrayList<>(materials.size());
         for (SealMaterial m : materials) {
+            bodies.add(readTree(mapper, m.bodyJson()));
+        }
+        return bodies;
+    }
+
+    private static ArrayNode toMaterialNodes(
+            List<SealMaterial> materials, List<JsonNode> bodies, JsonMapper mapper) {
+        ArrayNode arr = mapper.createArrayNode();
+        for (int i = 0; i < materials.size(); i++) {
+            SealMaterial m = materials.get(i);
             ObjectNode node = mapper.createObjectNode();
             node.put("material_key", m.materialKey());
             node.put("material_type", m.materialType());
@@ -474,45 +504,55 @@ final class SnapshotBuilder {
             if (m.mediaAssetId() != null) {
                 node.put("media_asset_id", m.mediaAssetId().toString());
             }
-            node.set("body", readTree(mapper, m.bodyJson()));
+            node.set("body", bodies.get(i));
             arr.add(node);
         }
         return arr;
     }
 
     private static List<MaterialResponse> toMaterialResponses(
-            UUID attemptId, List<SealMaterial> materials, ObjectMapper mapper) {
+            String mediaPrefix,
+            List<SealMaterial> materials,
+            List<JsonNode> bodies,
+            JsonMapper mapper) {
+        if (materials.isEmpty()) {
+            return List.of();
+        }
         List<MaterialResponse> out = new ArrayList<>(materials.size());
-        for (SealMaterial m : materials) {
-            String mediaUrl =
-                    m.mediaAssetId() != null ? mediaUrl(attemptId, m.mediaAssetId()) : null;
+        for (int i = 0; i < materials.size(); i++) {
+            SealMaterial m = materials.get(i);
+            String mediaUrl = m.mediaAssetId() != null ? mediaPrefix + m.mediaAssetId() : null;
             out.add(
                     new MaterialResponse(
                             m.materialKey(),
                             m.materialType(),
                             m.position(),
                             mediaUrl,
-                            ActiveAttemptMapper.toBody(mapper, readTree(mapper, m.bodyJson()))));
+                            ActiveAttemptMapper.toBody(mapper, bodies.get(i))));
         }
         return out;
     }
 
-    static String mediaUrl(UUID attemptId, UUID mediaAssetId) {
-        return "/api/v1/attempts/" + attemptId + "/media/" + mediaAssetId;
+    static String mediaUrlPrefix(UUID attemptId) {
+        return "/api/v1/attempts/" + attemptId + "/media/";
     }
 
-    private static JsonNode readTree(ObjectMapper mapper, String json) {
+    static String mediaUrl(UUID attemptId, UUID mediaAssetId) {
+        return mediaUrlPrefix(attemptId) + mediaAssetId;
+    }
+
+    private static JsonNode readTree(JsonMapper mapper, String json) {
         try {
             return json == null ? mapper.createObjectNode() : mapper.readTree(json);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Malformed material JSON", e);
         }
     }
 
-    private static String writeJson(ObjectMapper mapper, ObjectNode node) {
+    private static String writeJson(JsonMapper mapper, ObjectNode node) {
         try {
             return mapper.writeValueAsString(node);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Failed to serialize snapshot JSON", e);
         }
     }

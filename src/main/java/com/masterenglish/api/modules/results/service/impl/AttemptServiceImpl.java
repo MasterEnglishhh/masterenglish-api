@@ -1,6 +1,5 @@
 package com.masterenglish.api.modules.results.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
@@ -67,6 +66,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class AttemptServiceImpl implements AttemptService {
@@ -94,7 +94,8 @@ public class AttemptServiceImpl implements AttemptService {
     private final AttemptRepository attempts;
     private final AttemptGradingEngine gradingEngine;
     private final TransactionTemplate tx;
-    private final ObjectMapper objectMapper;
+    private final TransactionTemplate readOnlyTx;
+    private final JsonMapper jsonMapper;
     private final Clock clock;
     private final AttemptRateLimiter rateLimiter;
 
@@ -105,7 +106,7 @@ public class AttemptServiceImpl implements AttemptService {
             AttemptRepository attempts,
             AttemptGradingEngine gradingEngine,
             PlatformTransactionManager transactionManager,
-            ObjectMapper objectMapper,
+            JsonMapper jsonMapper,
             Clock clock) {
         this.identityEvents = identityEvents;
         this.practiceEvents = practiceEvents;
@@ -113,7 +114,9 @@ public class AttemptServiceImpl implements AttemptService {
         this.attempts = attempts;
         this.gradingEngine = gradingEngine;
         this.tx = new TransactionTemplate(transactionManager);
-        this.objectMapper = objectMapper;
+        this.readOnlyTx = new TransactionTemplate(transactionManager);
+        this.readOnlyTx.setReadOnly(true);
+        this.jsonMapper = jsonMapper;
         this.clock = clock;
         this.rateLimiter = new AttemptRateLimiter(clock);
     }
@@ -218,9 +221,25 @@ public class AttemptServiceImpl implements AttemptService {
     }
 
     @Override
-    @Transactional
     public ActiveAttemptResponse get(UUID userId, UUID attemptId) {
-        return loadActiveAttemptAutoSubmittingOverdue(attemptId, userId);
+        LoadedActiveAttempt loaded =
+                readOnlyTx.execute(
+                        status -> {
+                            AttemptHeaderRow header = requireHeader(attemptId, userId);
+                            if (isOverdue(header.getStatus(), header.getDeadlineAt(), now())) {
+                                return null;
+                            }
+                            return fetchActiveAttemptRows(header);
+                        });
+        if (loaded == null) {
+            loaded =
+                    tx.execute(
+                            status -> {
+                                gradeOverdueIfStillOpen(attemptId, userId, now());
+                                return fetchActiveAttemptRows(requireHeader(attemptId, userId));
+                            });
+        }
+        return mapActiveAttempt(loaded);
     }
 
     @Override
@@ -381,39 +400,34 @@ public class AttemptServiceImpl implements AttemptService {
     }
 
     @Override
-    @Transactional
     public AttemptResultResponse results(UUID userId, UUID attemptId) {
-        ResultHeaderRow header =
-                attempts.findHeaderForResult(attemptId, userId)
-                        .orElseThrow(
-                                () ->
-                                        new BusinessException(
-                                                ErrorCode.RESOURCE_NOT_FOUND,
-                                                "Attempt not found."));
-        Instant now = now();
-        if ("IN_PROGRESS".equals(header.getStatus())
-                && header.getDeadlineAt() != null
-                && !header.getDeadlineAt().isAfter(now)) {
-            gradeOverdueIfStillOpen(attemptId, userId, now);
-            header =
-                    attempts.findHeaderForResult(attemptId, userId)
-                            .orElseThrow(
-                                    () ->
-                                            new BusinessException(
-                                                    ErrorCode.RESOURCE_NOT_FOUND,
-                                                    "Attempt not found."));
+        LoadedResult loaded =
+                readOnlyTx.execute(
+                        status -> {
+                            ResultHeaderRow header = requireResultHeader(attemptId, userId);
+                            if (isOverdue(header.getStatus(), header.getDeadlineAt(), now())) {
+                                return null;
+                            }
+                            requireSubmittedStatus(header.getStatus());
+                            return fetchResultRows(header);
+                        });
+        if (loaded == null) {
+            loaded =
+                    tx.execute(
+                            status -> {
+                                gradeOverdueIfStillOpen(attemptId, userId, now());
+                                ResultHeaderRow header = requireResultHeader(attemptId, userId);
+                                requireSubmittedStatus(header.getStatus());
+                                return fetchResultRows(header);
+                            });
         }
-        if (!"SUBMITTED".equals(header.getStatus())) {
-            throw new BusinessException(
-                    ErrorCode.ATTEMPT_NOT_SUBMITTED,
-                    "Results are available only after the attempt is submitted.",
-                    Map.of("attemptStatus", header.getStatus()));
-        }
-        List<ResultGroupRow> groups = attempts.findGroupsForResult(attemptId);
-        List<ResultQuestionRow> questions = attempts.findQuestionsForResult(attemptId);
-        List<ResultOptionRow> options = attempts.findOptionsForResult(attemptId);
-        List<ResultAnswerRow> answers = attempts.findAnswersForResult(attemptId);
-        return AttemptResultMapper.map(header, groups, questions, options, answers, objectMapper);
+        return AttemptResultMapper.map(
+                loaded.header(),
+                loaded.groups(),
+                loaded.questions(),
+                loaded.options(),
+                loaded.answers(),
+                jsonMapper);
     }
 
     private void gradeOverdueIfStillOpen(UUID attemptId, UUID userId, Instant now) {
@@ -551,7 +565,7 @@ public class AttemptServiceImpl implements AttemptService {
                         src.topicId(),
                         src.topicIds(),
                         seal,
-                        objectMapper);
+                        jsonMapper);
 
         attempts.insertAttempt(built.attemptRow());
         attempts.insertSourceTopics(attemptId, built.sourceTopicIds());
@@ -580,43 +594,94 @@ public class AttemptServiceImpl implements AttemptService {
                     ErrorCode.IDEMPOTENCY_CONFLICT,
                     "Idempotency-Key was already used with a different payload.");
         }
-        return StartResult.of(loadActiveAttemptAutoSubmittingOverdue(row.getId(), userId), false);
+        LoadedActiveAttempt loaded =
+                loadActiveAttemptRowsAutoSubmittingOverdue(row.getId(), userId);
+        return StartResult.of(mapActiveAttempt(loaded), false);
     }
 
-    private ActiveAttemptResponse loadActiveAttemptAutoSubmittingOverdue(
+    private LoadedActiveAttempt loadActiveAttemptRowsAutoSubmittingOverdue(
             UUID attemptId, UUID userId) {
-        AttemptHeaderRow header =
-                attempts.findHeader(attemptId, userId)
-                        .orElseThrow(
-                                () ->
-                                        new BusinessException(
-                                                ErrorCode.RESOURCE_NOT_FOUND,
-                                                "Attempt not found."));
+        AttemptHeaderRow header = requireHeader(attemptId, userId);
         Instant now = now();
-        if ("IN_PROGRESS".equals(header.getStatus())
-                && header.getDeadlineAt() != null
-                && !header.getDeadlineAt().isAfter(now)) {
+        if (isOverdue(header.getStatus(), header.getDeadlineAt(), now)) {
             gradeOverdueIfStillOpen(attemptId, userId, now);
-            header =
-                    attempts.findHeader(attemptId, userId)
-                            .orElseThrow(
-                                    () ->
-                                            new BusinessException(
-                                                    ErrorCode.RESOURCE_NOT_FOUND,
-                                                    "Attempt not found."));
+            header = requireHeader(attemptId, userId);
         }
-        return loadActiveAttempt(header);
+        return fetchActiveAttemptRows(header);
     }
 
-    private ActiveAttemptResponse loadActiveAttempt(AttemptHeaderRow header) {
-        UUID attemptId = header.getId();
-        List<PublicGroupRow> groups = attempts.findPublicGroups(attemptId);
-        List<PublicQuestionRow> questions = attempts.findPublicQuestions(attemptId);
-        List<PublicOptionRow> options = attempts.findPublicOptions(attemptId);
-        List<SavedAnswerRow> savedAnswers = attempts.findSavedAnswers(attemptId);
-        return ActiveAttemptMapper.map(
-                header, groups, questions, options, savedAnswers, objectMapper);
+    private AttemptHeaderRow requireHeader(UUID attemptId, UUID userId) {
+        return attempts.findHeader(attemptId, userId)
+                .orElseThrow(
+                        () ->
+                                new BusinessException(
+                                        ErrorCode.RESOURCE_NOT_FOUND, "Attempt not found."));
     }
+
+    private ResultHeaderRow requireResultHeader(UUID attemptId, UUID userId) {
+        return attempts.findHeaderForResult(attemptId, userId)
+                .orElseThrow(
+                        () ->
+                                new BusinessException(
+                                        ErrorCode.RESOURCE_NOT_FOUND, "Attempt not found."));
+    }
+
+    private static boolean isOverdue(String status, Instant deadlineAt, Instant now) {
+        return "IN_PROGRESS".equals(status) && deadlineAt != null && !deadlineAt.isAfter(now);
+    }
+
+    private static void requireSubmittedStatus(String status) {
+        if (!"SUBMITTED".equals(status)) {
+            throw new BusinessException(
+                    ErrorCode.ATTEMPT_NOT_SUBMITTED,
+                    "Results are available only after the attempt is submitted.",
+                    Map.of("attemptStatus", status));
+        }
+    }
+
+    private LoadedActiveAttempt fetchActiveAttemptRows(AttemptHeaderRow header) {
+        UUID attemptId = header.getId();
+        return new LoadedActiveAttempt(
+                header,
+                attempts.findPublicGroups(attemptId),
+                attempts.findPublicQuestions(attemptId),
+                attempts.findPublicOptions(attemptId),
+                attempts.findSavedAnswers(attemptId));
+    }
+
+    private LoadedResult fetchResultRows(ResultHeaderRow header) {
+        UUID attemptId = header.getId();
+        return new LoadedResult(
+                header,
+                attempts.findGroupsForResult(attemptId),
+                attempts.findQuestionsForResult(attemptId),
+                attempts.findOptionsForResult(attemptId),
+                attempts.findAnswersForResult(attemptId));
+    }
+
+    private ActiveAttemptResponse mapActiveAttempt(LoadedActiveAttempt loaded) {
+        return ActiveAttemptMapper.map(
+                loaded.header(),
+                loaded.groups(),
+                loaded.questions(),
+                loaded.options(),
+                loaded.savedAnswers(),
+                jsonMapper);
+    }
+
+    private record LoadedActiveAttempt(
+            AttemptHeaderRow header,
+            List<PublicGroupRow> groups,
+            List<PublicQuestionRow> questions,
+            List<PublicOptionRow> options,
+            List<SavedAnswerRow> savedAnswers) {}
+
+    private record LoadedResult(
+            ResultHeaderRow header,
+            List<ResultGroupRow> groups,
+            List<ResultQuestionRow> questions,
+            List<ResultOptionRow> options,
+            List<ResultAnswerRow> answers) {}
 
     private static UUID parseIdempotencyKey(String raw) {
         if (raw == null || raw.isBlank()) {

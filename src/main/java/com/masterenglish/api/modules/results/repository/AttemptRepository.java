@@ -346,7 +346,7 @@ public interface AttemptRepository
                     """
                     SELECT id, position, display_number AS displayNumber,
                            group_snapshot_id AS groupSnapshotId, part_number AS partNumber,
-                           (question_snapshot - 'meta' - 'legacy_backfill')::text AS questionJson
+                           question_snapshot::text AS questionJson
                     FROM attempt_question_snapshots
                     WHERE attempt_id = :attemptId
                     ORDER BY position
@@ -597,7 +597,7 @@ public interface AttemptRepository
                     """
                     SELECT id, position, display_number AS displayNumber,
                            group_snapshot_id AS groupSnapshotId, part_number AS partNumber,
-                           (question_snapshot - 'meta' - 'legacy_backfill')::text AS questionJson,
+                           question_snapshot::text AS questionJson,
                            answer_key_snapshot::text AS answerKeyJson
                     FROM attempt_question_snapshots
                     WHERE attempt_id = :attemptId

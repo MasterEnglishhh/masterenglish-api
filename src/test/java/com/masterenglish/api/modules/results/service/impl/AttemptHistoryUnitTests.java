@@ -6,7 +6,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
@@ -26,6 +25,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.PlatformTransactionManager;
+import tools.jackson.databind.json.JsonMapper;
 
 class AttemptHistoryUnitTests {
 
@@ -47,7 +47,7 @@ class AttemptHistoryUnitTests {
                         attempts,
                         mock(AttemptGradingEngine.class),
                         mock(PlatformTransactionManager.class),
-                        new ObjectMapper(),
+                        JsonMapper.builder().build(),
                         Clock.fixed(NOW, ZoneOffset.UTC));
         statsService = new AttemptStatisticsServiceImpl(attempts);
     }
