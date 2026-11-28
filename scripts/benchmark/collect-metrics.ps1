@@ -1,7 +1,7 @@
 param(
     [string]$WebBaseUrl = "http://127.0.0.1:23000",
     [string]$ApiBaseUrl = "http://127.0.0.1:28080",
-    [string]$Email = "bench-25@bench.invalid",
+    [string]$Email = "bench-admin@bench.invalid",
     [Parameter(Mandatory = $true)][string]$Password,
     [string]$EnvFile = ".env.benchmark",
     [string]$Out = "build\benchmark\metrics.json"
