@@ -14,11 +14,10 @@ public interface AttemptSnapshotWriteOperations {
 
     void insertGroupSnapshots(UUID attemptId, List<GroupSnapshotRow> rows);
 
-    void insertQuestionSnapshots(UUID attemptId, List<QuestionSnapshotRow> rows);
+    void insertQuestionSnapshotsAndEmptyAnswerSlots(
+            UUID attemptId, List<QuestionSnapshotRow> rows, Instant now);
 
     void insertOptions(UUID attemptId, List<OptionRow> rows);
-
-    void insertEmptyAnswerSlots(UUID attemptId, Instant now);
 
     void insertMediaRefs(UUID attemptId, Set<UUID> mediaAssetIds);
 

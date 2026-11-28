@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -256,21 +257,24 @@ public class AuthSessionServiceImpl implements AuthSessionService {
     @Override
     @Transactional(readOnly = true)
     public boolean isSessionActive(UUID sessionId, int userAuthVersion) {
+        return findActiveSessionUser(sessionId, userAuthVersion).isPresent();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<User> findActiveSessionUser(UUID sessionId, int userAuthVersion) {
         if (sessionId == null) {
-            return false;
+            return Optional.empty();
         }
         Instant now = clock.instant();
         return authSessionRepository
                 .findActiveSessionWithUser(sessionId, now)
-                .map(
-                        session -> {
-                            User user = session.getUser();
-                            return user != null
-                                    && user.isActive()
-                                    && user.getEmailVerifiedAt() != null
-                                    && user.getStatus() != UserStatus.LOCKED
-                                    && user.getAuthVersion() == userAuthVersion;
-                        })
-                .orElse(false);
+                .map(AuthSession::getUser)
+                .filter(
+                        user ->
+                                user.isActive()
+                                        && user.getEmailVerifiedAt() != null
+                                        && user.getStatus() != UserStatus.LOCKED
+                                        && user.getAuthVersion() == userAuthVersion);
     }
 }

@@ -121,7 +121,8 @@ class JpaAttemptSnapshotWriter implements AttemptSnapshotWriteOperations {
     }
 
     @Override
-    public void insertQuestionSnapshots(UUID attemptId, List<QuestionSnapshotRow> rows) {
+    public void insertQuestionSnapshotsAndEmptyAnswerSlots(
+            UUID attemptId, List<QuestionSnapshotRow> rows, Instant now) {
         if (rows.isEmpty()) {
             return;
         }
@@ -156,30 +157,37 @@ class JpaAttemptSnapshotWriter implements AttemptSnapshotWriteOperations {
         entityManager
                 .createNativeQuery(
                         """
-                        INSERT INTO attempt_question_snapshots (attempt_id, position, id, question_id,
-                            topic_id, question_type_code, practice_mode, prompt, explanation,
-                            group_snapshot_id, source_revision_id, category, part_number, display_number,
-                            option_order, schema_version, grading_policy_version, question_snapshot,
-                            answer_key_snapshot)
-                        SELECT :attemptId, u.position, u.id, u.question_id, u.topic_id, 'SINGLE_CHOICE',
-                            u.practice_mode, NULL, NULL, u.group_snapshot_id, u.revision_id,
-                            u.category, u.part_number, u.position, u.option_order, 1,
-                            'SINGLE_CHOICE_V1', CAST(u.question_json AS jsonb), CAST(u.key_json AS jsonb)
-                        FROM unnest(
-                            CAST(:positions AS int[]),
-                            CAST(:ids AS uuid[]),
-                            CAST(:questionIds AS uuid[]),
-                            CAST(:topicIds AS uuid[]),
-                            CAST(:practiceModes AS text[]),
-                            CAST(:groupSnapshotIds AS uuid[]),
-                            CAST(:revisionIds AS uuid[]),
-                            CAST(:categories AS text[]),
-                            CAST(:partNumbers AS int[]),
-                            CAST(:optionOrders AS text[]),
-                            CAST(:questionJson AS text[]),
-                            CAST(:keyJson AS text[]))
-                            AS u(position, id, question_id, topic_id, practice_mode, group_snapshot_id,
-                                 revision_id, category, part_number, option_order, question_json, key_json)
+                        WITH inserted_q AS (
+                            INSERT INTO attempt_question_snapshots (attempt_id, position, id, question_id,
+                                topic_id, question_type_code, practice_mode, prompt, explanation,
+                                group_snapshot_id, source_revision_id, category, part_number, display_number,
+                                option_order, schema_version, grading_policy_version, question_snapshot,
+                                answer_key_snapshot)
+                            SELECT :attemptId, u.position, u.id, u.question_id, u.topic_id, 'SINGLE_CHOICE',
+                                u.practice_mode, NULL, NULL, u.group_snapshot_id, u.revision_id,
+                                u.category, u.part_number, u.position, u.option_order, 1,
+                                'SINGLE_CHOICE_V1', CAST(u.question_json AS jsonb), CAST(u.key_json AS jsonb)
+                            FROM unnest(
+                                CAST(:positions AS int[]),
+                                CAST(:ids AS uuid[]),
+                                CAST(:questionIds AS uuid[]),
+                                CAST(:topicIds AS uuid[]),
+                                CAST(:practiceModes AS text[]),
+                                CAST(:groupSnapshotIds AS uuid[]),
+                                CAST(:revisionIds AS uuid[]),
+                                CAST(:categories AS text[]),
+                                CAST(:partNumbers AS int[]),
+                                CAST(:optionOrders AS text[]),
+                                CAST(:questionJson AS text[]),
+                                CAST(:keyJson AS text[]))
+                                AS u(position, id, question_id, topic_id, practice_mode, group_snapshot_id,
+                                     revision_id, category, part_number, option_order, question_json, key_json)
+                            RETURNING attempt_id, position, id
+                        )
+                        INSERT INTO attempt_answers (attempt_id, question_position, snapshot_id,
+                            selected_option_id, answered_at, version, is_correct, last_request_id, updated_at)
+                        SELECT iq.attempt_id, iq.position, iq.id, NULL, NULL, 0, NULL, NULL, :now
+                        FROM inserted_q iq
                         """)
                 .setParameter("attemptId", attemptId)
                 .setParameter("positions", positions)
@@ -194,6 +202,7 @@ class JpaAttemptSnapshotWriter implements AttemptSnapshotWriteOperations {
                 .setParameter("optionOrders", optionOrders)
                 .setParameter("questionJson", questionJson)
                 .setParameter("keyJson", keyJson)
+                .setParameter("now", now)
                 .executeUpdate();
     }
 
@@ -241,22 +250,6 @@ class JpaAttemptSnapshotWriter implements AttemptSnapshotWriteOperations {
                 .setParameter("bodies", bodies)
                 .setParameter("snapshotIds", snapshotIds)
                 .setParameter("sourceOptionIds", sourceOptionIds)
-                .executeUpdate();
-    }
-
-    @Override
-    public void insertEmptyAnswerSlots(UUID attemptId, Instant now) {
-        entityManager
-                .createNativeQuery(
-                        """
-                        INSERT INTO attempt_answers (attempt_id, question_position, snapshot_id,
-                            selected_option_id, answered_at, version, is_correct, last_request_id, updated_at)
-                        SELECT s.attempt_id, s.position, s.id, NULL, NULL, 0, NULL, NULL, :now
-                        FROM attempt_question_snapshots s
-                        WHERE s.attempt_id = :attemptId
-                        """)
-                .setParameter("attemptId", attemptId)
-                .setParameter("now", now)
                 .executeUpdate();
     }
 

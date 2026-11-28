@@ -27,6 +27,26 @@ final class BoundedContentCache<K, V> {
         this.order = new ArrayDeque<>(Math.min(maxEntries, 256));
     }
 
+    V getIfPresent(K key) {
+        Objects.requireNonNull(key, "key must not be null");
+        return map.get(key);
+    }
+
+    void put(K key, V value) {
+        Objects.requireNonNull(key, "key must not be null");
+        Objects.requireNonNull(value, "value must not be null");
+        synchronized (order) {
+            V previous = map.put(key, value);
+            if (previous == null) {
+                order.addLast(key);
+                while (order.size() > maxEntries) {
+                    K evicted = order.removeFirst();
+                    map.remove(evicted);
+                }
+            }
+        }
+    }
+
     V getOrCompute(K key, Function<K, V> loader) {
         Objects.requireNonNull(key, "key must not be null");
         V cached = map.get(key);

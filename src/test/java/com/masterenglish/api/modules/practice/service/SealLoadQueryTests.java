@@ -1,8 +1,11 @@
 package com.masterenglish.api.modules.practice.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.masterenglish.api.TestcontainersConfiguration;
+import com.masterenglish.api.common.error.BusinessException;
+import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.PracticeEvents;
 import com.masterenglish.api.common.events.PracticeEvents.PracticeSetSeal;
 import com.masterenglish.api.common.events.PracticeEvents.SealSource;
@@ -19,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -36,6 +40,7 @@ class SealLoadQueryTests {
     @Autowired private PracticeEvents practiceEvents;
     @Autowired private TransactionTemplate txTemplate;
     @Autowired private EntityManagerFactory entityManagerFactory;
+    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void seed() {
@@ -68,5 +73,61 @@ class SealLoadQueryTests {
         assertThat(source.questions()).hasSize(24);
         assertThat(source.groups()).hasSize(5);
         assertThat(statementCount).isLessThanOrEqualTo(5L);
+    }
+
+    @Test
+    void fixedSetWarmCacheHitsInTwoStatementsAndDetectsMediaChange() {
+        SealSource initial =
+                txTemplate.execute(
+                        status ->
+                                practiceEvents.prepareSeal(
+                                        UUID.randomUUID(), new PracticeSetSeal(S01)));
+        assertThat(initial).isNotNull();
+
+        Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        stats.clear();
+
+        SealSource cachedHit =
+                txTemplate.execute(
+                        status ->
+                                practiceEvents.prepareSeal(
+                                        UUID.randomUUID(), new PracticeSetSeal(S01)));
+        assertThat(cachedHit).isNotNull();
+        assertThat(cachedHit.questions()).hasSize(24);
+        assertThat(cachedHit.groups()).hasSize(5);
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2L);
+
+        UUID mediaId =
+                cachedHit.groups().stream()
+                        .flatMap(g -> g.materials().stream())
+                        .map(PracticeEvents.SealMaterial::mediaAssetId)
+                        .filter(id -> id != null)
+                        .findFirst()
+                        .orElseThrow();
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", mediaId);
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    txTemplate.execute(
+                                            status ->
+                                                    practiceEvents.prepareSeal(
+                                                            UUID.randomUUID(),
+                                                            new PracticeSetSeal(S01))))
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            ex ->
+                                    assertThat(ex.getErrorCode())
+                                            .isEqualTo(ErrorCode.INSUFFICIENT_QUESTIONS));
+        } finally {
+            jdbc.update("UPDATE media_assets SET status = 'READY' WHERE id = ?", mediaId);
+        }
+
+        SealSource recovered =
+                txTemplate.execute(
+                        status ->
+                                practiceEvents.prepareSeal(
+                                        UUID.randomUUID(), new PracticeSetSeal(S01)));
+        assertThat(recovered.questions()).hasSize(24);
     }
 }

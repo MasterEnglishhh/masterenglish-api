@@ -60,7 +60,7 @@ public class SnapshotWriterTests {
     }
 
     @Test
-    void fullTestUsesSixStatements() {
+    void fullTestUsesFiveStatements() {
         SqlRecorder.enable();
         StartResult result =
                 attempts.start(
@@ -79,12 +79,13 @@ public class SnapshotWriterTests {
         List<String> insertStatements =
                 executed.stream()
                         .filter(
-                                sql ->
-                                        sql.toLowerCase(Locale.ROOT)
-                                                .trim()
-                                                .startsWith("insert into attempt"))
+                                sql -> {
+                                    String normalized = sql.toLowerCase(Locale.ROOT).trim();
+                                    return normalized.startsWith("insert into attempt")
+                                            || normalized.startsWith("with inserted_q as");
+                                })
                         .toList();
-        assertThat(insertStatements).hasSize(6);
+        assertThat(insertStatements).hasSize(5);
 
         assertThat(countForAttempt("attempts", "id", attemptId)).isEqualTo(1);
         assertThat(countForAttempt("attempt_group_snapshots", "attempt_id", attemptId))

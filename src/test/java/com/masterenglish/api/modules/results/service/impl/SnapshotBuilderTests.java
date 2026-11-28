@@ -695,6 +695,157 @@ class SnapshotBuilderTests {
                 .isEqualTo("MUTATED prompt");
     }
 
+    @Test
+    void fastAnswerKeyJsonMatchesExpectedTreeForTextAndLabelOnlyWithSpecialChars() {
+        UUID opt1 = UUID.fromString("00000000-0000-4000-8000-000000000301");
+        UUID opt2 = UUID.fromString("00000000-0000-4000-8000-000000000302");
+        UUID opt3 = UUID.fromString("00000000-0000-4000-8000-000000000303");
+
+        String specialExplanation = "Quote \"here\"\nNewline\tTab & unicode: Tiếng Việt — 日本語";
+        SealQuestion labelOnlyQ =
+                new SealQuestion(
+                        Q_ID,
+                        REV_ID,
+                        1,
+                        null,
+                        null,
+                        "TOEIC",
+                        2,
+                        "LISTENING_RESPONSE",
+                        "PRACTICE",
+                        "MCQ",
+                        "FIXED",
+                        "LABEL_ONLY",
+                        null,
+                        null,
+                        null,
+                        List.of(),
+                        List.of(
+                                new SealMaterial(
+                                        "q_audio",
+                                        "AUDIO",
+                                        "BEFORE_SUBMIT",
+                                        1,
+                                        MEDIA_ID,
+                                        "{\"duration_ms\":5000}")),
+                        List.of(
+                                new SealOption(opt1, 1, "A", "Line 1\n\"Quoted\" café", "M-Am"),
+                                new SealOption(opt2, 2, "B", "Đáp án đúng \\ slash", "W-Br"),
+                                new SealOption(opt3, 3, "C", "Option C\t日本語", null)),
+                        opt2,
+                        specialExplanation,
+                        List.of(new SealRef("q_audio", "msg-1")),
+                        new SealSpoken("W-Am", "Where's \"the\" file?\nCheck drawer #2."),
+                        null,
+                        Set.of(),
+                        Set.of());
+
+        UUID q2Id = UUID.fromString("e5000000-0010-4000-8000-000000000099");
+        UUID opt4 = UUID.fromString("00000000-0000-4000-8000-000000000304");
+        UUID opt5 = UUID.fromString("00000000-0000-4000-8000-000000000305");
+        SealQuestion textQ =
+                new SealQuestion(
+                        q2Id,
+                        REV_ID,
+                        2,
+                        null,
+                        null,
+                        "TOEIC",
+                        5,
+                        "SINGLE_CHOICE",
+                        "STANDARD",
+                        "STANDARD",
+                        "FIXED",
+                        "TEXT",
+                        null,
+                        "Prompt \"text\"",
+                        null,
+                        List.of(),
+                        List.of(),
+                        List.of(
+                                new SealOption(opt4, 1, "A", "Choice A", null),
+                                new SealOption(opt5, 2, "B", "Choice B", null)),
+                        opt4,
+                        "Giải thích:\n\"Vì đây là đáp án đúng.\"",
+                        List.of(),
+                        null,
+                        null,
+                        Set.of(),
+                        Set.of());
+
+        SealSource seal =
+                new SealSource(
+                        SET_ID, REV_ID, "TOEIC", null, null, List.of(), List.of(labelOnlyQ, textQ));
+
+        BuiltSnapshot built =
+                SnapshotBuilder.build(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        USER_ID,
+                        Instant.parse("2026-11-28T11:00:00Z"),
+                        "PRACTICE",
+                        "f".repeat(64),
+                        "PRACTICE_SET",
+                        null,
+                        null,
+                        seal,
+                        MAPPER);
+
+        QuestionSnapshotRow labelRow = built.questionRows().get(0);
+        UUID labelCorrectSnapId =
+                built.optionRows().stream()
+                        .filter(o -> o.snapshotId().equals(labelRow.id()) && o.position() == 2)
+                        .findFirst()
+                        .orElseThrow()
+                        .id();
+        var expectedLabelTree = MAPPER.createObjectNode();
+        expectedLabelTree.put("schema_version", 1);
+        expectedLabelTree.put("correct_option_snapshot_id", labelCorrectSnapId.toString());
+        expectedLabelTree.put("correct_option_ordinal", 2);
+        expectedLabelTree.put("explanation", specialExplanation);
+        var evArr = expectedLabelTree.putArray("evidence");
+        var evItem = evArr.addObject();
+        evItem.put("material_key", "q_audio");
+        evItem.put("anchor", "msg-1");
+        var trArr = expectedLabelTree.putArray("option_transcripts");
+        var tr1 = trArr.addObject();
+        tr1.put("ordinal", 1);
+        tr1.put("label", "A");
+        tr1.put("speaker", "M-Am");
+        tr1.put("text", "Line 1\n\"Quoted\" café");
+        var tr2 = trArr.addObject();
+        tr2.put("ordinal", 2);
+        tr2.put("label", "B");
+        tr2.put("speaker", "W-Br");
+        tr2.put("text", "Đáp án đúng \\ slash");
+        var tr3 = trArr.addObject();
+        tr3.put("ordinal", 3);
+        tr3.put("label", "C");
+        tr3.putNull("speaker");
+        tr3.put("text", "Option C\t日本語");
+        var ptNode = expectedLabelTree.putObject("prompt_transcript");
+        ptNode.put("speaker", "W-Am");
+        ptNode.put("text", "Where's \"the\" file?\nCheck drawer #2.");
+
+        assertThat(MAPPER.readTree(labelRow.keyJson())).isEqualTo(expectedLabelTree);
+
+        QuestionSnapshotRow textRow = built.questionRows().get(1);
+        UUID textCorrectSnapId =
+                built.optionRows().stream()
+                        .filter(o -> o.snapshotId().equals(textRow.id()) && o.position() == 1)
+                        .findFirst()
+                        .orElseThrow()
+                        .id();
+        var expectedTextTree = MAPPER.createObjectNode();
+        expectedTextTree.put("schema_version", 1);
+        expectedTextTree.put("correct_option_snapshot_id", textCorrectSnapId.toString());
+        expectedTextTree.put("correct_option_ordinal", 1);
+        expectedTextTree.put("explanation", "Giải thích:\n\"Vì đây là đáp án đúng.\"");
+        expectedTextTree.putArray("evidence");
+
+        assertThat(MAPPER.readTree(textRow.keyJson())).isEqualTo(expectedTextTree);
+    }
+
     private static SealQuestion groupedQuestion(int displayNumber, UUID groupId) {
         UUID opt1 = UUID.fromString("00000000-0000-4000-8000-000000000101");
         UUID opt2 = UUID.fromString("00000000-0000-4000-8000-000000000102");

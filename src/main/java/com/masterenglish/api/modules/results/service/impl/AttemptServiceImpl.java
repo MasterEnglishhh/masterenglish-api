@@ -578,9 +578,8 @@ public class AttemptServiceImpl implements AttemptService {
         attempts.insertAttempt(built.attemptRow());
         attempts.insertSourceTopics(attemptId, built.sourceTopicIds());
         attempts.insertGroupSnapshots(attemptId, built.groupRows());
-        attempts.insertQuestionSnapshots(attemptId, built.questionRows());
+        attempts.insertQuestionSnapshotsAndEmptyAnswerSlots(attemptId, built.questionRows(), now);
         attempts.insertOptions(attemptId, built.optionRows());
-        attempts.insertEmptyAnswerSlots(attemptId, now);
         attempts.insertMediaRefs(attemptId, built.mediaAssetIds());
 
         return new StartTxOutcome(StartResult.of(built.activeResponse(), true), null);

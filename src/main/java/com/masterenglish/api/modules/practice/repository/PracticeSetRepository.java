@@ -79,6 +79,34 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
         UUID getGroupId();
     }
 
+    interface FixedSealVersionRow {
+        UUID getSetId();
+
+        UUID getSetRevisionId();
+
+        String getCategory();
+
+        Integer getSetPartNumber();
+
+        String getSelectionMode();
+
+        String getSelectionConfig();
+
+        Integer getTimeLimitSeconds();
+
+        UUID getTopicId();
+
+        UUID getDeckId();
+
+        int getSlotCount();
+
+        boolean getAllVisible();
+
+        String getChildSignature();
+
+        String getSlotSpecs();
+    }
+
     // Keep all_visible group/question rule in sync with QuestionRepository.findToeicUnits.
     @Query(
             value =
@@ -292,4 +320,84 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     """,
             nativeQuery = true)
     List<SealUnitRow> findSealUnits(@Param("setId") UUID setId);
+
+    // Keep all_visible rule in sync with findCatalogRows; locks practice tables FOR SHARE without
+    // joining content-owned tables.
+    @Query(
+            value =
+                    """
+                    SELECT ps.id AS setId,
+                           ps.published_revision_id AS setRevisionId,
+                           ps.category AS category,
+                           ps.part_number AS setPartNumber,
+                           ps.selection_mode AS selectionMode,
+                           ps.selection_config::text AS selectionConfig,
+                           ps.time_limit_seconds AS timeLimitSeconds,
+                           ps.topic_id AS topicId,
+                           ps.deck_id AS deckId,
+                           COALESCE(s.slot_count, 0) AS slotCount,
+                           (COALESCE(s.slot_count, 0) > 0
+                            AND COALESCE(sq.matched_slots, 0) + COALESCE(gq.matched_slots, 0) = COALESCE(s.slot_count, 0)
+                            AND COALESCE(sq.all_visible, true)
+                            AND COALESCE(gq.all_visible, true)) AS allVisible,
+                           md5(COALESCE(sq.sig, '') || '#' || COALESCE(gq.sig, '')) AS childSignature,
+                           s.slot_specs AS slotSpecs
+                    FROM practice_sets ps
+                    JOIN catalog_visible_items ci
+                        ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
+                    LEFT JOIN LATERAL (
+                        SELECT count(*) AS slot_count,
+                               string_agg(
+                                   COALESCE(si.group_id::text, '') || ':' || COALESCE(si.question_id::text, ''),
+                                   ',' ORDER BY si.position
+                               ) AS slot_specs
+                        FROM set_items si
+                        WHERE si.set_id = ps.id
+                    ) s ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT count(DISTINCT x.si_id) AS matched_slots,
+                               bool_and(x.row_visible) AS all_visible,
+                               string_agg(x.sig_part, ';' ORDER BY x.si_position, x.q_id) AS sig
+                        FROM (
+                            SELECT si.id AS si_id,
+                                   si.position AS si_position,
+                                   q.id AS q_id,
+                                   (vq.id IS NOT NULL AND q.category = ps.category) AS row_visible,
+                                   si.position::text || '|' || q.id::text || '|' || COALESCE(q.published_revision_id::text, '') AS sig_part
+                            FROM set_items si
+                            JOIN questions q ON q.id = si.question_id
+                            LEFT JOIN catalog_visible_items vq
+                                ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                            WHERE si.set_id = ps.id AND si.question_id IS NOT NULL
+                            FOR SHARE OF q
+                        ) x
+                    ) sq ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT count(DISTINCT x.si_id) AS matched_slots,
+                               bool_and(x.row_visible) AS all_visible,
+                               string_agg(x.sig_part, ';' ORDER BY x.si_position, x.q_id) AS sig
+                        FROM (
+                            SELECT si.id AS si_id,
+                                   si.position AS si_position,
+                                   q.id AS q_id,
+                                   (vg.id IS NOT NULL AND g.category = 'TOEIC' AND vq.id IS NOT NULL AND q.category = ps.category) AS row_visible,
+                                   si.position::text || '|' || g.id::text || '|' || COALESCE(g.published_revision_id::text, '')
+                                       || '|' || q.id::text || '|' || COALESCE(q.published_revision_id::text, '')
+                                       || '|' || COALESCE(q.group_position::text, '') AS sig_part
+                            FROM set_items si
+                            JOIN question_groups g ON g.id = si.group_id
+                            LEFT JOIN catalog_visible_items vg
+                                ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
+                            JOIN questions q ON q.group_id = g.id
+                            LEFT JOIN catalog_visible_items vq
+                                ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                            WHERE si.set_id = ps.id AND si.group_id IS NOT NULL
+                            FOR SHARE OF g, q
+                        ) x
+                    ) gq ON TRUE
+                    WHERE ps.id = :setId
+                    FOR SHARE OF ps
+                    """,
+            nativeQuery = true)
+    Optional<FixedSealVersionRow> findFixedSealVersion(@Param("setId") UUID setId);
 }

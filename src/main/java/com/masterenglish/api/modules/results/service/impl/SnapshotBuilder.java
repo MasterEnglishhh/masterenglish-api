@@ -6,6 +6,7 @@ import com.masterenglish.api.common.events.PracticeEvents.SealOption;
 import com.masterenglish.api.common.events.PracticeEvents.SealQuestion;
 import com.masterenglish.api.common.events.PracticeEvents.SealRef;
 import com.masterenglish.api.common.events.PracticeEvents.SealSource;
+import com.masterenglish.api.common.events.PracticeEvents.SealSpoken;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.GroupResponse;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.MaterialResponse;
@@ -22,7 +23,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -31,11 +31,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -51,6 +48,16 @@ final class SnapshotBuilder {
             GROUP_TEMPLATE_CACHE = new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
     private static final BoundedTemplateCache<QuestionTemplateKey, QuestionTemplate>
             QUESTION_TEMPLATE_CACHE = new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final HexFormat HEX_FORMAT = HexFormat.of();
+    private static final ThreadLocal<MessageDigest> SHA256_DIGEST =
+            ThreadLocal.withInitial(
+                    () -> {
+                        try {
+                            return MessageDigest.getInstance("SHA-256");
+                        } catch (NoSuchAlgorithmException e) {
+                            throw new IllegalStateException("SHA-256 is required", e);
+                        }
+                    });
 
     record BuiltSnapshot(
             NewAttemptRow attemptRow,
@@ -175,6 +182,7 @@ final class SnapshotBuilder {
             UUID groupSnapshotId =
                     q.groupId() == null ? null : groupSnapshotIdBySource.get(q.groupId());
 
+            boolean labelOnly = "LABEL_ONLY".equals(q.optionDisplay());
             QuestionTemplate template =
                     QUESTION_TEMPLATE_CACHE.getOrCompute(
                             new QuestionTemplateKey(
@@ -191,15 +199,17 @@ final class SnapshotBuilder {
                                     q.refs(),
                                     q.materials(),
                                     q.topicIds(),
-                                    q.wordSenseIds()),
+                                    q.wordSenseIds(),
+                                    q.explanation(),
+                                    q.evidence(),
+                                    q.promptTranscript(),
+                                    labelOnly ? q.options() : List.of()),
                             key -> buildQuestionTemplate(q, jsonMapper));
 
             mediaAssetIds.addAll(template.mediaAssetIds());
 
             List<SealOption> orderedOptions = orderOptions(requestId, q);
             List<OptionResponse> optionDtos = new ArrayList<>(orderedOptions.size());
-            boolean labelOnly = "LABEL_ONLY".equals(q.optionDisplay());
-            ArrayNode optionTranscripts = labelOnly ? jsonMapper.createArrayNode() : null;
             UUID correctOptionSnapshotId = null;
             Integer correctOrdinal = null;
 
@@ -224,15 +234,6 @@ final class SnapshotBuilder {
                                 snapshotId,
                                 srcOpt.sourceOptionId()));
                 optionDtos.add(new OptionResponse(optionSnapshotId, label, storedBody));
-
-                if (labelOnly) {
-                    ObjectNode tr = jsonMapper.createObjectNode();
-                    tr.put("ordinal", position);
-                    tr.put("label", label);
-                    tr.put("speaker", srcOpt.speaker());
-                    tr.put("text", srcOpt.body());
-                    optionTranscripts.add(tr);
-                }
             }
 
             if (correctOptionSnapshotId == null) {
@@ -242,11 +243,11 @@ final class SnapshotBuilder {
 
             String keyJson =
                     buildAnswerKeyJson(
-                            q,
+                            template,
+                            orderedOptions,
+                            labelOnly,
                             correctOptionSnapshotId,
-                            correctOrdinal,
-                            optionTranscripts,
-                            jsonMapper);
+                            correctOrdinal);
 
             UUID attributedTopicId =
                     "GRAMMAR".equals(q.category()) ? resolveGrammarTopicId(q) : null;
@@ -366,6 +367,11 @@ final class SnapshotBuilder {
         }
         List<JsonNode> publicBodies = parseMaterialBodies(publicMaterials, jsonMapper);
         String questionJson = buildQuestionJson(q, publicMaterials, publicBodies, jsonMapper);
+        String answerKeyTailJson = buildAnswerKeyTailJson(q, jsonMapper);
+        Map<UUID, String> optionTranscriptTails =
+                "LABEL_ONLY".equals(q.optionDisplay())
+                        ? buildOptionTranscriptTails(q.options(), jsonMapper)
+                        : Map.of();
         List<RefResponse> refDtos =
                 q.refs().isEmpty()
                         ? List.of()
@@ -377,7 +383,9 @@ final class SnapshotBuilder {
                 List.copyOf(publicBodies),
                 List.copyOf(mediaIds),
                 refDtos,
-                questionJson);
+                questionJson,
+                answerKeyTailJson,
+                optionTranscriptTails);
     }
 
     private static List<SealOption> orderOptions(UUID requestId, SealQuestion q) {
@@ -402,18 +410,13 @@ final class SnapshotBuilder {
     }
 
     private static String shuffleKey(UUID requestId, UUID questionId, UUID sourceOptionId) {
-        try {
-            byte[] digest =
-                    MessageDigest.getInstance("SHA-256")
-                            .digest(
-                                    (requestId.toString()
-                                                    + questionId.toString()
-                                                    + sourceOptionId.toString())
-                                            .getBytes(StandardCharsets.US_ASCII));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is required", e);
-        }
+        MessageDigest digest = SHA256_DIGEST.get();
+        digest.reset();
+        byte[] hash =
+                digest.digest(
+                        (requestId.toString() + questionId.toString() + sourceOptionId.toString())
+                                .getBytes(StandardCharsets.US_ASCII));
+        return HEX_FORMAT.formatHex(hash);
     }
 
     private static String buildSourceConfig(
@@ -511,27 +514,68 @@ final class SnapshotBuilder {
         return writeJson(mapper, node);
     }
 
-    private static String buildAnswerKeyJson(
-            SealQuestion q,
-            UUID correctOptionSnapshotId,
-            int correctOrdinal,
-            ArrayNode optionTranscripts,
-            JsonMapper mapper) {
+    private static String buildAnswerKeyTailJson(SealQuestion q, JsonMapper mapper) {
         ObjectNode node = mapper.createObjectNode();
-        node.put("schema_version", 1);
-        node.put("correct_option_snapshot_id", correctOptionSnapshotId.toString());
-        node.put("correct_option_ordinal", correctOrdinal);
         node.put("explanation", q.explanation());
         node.set("evidence", toRefNodes(q.evidence(), mapper));
-        if (optionTranscripts != null) {
-            node.set("option_transcripts", optionTranscripts);
-        }
         if (q.promptTranscript() != null) {
             ObjectNode pt = node.putObject("prompt_transcript");
             pt.put("speaker", q.promptTranscript().speaker());
             pt.put("text", q.promptTranscript().text());
         }
-        return writeJson(mapper, node);
+        String serialized = writeJson(mapper, node);
+        return "," + serialized.substring(1);
+    }
+
+    private static Map<UUID, String> buildOptionTranscriptTails(
+            List<SealOption> options, JsonMapper mapper) {
+        Map<UUID, String> tails = HashMap.newHashMap(options.size());
+        for (SealOption opt : options) {
+            ObjectNode node = mapper.createObjectNode();
+            node.put("speaker", opt.speaker());
+            node.put("text", opt.body());
+            String serialized = writeJson(mapper, node);
+            tails.put(opt.sourceOptionId(), serialized.substring(1));
+        }
+        return Map.copyOf(tails);
+    }
+
+    private static String buildAnswerKeyJson(
+            QuestionTemplate template,
+            List<SealOption> orderedOptions,
+            boolean labelOnly,
+            UUID correctOptionSnapshotId,
+            int correctOrdinal) {
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("{\"schema_version\":1,\"correct_option_snapshot_id\":\"")
+                .append(correctOptionSnapshotId)
+                .append("\",\"correct_option_ordinal\":")
+                .append(correctOrdinal);
+        if (labelOnly) {
+            sb.append(",\"option_transcripts\":[");
+            for (int i = 0; i < orderedOptions.size(); i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                SealOption opt = orderedOptions.get(i);
+                int ordinal = i + 1;
+                char label = (char) ('A' + i);
+                String tail = template.optionTranscriptTails().get(opt.sourceOptionId());
+                if (tail == null) {
+                    throw new IllegalStateException(
+                            "Missing option transcript tail for option " + opt.sourceOptionId());
+                }
+                sb.append("{\"ordinal\":")
+                        .append(ordinal)
+                        .append(",\"label\":\"")
+                        .append(label)
+                        .append("\",")
+                        .append(tail);
+            }
+            sb.append(']');
+        }
+        sb.append(template.answerKeyTailJson());
+        return sb.toString();
     }
 
     private static ArrayNode toRefNodes(List<SealRef> refs, JsonMapper mapper) {
@@ -658,46 +702,18 @@ final class SnapshotBuilder {
             List<SealRef> refs,
             List<SealMaterial> materials,
             Set<UUID> topicIds,
-            Set<UUID> wordSenseIds) {}
+            Set<UUID> wordSenseIds,
+            String explanation,
+            List<SealRef> evidence,
+            SealSpoken promptTranscript,
+            List<SealOption> labelOnlyOptions) {}
 
     private record QuestionTemplate(
             List<SealMaterial> publicMaterials,
             List<JsonNode> publicBodies,
             List<UUID> mediaAssetIds,
             List<RefResponse> refDtos,
-            String questionJson) {}
-
-    private static final class BoundedTemplateCache<K, V> {
-        private final int maxEntries;
-        private final ConcurrentHashMap<K, V> map;
-        private final ArrayDeque<K> order;
-
-        BoundedTemplateCache(int maxEntries) {
-            this.maxEntries = maxEntries;
-            this.map = new ConcurrentHashMap<>(Math.min(maxEntries, 256));
-            this.order = new ArrayDeque<>(Math.min(maxEntries, 256));
-        }
-
-        V getOrCompute(K key, Function<K, V> loader) {
-            Objects.requireNonNull(key, "key must not be null");
-            V cached = map.get(key);
-            if (cached != null) {
-                return cached;
-            }
-            V computed =
-                    Objects.requireNonNull(loader.apply(key), "computed value must not be null");
-            synchronized (order) {
-                V existing = map.putIfAbsent(key, computed);
-                if (existing != null) {
-                    return existing;
-                }
-                order.addLast(key);
-                while (order.size() > maxEntries) {
-                    K evicted = order.removeFirst();
-                    map.remove(evicted);
-                }
-                return computed;
-            }
-        }
-    }
+            String questionJson,
+            String answerKeyTailJson,
+            Map<UUID, String> optionTranscriptTails) {}
 }

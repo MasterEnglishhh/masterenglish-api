@@ -28,6 +28,35 @@ import tools.jackson.databind.json.JsonMapper;
 final class ActiveAttemptMapper {
 
     private static final SavedAnswerResponse EMPTY_SAVED_ANSWER = new SavedAnswerResponse(null, 0);
+    private static final int TEMPLATE_CACHE_MAX_ENTRIES = 1024;
+    private static final BoundedTemplateCache<String, ParsedGroupPublic> GROUP_PUBLIC_CACHE =
+            new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final BoundedTemplateCache<String, List<MaterialTemplate>> GROUP_PRIVATE_CACHE =
+            new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final BoundedTemplateCache<String, ParsedQuestionPublic> QUESTION_PUBLIC_CACHE =
+            new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+
+    record MaterialTemplate(
+            String materialKey,
+            String materialType,
+            int position,
+            UUID mediaAssetId,
+            JsonNode body) {}
+
+    record ParsedGroupPublic(
+            String groupType,
+            String title,
+            Integer speakerCount,
+            List<MaterialTemplate> materials) {}
+
+    record ParsedQuestionPublic(
+            String questionKind,
+            String optionDisplay,
+            String prompt,
+            String blankKey,
+            String insertSentence,
+            List<RefResponse> refs,
+            List<MaterialTemplate> materials) {}
 
     private ActiveAttemptMapper() {}
 
@@ -49,20 +78,17 @@ final class ActiveAttemptMapper {
 
         List<GroupResponse> groups = new ArrayList<>(groupRows.size());
         for (PublicGroupRow row : groupRows) {
-            JsonNode json = readTree(jsonMapper, row.getPublicJson());
-            String groupType = textOrNull(json, "group_type");
-            String title = textOrNull(json, "title");
-            Integer speakerCount = intOrNull(json, "speaker_count");
+            ParsedGroupPublic parsed = parseGroupPublic(row.getPublicJson(), jsonMapper);
             List<MaterialResponse> materials =
-                    mapMaterials(mediaUrlPrefix, json.path("materials"), jsonMapper);
+                    toMaterialResponses(mediaUrlPrefix, parsed.materials());
             groups.add(
                     new GroupResponse(
                             row.getId(),
                             row.getOrdinal(),
                             row.getPartNumber(),
-                            groupType,
-                            title,
-                            speakerCount,
+                            parsed.groupType(),
+                            parsed.title(),
+                            parsed.speakerCount(),
                             materials));
         }
 
@@ -84,15 +110,9 @@ final class ActiveAttemptMapper {
         Map<UUID, SavedAnswerResponse> orderedSavedAnswers =
                 LinkedHashMap.newLinkedHashMap(questionRows.size());
         for (PublicQuestionRow row : questionRows) {
-            JsonNode json = readTree(jsonMapper, row.getQuestionJson());
-            String questionKind = textOrNull(json, "question_kind");
-            String optionDisplay = textOrNull(json, "option_display");
-            String prompt = textOrNull(json, "prompt");
-            String blankKey = textOrNull(json, "blank_key");
-            String insertSentence = textOrNull(json, "insert_sentence");
-            List<RefResponse> refs = mapRefs(json.path("refs"));
+            ParsedQuestionPublic parsed = parseQuestionPublic(row.getQuestionJson(), jsonMapper);
             List<MaterialResponse> materials =
-                    mapMaterials(mediaUrlPrefix, json.path("materials"), jsonMapper);
+                    toMaterialResponses(mediaUrlPrefix, parsed.materials());
             List<OptionResponse> opts = optionsBySnapshot.getOrDefault(row.getId(), List.of());
 
             questions.add(
@@ -102,12 +122,12 @@ final class ActiveAttemptMapper {
                             row.getDisplayNumber(),
                             row.getGroupSnapshotId(),
                             row.getPartNumber(),
-                            questionKind,
-                            optionDisplay,
-                            prompt,
-                            blankKey,
-                            insertSentence,
-                            refs,
+                            parsed.questionKind(),
+                            parsed.optionDisplay(),
+                            parsed.prompt(),
+                            parsed.blankKey(),
+                            parsed.insertSentence(),
+                            parsed.refs(),
                             materials,
                             opts));
             orderedSavedAnswers.put(
@@ -127,6 +147,87 @@ final class ActiveAttemptMapper {
                 groups,
                 questions,
                 orderedSavedAnswers);
+    }
+
+    static ParsedGroupPublic parseGroupPublic(String publicJson, JsonMapper jsonMapper) {
+        return GROUP_PUBLIC_CACHE.getOrCompute(
+                publicJson,
+                json -> {
+                    JsonNode node = readTree(jsonMapper, json);
+                    return new ParsedGroupPublic(
+                            textOrNull(node, "group_type"),
+                            textOrNull(node, "title"),
+                            intOrNull(node, "speaker_count"),
+                            parseMaterialTemplates(node.path("materials"), jsonMapper));
+                });
+    }
+
+    static List<MaterialTemplate> parseGroupPrivateMaterials(
+            String privateJson, JsonMapper jsonMapper) {
+        if (privateJson == null) {
+            return List.of();
+        }
+        return GROUP_PRIVATE_CACHE.getOrCompute(
+                privateJson,
+                json -> {
+                    JsonNode node = readTree(jsonMapper, json);
+                    return parseMaterialTemplates(node.path("materials"), jsonMapper);
+                });
+    }
+
+    static ParsedQuestionPublic parseQuestionPublic(String questionJson, JsonMapper jsonMapper) {
+        return QUESTION_PUBLIC_CACHE.getOrCompute(
+                questionJson,
+                json -> {
+                    JsonNode node = readTree(jsonMapper, json);
+                    return new ParsedQuestionPublic(
+                            textOrNull(node, "question_kind"),
+                            textOrNull(node, "option_display"),
+                            textOrNull(node, "prompt"),
+                            textOrNull(node, "blank_key"),
+                            textOrNull(node, "insert_sentence"),
+                            List.copyOf(mapRefs(node.path("refs"))),
+                            parseMaterialTemplates(node.path("materials"), jsonMapper));
+                });
+    }
+
+    static List<MaterialResponse> toMaterialResponses(
+            String mediaUrlPrefix, List<MaterialTemplate> templates) {
+        if (templates.isEmpty()) {
+            return List.of();
+        }
+        List<MaterialResponse> out = new ArrayList<>(templates.size());
+        for (MaterialTemplate mat : templates) {
+            String mediaUrl =
+                    mat.mediaAssetId() != null ? mediaUrlPrefix + mat.mediaAssetId() : null;
+            out.add(
+                    new MaterialResponse(
+                            mat.materialKey(),
+                            mat.materialType(),
+                            mat.position(),
+                            mediaUrl,
+                            mat.body()));
+        }
+        return out;
+    }
+
+    private static List<MaterialTemplate> parseMaterialTemplates(
+            JsonNode matsNode, JsonMapper mapper) {
+        if (!matsNode.isArray() || matsNode.isEmpty()) {
+            return List.of();
+        }
+        List<MaterialTemplate> out = new ArrayList<>(matsNode.size());
+        for (JsonNode m : matsNode) {
+            String key = textOrNull(m, "material_key");
+            String type = textOrNull(m, "material_type");
+            int position = m.path("position").asInt(0);
+            String mediaIdStr = textOrNull(m, "media_asset_id");
+            UUID mediaAssetId = mediaIdStr != null ? UUID.fromString(mediaIdStr) : null;
+            out.add(
+                    new MaterialTemplate(
+                            key, type, position, mediaAssetId, toBody(mapper, m.path("body"))));
+        }
+        return List.copyOf(out);
     }
 
     static List<UUID> resolveSourceTopics(

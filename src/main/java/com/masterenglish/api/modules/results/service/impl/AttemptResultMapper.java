@@ -106,25 +106,23 @@ final class AttemptResultMapper {
 
         List<GroupResultResponse> groups = new ArrayList<>(groupRows.size());
         for (ResultGroupRow row : groupRows) {
-            JsonNode pub = ActiveAttemptMapper.readTree(jsonMapper, row.getPublicJson());
+            ActiveAttemptMapper.ParsedGroupPublic pub =
+                    ActiveAttemptMapper.parseGroupPublic(row.getPublicJson(), jsonMapper);
             List<MaterialResponse> pubMaterials =
-                    ActiveAttemptMapper.mapMaterials(
-                            mediaUrlPrefix, pub.path("materials"), jsonMapper);
-            List<MaterialResponse> reviewMaterials = List.of();
-            if (row.getPrivateJson() != null) {
-                JsonNode priv = ActiveAttemptMapper.readTree(jsonMapper, row.getPrivateJson());
-                reviewMaterials =
-                        ActiveAttemptMapper.mapMaterials(
-                                mediaUrlPrefix, priv.path("materials"), jsonMapper);
-            }
+                    ActiveAttemptMapper.toMaterialResponses(mediaUrlPrefix, pub.materials());
+            List<MaterialResponse> reviewMaterials =
+                    ActiveAttemptMapper.toMaterialResponses(
+                            mediaUrlPrefix,
+                            ActiveAttemptMapper.parseGroupPrivateMaterials(
+                                    row.getPrivateJson(), jsonMapper));
             groups.add(
                     new GroupResultResponse(
                             row.getId(),
                             row.getOrdinal(),
                             row.getPartNumber(),
-                            ActiveAttemptMapper.textOrNull(pub, "group_type"),
-                            ActiveAttemptMapper.textOrNull(pub, "title"),
-                            ActiveAttemptMapper.intOrNull(pub, "speaker_count"),
+                            pub.groupType(),
+                            pub.title(),
+                            pub.speakerCount(),
                             pubMaterials,
                             reviewMaterials));
         }
@@ -151,7 +149,8 @@ final class AttemptResultMapper {
         List<QuestionResultResponse> questions = new ArrayList<>(questionRows.size());
 
         for (ResultQuestionRow row : questionRows) {
-            JsonNode qJson = ActiveAttemptMapper.readTree(jsonMapper, row.getQuestionJson());
+            ActiveAttemptMapper.ParsedQuestionPublic qParsed =
+                    ActiveAttemptMapper.parseQuestionPublic(row.getQuestionJson(), jsonMapper);
             JsonNode keyJson = ActiveAttemptMapper.readTree(jsonMapper, row.getAnswerKeyJson());
 
             List<OptionResponse> opts = optionsBySnapshot.getOrDefault(row.getId(), List.of());
@@ -195,14 +194,14 @@ final class AttemptResultMapper {
                             row.getDisplayNumber(),
                             row.getGroupSnapshotId(),
                             row.getPartNumber(),
-                            ActiveAttemptMapper.textOrNull(qJson, "question_kind"),
-                            ActiveAttemptMapper.textOrNull(qJson, "option_display"),
-                            ActiveAttemptMapper.textOrNull(qJson, "prompt"),
-                            ActiveAttemptMapper.textOrNull(qJson, "blank_key"),
-                            ActiveAttemptMapper.textOrNull(qJson, "insert_sentence"),
-                            ActiveAttemptMapper.mapRefs(qJson.path("refs")),
-                            ActiveAttemptMapper.mapMaterials(
-                                    mediaUrlPrefix, qJson.path("materials"), jsonMapper),
+                            qParsed.questionKind(),
+                            qParsed.optionDisplay(),
+                            qParsed.prompt(),
+                            qParsed.blankKey(),
+                            qParsed.insertSentence(),
+                            qParsed.refs(),
+                            ActiveAttemptMapper.toMaterialResponses(
+                                    mediaUrlPrefix, qParsed.materials()),
                             opts,
                             new AnswerResultResponse(selectedOptionId, isCorrect),
                             review));

@@ -15,7 +15,7 @@ import com.masterenglish.api.common.events.PracticeEvents.SealRequest;
 import com.masterenglish.api.common.events.PracticeEvents.SealSource;
 import com.masterenglish.api.common.events.PracticeEvents.TopicSeal;
 import com.masterenglish.api.modules.practice.repository.PracticeSetRepository;
-import com.masterenglish.api.modules.practice.repository.PracticeSetRepository.SealUnitRow;
+import com.masterenglish.api.modules.practice.repository.PracticeSetRepository.FixedSealVersionRow;
 import com.masterenglish.api.modules.practice.repository.QuestionRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionRepository.GrammarCandidateRow;
 import com.masterenglish.api.modules.practice.repository.QuestionRepository.SealGroupRow;
@@ -65,6 +65,8 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             new BoundedContentCache<>();
     private final BoundedContentCache<String, List<RawOption>> optionsCache =
             new BoundedContentCache<>();
+    private final BoundedContentCache<UUID, CachedFixedSeal> fixedSealCache =
+            new BoundedContentCache<>();
 
     public QuestionSelectionServiceImpl(
             PracticeSetRepository practiceSets,
@@ -92,66 +94,137 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
     }
 
     private SealSource preparePracticeSet(UUID requestId, UUID practiceSetId) {
-        List<SealUnitRow> rows = practiceSets.findSealUnits(practiceSetId);
-        if (rows.isEmpty()) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Practice set not found.");
+        FixedSealVersionRow version =
+                practiceSets
+                        .findFixedSealVersion(practiceSetId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Practice set not found."));
+        if ("FIXED".equals(version.getSelectionMode())) {
+            return prepareFixedSet(practiceSetId, version);
         }
-        SealUnitRow header = rows.get(0);
-        if ("FIXED".equals(header.getSelectionMode())) {
-            return prepareFixedSet(header, rows);
-        }
-        return prepareDynamicSet(requestId, header);
+        return prepareDynamicSet(requestId, toHeader(version));
     }
 
-    private SealSource prepareFixedSet(SealUnitRow header, List<SealUnitRow> rows) {
+    private SealSource prepareFixedSet(UUID practiceSetId, FixedSealVersionRow version) {
+        boolean cacheEligible = version.getSlotCount() > 0 && version.getAllVisible();
+        if (cacheEligible) {
+            CachedFixedSeal cached = fixedSealCache.getIfPresent(practiceSetId);
+            if (cached != null
+                    && Objects.equals(cached.setRevisionId(), version.getSetRevisionId())
+                    && cached.slotCount() == version.getSlotCount()
+                    && Objects.equals(cached.childSignature(), version.getChildSignature())
+                    && isMediaUnchanged(cached)) {
+                return cached.sealSource();
+            }
+        }
+
         List<PlannedSlot> slots = new ArrayList<>();
         Set<UUID> groupIds = new LinkedHashSet<>();
         Set<UUID> questionIds = new LinkedHashSet<>();
-
-        for (SealUnitRow row : rows) {
-            if (row.getGroupId() != null) {
-                groupIds.add(row.getGroupId());
-                slots.add(new PlannedSlot(row.getGroupId(), true, null));
-            } else if (row.getQuestionId() != null) {
-                questionIds.add(row.getQuestionId());
-                slots.add(new PlannedSlot(row.getQuestionId(), false, null));
-            }
-        }
+        parseSlotSpecs(version.getSlotSpecs(), slots, groupIds, questionIds);
 
         LoadedSources loaded = loadSources(groupIds, questionIds, true);
         int requestedCount = countFixedRequested(slots, loaded);
 
-        return validateAndAssemble(
-                header.getSetId(),
-                header.getSetRevisionId(),
-                header.getCategory(),
-                header.getSetPartNumber(),
-                header.getTimeLimitSeconds(),
-                slots,
-                loaded,
-                requestedCount);
+        SealSource assembled =
+                validateAndAssemble(
+                        version.getSetId(),
+                        version.getSetRevisionId(),
+                        version.getCategory(),
+                        version.getSetPartNumber(),
+                        version.getTimeLimitSeconds(),
+                        slots,
+                        loaded,
+                        requestedCount);
+        if (cacheEligible) {
+            fixedSealCache.put(
+                    practiceSetId,
+                    new CachedFixedSeal(
+                            version.getSetRevisionId(),
+                            version.getSlotCount(),
+                            version.getChildSignature(),
+                            Set.copyOf(loaded.mediaIds()),
+                            Map.copyOf(loaded.media()),
+                            assembled));
+        }
+        return assembled;
     }
 
-    private SealSource prepareDynamicSet(UUID requestId, SealUnitRow header) {
-        JsonNode config = parseConfig(header.getSelectionConfig());
+    private boolean isMediaUnchanged(CachedFixedSeal cached) {
+        if (cached.mediaIds().isEmpty()) {
+            return true;
+        }
+        Map<UUID, MediaDescriptor> currentMedia = contentEvents.describeMedia(cached.mediaIds());
+        return currentMedia.equals(cached.mediaDescriptors());
+    }
+
+    private static void parseSlotSpecs(
+            String slotSpecs, List<PlannedSlot> slots, Set<UUID> groupIds, Set<UUID> questionIds) {
+        if (slotSpecs == null || slotSpecs.isBlank()) {
+            return;
+        }
+        int start = 0;
+        int len = slotSpecs.length();
+        while (start <= len) {
+            int comma = slotSpecs.indexOf(',', start);
+            String token =
+                    comma < 0 ? slotSpecs.substring(start) : slotSpecs.substring(start, comma);
+            int colon = token.indexOf(':');
+            if (colon >= 0) {
+                String gStr = token.substring(0, colon);
+                String qStr = token.substring(colon + 1);
+                if (!gStr.isEmpty()) {
+                    UUID groupId = UUID.fromString(gStr);
+                    groupIds.add(groupId);
+                    slots.add(new PlannedSlot(groupId, true, null));
+                } else if (!qStr.isEmpty()) {
+                    UUID questionId = UUID.fromString(qStr);
+                    questionIds.add(questionId);
+                    slots.add(new PlannedSlot(questionId, false, null));
+                }
+            }
+            if (comma < 0) {
+                break;
+            }
+            start = comma + 1;
+        }
+    }
+
+    private static SetHeader toHeader(FixedSealVersionRow row) {
+        return new SetHeader(
+                row.getSetId(),
+                row.getSetRevisionId(),
+                row.getCategory(),
+                row.getSetPartNumber(),
+                row.getSelectionConfig(),
+                row.getTimeLimitSeconds(),
+                row.getTopicId(),
+                row.getDeckId());
+    }
+
+    private SealSource prepareDynamicSet(UUID requestId, SetHeader header) {
+        JsonNode config = parseConfig(header.selectionConfig());
         int questionCount = config.path("questionCount").asInt(-1);
         if (questionCount < 1) {
             throw new IllegalStateException(
-                    "Invalid dynamic selection_config questionCount for set " + header.getSetId());
+                    "Invalid dynamic selection_config questionCount for set " + header.setId());
         }
 
-        return switch (header.getCategory()) {
+        return switch (header.category()) {
             case "TOEIC" -> prepareDynamicToeic(requestId, header, config, questionCount);
             case "VOCABULARY" -> prepareDynamicVocabulary(requestId, header, config, questionCount);
             case "GRAMMAR" -> prepareDynamicGrammar(requestId, header, config, questionCount);
             default ->
                     throw new IllegalStateException(
-                            "Unsupported practice set category: " + header.getCategory());
+                            "Unsupported practice set category: " + header.category());
         };
     }
 
     private SealSource prepareDynamicToeic(
-            UUID requestId, SealUnitRow header, JsonNode config, int questionCount) {
+            UUID requestId, SetHeader header, JsonNode config, int questionCount) {
         List<Integer> partNumbers = new ArrayList<>();
         JsonNode partsNode = config.path("partNumbers");
         if (partsNode.isArray()) {
@@ -164,9 +237,9 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         if (partNumbers.isEmpty()) {
             log.error(
                     "Invalid TOEIC dynamic set configuration (empty partNumbers): practiceSetId={}",
-                    header.getSetId());
+                    header.setId());
             throw new IllegalStateException(
-                    "Invalid dynamic selection_config partNumbers for set " + header.getSetId());
+                    "Invalid dynamic selection_config partNumbers for set " + header.setId());
         }
         String difficulty =
                 config.hasNonNull("difficulty") ? config.path("difficulty").asText() : null;
@@ -186,7 +259,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
 
         List<RawUnit> validUnits =
                 planWithBackfill(
-                        header.getSetId(),
+                        header.setId(),
                         "TOEIC",
                         questionCount,
                         rejected ->
@@ -201,18 +274,18 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                         .map(u -> new PlannedSlot(u.unitId(), u.grouped(), null))
                                         .toList());
         return assembleValidated(
-                header.getSetId(),
-                header.getSetRevisionId(),
+                header.setId(),
+                header.setRevisionId(),
                 "TOEIC",
-                header.getSetPartNumber(),
-                header.getTimeLimitSeconds(),
+                header.setPartNumber(),
+                header.timeLimitSeconds(),
                 validUnits,
                 questionCount);
     }
 
     private SealSource prepareDynamicVocabulary(
-            UUID requestId, SealUnitRow header, JsonNode config, int questionCount) {
-        UUID deckId = header.getDeckId();
+            UUID requestId, SetHeader header, JsonNode config, int questionCount) {
+        UUID deckId = header.deckId();
         List<UUID> senseIds = readUuidList(config.path("wordSenseIds"));
 
         boolean hasDeck = deckId != null;
@@ -220,7 +293,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         if (hasDeck == hasSenses) {
             log.error(
                     "Invalid VOCABULARY dynamic set configuration: practiceSetId={}",
-                    header.getSetId());
+                    header.setId());
             throw new IllegalStateException(
                     "DYNAMIC VOCABULARY set must specify exactly one of deck_id or wordSenseIds");
         }
@@ -240,16 +313,16 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
 
         List<RawUnit> validUnits =
                 planWithBackfill(
-                        header.getSetId(),
+                        header.setId(),
                         "VOCABULARY",
                         questionCount,
                         rejected -> pickVocabulary(ordered, rejected, questionCount));
         return assembleValidated(
-                header.getSetId(),
-                header.getSetRevisionId(),
+                header.setId(),
+                header.setRevisionId(),
                 "VOCABULARY",
                 null,
-                header.getTimeLimitSeconds(),
+                header.timeLimitSeconds(),
                 validUnits,
                 questionCount);
     }
@@ -273,16 +346,15 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
     }
 
     private SealSource prepareDynamicGrammar(
-            UUID requestId, SealUnitRow header, JsonNode config, int questionCount) {
-        UUID topicId = header.getTopicId();
+            UUID requestId, SetHeader header, JsonNode config, int questionCount) {
+        UUID topicId = header.topicId();
         List<UUID> configTopics = readUuidList(config.path("grammarTopicIds"));
 
         boolean hasSingle = topicId != null;
         boolean hasMulti = !configTopics.isEmpty();
         if (hasSingle == hasMulti) {
             log.error(
-                    "Invalid GRAMMAR dynamic set configuration: practiceSetId={}",
-                    header.getSetId());
+                    "Invalid GRAMMAR dynamic set configuration: practiceSetId={}", header.setId());
             throw new IllegalStateException(
                     "DYNAMIC GRAMMAR set must specify exactly one of topic_id or grammarTopicIds");
         }
@@ -290,9 +362,9 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         List<UUID> topicIds = hasSingle ? List.of(topicId) : configTopics;
         return sealGrammarTopics(
                 requestId,
-                header.getSetId(),
-                header.getSetRevisionId(),
-                header.getTimeLimitSeconds(),
+                header.setId(),
+                header.setRevisionId(),
+                header.timeLimitSeconds(),
                 topicIds,
                 questionCount);
     }
@@ -579,6 +651,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                 groupQuestions,
                 groupMaterials,
                 questionMaterials,
+                mediaIds,
                 media);
     }
 
@@ -819,6 +892,24 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         return new LinkedHashSet<>(Arrays.asList(array));
     }
 
+    private record CachedFixedSeal(
+            UUID setRevisionId,
+            int slotCount,
+            String childSignature,
+            Set<UUID> mediaIds,
+            Map<UUID, MediaDescriptor> mediaDescriptors,
+            SealSource sealSource) {}
+
+    private record SetHeader(
+            UUID setId,
+            UUID setRevisionId,
+            String category,
+            Integer setPartNumber,
+            String selectionConfig,
+            Integer timeLimitSeconds,
+            UUID topicId,
+            UUID deckId) {}
+
     private record PlannedSlot(UUID unitId, boolean grouped, UUID attributedTopicId) {}
 
     private record LoadedSources(
@@ -827,6 +918,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             Map<UUID, List<SealQuestionRow>> groupQuestions,
             Map<UUID, List<RawMaterial>> groupMaterials,
             Map<UUID, List<RawMaterial>> questionMaterials,
+            Set<UUID> mediaIds,
             Map<UUID, MediaDescriptor> media) {
 
         static LoadedSources empty() {
@@ -836,6 +928,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                     new HashMap<>(),
                     new HashMap<>(),
                     new HashMap<>(),
+                    new LinkedHashSet<>(),
                     new HashMap<>());
         }
 
@@ -845,6 +938,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             groupQuestions.putAll(other.groupQuestions);
             groupMaterials.putAll(other.groupMaterials);
             questionMaterials.putAll(other.questionMaterials);
+            mediaIds.addAll(other.mediaIds);
             media.putAll(other.media);
         }
     }
