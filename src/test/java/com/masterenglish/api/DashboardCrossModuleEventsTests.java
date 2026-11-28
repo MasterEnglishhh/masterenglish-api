@@ -6,7 +6,7 @@ import com.masterenglish.api.common.events.GrammarEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.events.LearningEvents;
 import com.masterenglish.api.common.events.NotificationEvents;
-import com.masterenglish.api.common.events.PracticeEvents;
+import com.masterenglish.api.common.events.ResultsEvents;
 import com.masterenglish.api.common.events.VocabularyEvents;
 import com.masterenglish.api.modules.identity.entity.Role;
 import com.masterenglish.api.modules.identity.entity.User;
@@ -33,7 +33,7 @@ class DashboardCrossModuleEventsTests {
     @Autowired private LearningEvents learning;
     @Autowired private VocabularyEvents vocabulary;
     @Autowired private GrammarEvents grammar;
-    @Autowired private PracticeEvents practice;
+    @Autowired private ResultsEvents results;
     @Autowired private NotificationEvents notifications;
     @Autowired private UserRepository userRepository;
     @Autowired private EntityManager entityManager;
@@ -64,7 +64,7 @@ class DashboardCrossModuleEventsTests {
         assertThat(grammar.listVisibleTopics()).isNotNull();
         assertThat(grammar.listVisibleLessons()).isNotNull();
         assertThat(
-                        practice.getPracticeSummary(
+                        results.getPracticeSummary(
                                         userId,
                                         Instant.now().minusSeconds(86400),
                                         "Asia/Ho_Chi_Minh")

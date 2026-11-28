@@ -3,6 +3,8 @@ package com.masterenglish.api.modules.content.service.impl;
 import com.masterenglish.api.common.events.ContentEvents.AudioUrlRequested;
 import com.masterenglish.api.common.events.ContentEvents.ContentItemActiveRequested;
 import com.masterenglish.api.common.events.ContentEvents.ManifestValidationRequested;
+import com.masterenglish.api.common.events.ContentEvents.MediaDescriptionRequested;
+import com.masterenglish.api.common.events.ContentEvents.MediaPlaybackRequested;
 import com.masterenglish.api.common.events.ContentEvents.PronunciationImportRequested;
 import com.masterenglish.api.common.events.ContentEvents.PublishedRevisionRequested;
 import com.masterenglish.api.common.events.ContentEvents.SeedPublicationRequested;
@@ -54,6 +56,16 @@ class ContentEventHandler {
     @EventListener
     void on(AudioUrlRequested event) {
         event.reply().complete(pronunciation.audioUrl(event.wordId(), event.revisionId()));
+    }
+
+    @EventListener
+    void on(MediaDescriptionRequested event) {
+        event.reply().complete(queries.describeMedia(event.mediaIds()));
+    }
+
+    @EventListener
+    void on(MediaPlaybackRequested event) {
+        event.reply().complete(queries.mediaPlaybackLocation(event.mediaId()));
     }
 
     @EventListener

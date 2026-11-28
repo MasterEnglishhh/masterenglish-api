@@ -409,4 +409,35 @@ class AuthSessionServiceTests {
         assertThat(authSessionService.isSessionActive(sessionId, testUser.getAuthVersion()))
                 .isFalse();
     }
+
+    @Test
+    @DisplayName(
+            "findActiveSessionUser returns User with roles for valid session and empty otherwise")
+    void findActiveSessionUser_validation() {
+        authSessionService.createSession(testUser, "Mozilla/5.0", "127.0.0.1");
+        List<AuthSession> sessions = authSessionRepository.findByUserId(testUser.getId());
+        UUID sessionId = sessions.get(0).getId();
+
+        entityManager.flush();
+        entityManager.clear();
+
+        Optional<User> active =
+                authSessionService.findActiveSessionUser(sessionId, testUser.getAuthVersion());
+        assertThat(active).isPresent();
+        assertThat(active.get().getId()).isEqualTo(testUser.getId());
+        assertThat(active.get().getRoleNames()).contains("LEARNER");
+
+        assertThat(
+                        authSessionService.findActiveSessionUser(
+                                sessionId, testUser.getAuthVersion() + 1))
+                .isEmpty();
+        assertThat(
+                        authSessionService.findActiveSessionUser(
+                                UUID.randomUUID(), testUser.getAuthVersion()))
+                .isEmpty();
+
+        authSessionService.revokeSession(sessionId, RevokeReason.LOGOUT);
+        assertThat(authSessionService.findActiveSessionUser(sessionId, testUser.getAuthVersion()))
+                .isEmpty();
+    }
 }

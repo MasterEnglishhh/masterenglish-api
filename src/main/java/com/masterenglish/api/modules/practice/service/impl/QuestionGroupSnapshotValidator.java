@@ -1,11 +1,14 @@
 package com.masterenglish.api.modules.practice.service.impl;
 
+import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.*;
+
 import com.fasterxml.jackson.databind.JsonNode;
-import com.masterenglish.api.common.error.BusinessException;
-import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.SnapshotValidationRequested;
+import com.masterenglish.api.modules.practice.service.impl.SealModels.RawGroup;
 import java.util.HashSet;
-import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -13,6 +16,7 @@ import java.util.regex.Pattern;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+/** Validates QUESTION_GROUP snapshots before CMS publication. */
 @Component
 public class QuestionGroupSnapshotValidator {
 
@@ -20,7 +24,13 @@ public class QuestionGroupSnapshotValidator {
 
     private static final Set<String> FIELDS =
             Set.of("category", "part_number", "group_type", "title", "materials", "children");
-    private static final Set<String> MATERIAL_FIELDS =
+    private static final Map<Integer, String> TOEIC_GROUP_TYPES =
+            Map.of(
+                    3, "CONVERSATION",
+                    4, "TALK",
+                    6, "TEXT_COMPLETION",
+                    7, "PASSAGE");
+    private static final Set<String> M08_MATERIAL_FIELDS =
             Set.of(
                     "id",
                     "position",
@@ -31,8 +41,16 @@ public class QuestionGroupSnapshotValidator {
                     "body");
     private static final Set<String> CHILD_FIELDS =
             Set.of("question_id", "revision_id", "position", "blank_key");
-    private static final Pattern HTML = Pattern.compile("<\\s*/?\\s*[a-zA-Z!]");
     private static final Pattern BLANK_PATTERN = Pattern.compile("\\{\\{blank:([^}]+)\\}\\}");
+
+    private final ContentEvents contentEvents;
+    private final SourceIntegrityValidator integrityValidator;
+
+    public QuestionGroupSnapshotValidator(
+            ContentEvents contentEvents, SourceIntegrityValidator integrityValidator) {
+        this.contentEvents = contentEvents;
+        this.integrityValidator = integrityValidator;
+    }
 
     @EventListener
     void on(SnapshotValidationRequested event) {
@@ -47,61 +65,88 @@ public class QuestionGroupSnapshotValidator {
         if (data == null || !data.isObject()) {
             throw fail("Snapshot nhóm câu hỏi phải là một object JSON.");
         }
-        rejectUnknown(data, FIELDS, "snapshot field");
+        rejectUnknown(data, FIELDS, "question group field");
 
         String category = text(data, "category");
-        if (category == null || !Set.of("VOCABULARY", "GRAMMAR", "TOEIC").contains(category)) {
-            throw fail("category phải là VOCABULARY, GRAMMAR hoặc TOEIC.");
+        if (category == null || !Set.of("TOEIC", "GRAMMAR", "VOCABULARY").contains(category)) {
+            throw fail("category phải là TOEIC, GRAMMAR hoặc VOCABULARY.");
         }
 
         Integer partNumber = null;
+        String expectedType;
         if ("TOEIC".equals(category)) {
-            if (!data.hasNonNull("part_number") || !data.path("part_number").isInt()) {
-                throw fail("part_number là bắt buộc đối với nhóm câu hỏi TOEIC.");
+            JsonNode partNode = data.path("part_number");
+            if (!partNode.isInt() || !TOEIC_GROUP_TYPES.containsKey(partNode.asInt())) {
+                throw fail("part_number cho TOEIC QUESTION_GROUP phải thuộc {3, 4, 6, 7}.");
             }
-            partNumber = data.path("part_number").asInt();
-            if (!Set.of(3, 4, 6, 7).contains(partNumber)) {
-                throw fail("Nhóm câu hỏi TOEIC chỉ áp dụng cho Part 3, 4, 6 hoặc 7.");
-            }
+            partNumber = partNode.asInt();
+            expectedType = TOEIC_GROUP_TYPES.get(partNumber);
         } else {
-            if (data.hasNonNull("part_number")) {
-                throw fail("part_number phải là null đối với non-TOEIC.");
-            }
+            requireAbsentOrNull(
+                    data, "part_number", "part_number phải là null với " + category + ".");
+            expectedType = "GENERAL";
         }
 
+        requireText(data, "group_type", "group_type là bắt buộc.");
         String groupType = text(data, "group_type");
-        if (groupType == null) {
-            throw fail("group_type là bắt buộc.");
-        }
-        if ("TOEIC".equals(category)) {
-            if (partNumber == 3 && !"CONVERSATION".equals(groupType)) {
-                throw fail("TOEIC Part 3 group_type phải là CONVERSATION.");
-            } else if (partNumber == 4 && !"TALK".equals(groupType)) {
-                throw fail("TOEIC Part 4 group_type phải là TALK.");
-            } else if (partNumber == 6 && !"TEXT_COMPLETION".equals(groupType)) {
-                throw fail("TOEIC Part 6 group_type phải là TEXT_COMPLETION.");
-            } else if (partNumber == 7 && !"PASSAGE".equals(groupType)) {
-                throw fail("TOEIC Part 7 group_type phải là PASSAGE.");
-            }
-        } else {
-            if (!"GENERAL".equals(groupType)) {
-                throw fail("Non-TOEIC group_type phải là GENERAL.");
-            }
+        if (!expectedType.equals(groupType)) {
+            throw fail("group_type phải là " + expectedType + ".");
         }
 
         plainText(data, "title", 200);
 
-        String stimulusBody = validateMaterials(data.path("materials"), category, partNumber);
-        validateChildren(data.path("children"), category, partNumber, stimulusBody);
+        JsonNode materialsNode = data.path("materials");
+        if (data.has("children") || isM08Materials(materialsNode)) {
+            String stimulusBody = validateM08Materials(materialsNode, category, partNumber);
+            validateM08Children(data.path("children"), category, partNumber, stimulusBody);
+            return;
+        }
+
+        if (!materialsNode.isArray() || materialsNode.isEmpty()) {
+            throw fail("QUESTION_GROUP phải có ít nhất 1 material.");
+        }
+        ParsedMaterials parsed =
+                parseAndValidateMaterials(materialsNode, contentEvents, "materials");
+
+        RawGroup rawGroup =
+                new RawGroup(
+                        groupId,
+                        UUID.randomUUID(),
+                        category,
+                        partNumber,
+                        groupType,
+                        text(data, "title"),
+                        true,
+                        parsed.materials());
+        List<String> violations =
+                integrityValidator.validateGroupMaterialsOnly(rawGroup, parsed.media());
+        if (!violations.isEmpty()) {
+            throw fail("Nhóm câu hỏi vi phạm quy tắc toàn vẹn: " + violations);
+        }
     }
 
-    private String validateMaterials(JsonNode materials, String category, Integer partNumber) {
+    private static boolean isM08Materials(JsonNode materials) {
+        if (!materials.isArray()) {
+            return false;
+        }
+        for (JsonNode mat : materials) {
+            if (mat.isObject()
+                    && (mat.has("media_id")
+                            || mat.has("usage_role")
+                            || mat.has("document_key")
+                            || mat.has("id"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String validateM08Materials(JsonNode materials, String category, Integer partNumber) {
         if (!materials.isArray() || materials.isEmpty() || materials.size() > 10) {
             throw fail("materials phải là mảng từ 1 đến 10 phần tử.");
         }
         Set<Integer> positions = new HashSet<>();
         Set<String> documentKeys = new HashSet<>();
-        Set<String> seenDocumentKeys = new HashSet<>();
         boolean hasStimulusAudio = false;
         String stimulusText = null;
 
@@ -109,7 +154,7 @@ public class QuestionGroupSnapshotValidator {
             if (!mat.isObject()) {
                 throw fail("Mỗi material phải là object.");
             }
-            rejectUnknown(mat, MATERIAL_FIELDS, "material field");
+            rejectUnknown(mat, M08_MATERIAL_FIELDS, "material field");
             if (mat.hasNonNull("id")) {
                 uuid(mat.path("id"), "material.id phải là UUID.");
             }
@@ -167,7 +212,7 @@ public class QuestionGroupSnapshotValidator {
         return stimulusText;
     }
 
-    private void validateChildren(
+    private void validateM08Children(
             JsonNode children, String category, Integer partNumber, String stimulusBody) {
         if (!children.isArray()) {
             throw fail("children phải là mảng.");
@@ -236,54 +281,5 @@ public class QuestionGroupSnapshotValidator {
                         "Tập vị trí trống {{blank:<key>}} phải khớp chính xác với blank_key của các câu hỏi con.");
             }
         }
-    }
-
-    private static void rejectUnknown(JsonNode node, Set<String> allowed, String label) {
-        for (Iterator<String> names = node.fieldNames(); names.hasNext(); ) {
-            String name = names.next();
-            if (!allowed.contains(name)) {
-                throw fail("Unsupported " + label + ": " + name);
-            }
-        }
-    }
-
-    private static void requireText(JsonNode node, String field, String message) {
-        JsonNode value = node.path(field);
-        if (!value.isTextual() || value.asText().isBlank()) {
-            throw fail(message);
-        }
-    }
-
-    private static String text(JsonNode node, String field) {
-        JsonNode value = node.path(field);
-        return value.isTextual() ? value.asText().trim() : null;
-    }
-
-    private static void plainText(JsonNode node, String field, int max) {
-        String value = text(node, field);
-        if (value == null || value.isBlank()) {
-            throw fail(field + " là bắt buộc.");
-        }
-        if (value.length() > max) {
-            throw fail(field + " vượt quá " + max + " ký tự.");
-        }
-        if (HTML.matcher(value).find()) {
-            throw fail(field + " không được chứa thẻ HTML.");
-        }
-    }
-
-    private static UUID uuid(JsonNode node, String message) {
-        if (!node.isTextual()) {
-            throw fail(message);
-        }
-        try {
-            return UUID.fromString(node.asText().trim());
-        } catch (IllegalArgumentException ex) {
-            throw fail(message);
-        }
-    }
-
-    private static BusinessException fail(String message) {
-        return new BusinessException(ErrorCode.VALIDATION_ERROR, message);
     }
 }

@@ -6,13 +6,14 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.util.UUID;
 import lombok.AccessLevel;
-import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
+/** Read model for materials attached to a published question group. */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-@AllArgsConstructor
 @Entity
 @Table(name = "group_materials")
 public class GroupMaterial {
@@ -28,7 +29,7 @@ public class GroupMaterial {
     @Column(name = "document_key", length = 80)
     private String documentKey;
 
-    @Column(name = "material_type", nullable = false, length = 8)
+    @Column(name = "material_type", nullable = false, length = 16)
     private String materialType;
 
     @Column(name = "usage_role", nullable = false, length = 20)
@@ -37,6 +38,26 @@ public class GroupMaterial {
     @Column(name = "media_id")
     private UUID mediaId;
 
-    @Column(columnDefinition = "TEXT")
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
     private String body;
+
+    public GroupMaterial(
+            UUID id,
+            UUID groupId,
+            int position,
+            String documentKey,
+            String materialType,
+            String usageRole,
+            UUID mediaId,
+            String body) {
+        this.id = id;
+        this.groupId = groupId;
+        this.position = position;
+        this.documentKey = documentKey;
+        this.materialType = materialType;
+        this.usageRole = usageRole;
+        this.mediaId = mediaId;
+        this.body = body;
+    }
 }

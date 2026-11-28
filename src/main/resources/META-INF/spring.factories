@@ -1,2 +1,3 @@
 com.masterenglish.api.modules.content.repository.fragment.ContentRevisionLocking=com.masterenglish.api.infrastructure.persistence.content.JpaContentRevisionLocking
 com.masterenglish.api.modules.vocabulary.repository.fragment.WordSenseExampleOperations=com.masterenglish.api.infrastructure.persistence.vocabulary.JpaWordSenseExampleOperations
+com.masterenglish.api.modules.results.repository.fragment.AttemptSnapshotWriteOperations=com.masterenglish.api.infrastructure.persistence.results.JpaAttemptSnapshotWriter

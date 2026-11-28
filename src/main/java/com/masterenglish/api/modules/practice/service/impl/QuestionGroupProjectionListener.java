@@ -1,5 +1,7 @@
 package com.masterenglish.api.modules.practice.service.impl;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +23,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Projects published QUESTION_GROUP revisions into question_groups and group_materials. */
 @Component
 public class QuestionGroupProjectionListener {
 
@@ -84,30 +87,64 @@ public class QuestionGroupProjectionListener {
         if (data.hasNonNull("materials") && data.path("materials").isArray()) {
             List<GroupMaterial> materials = new ArrayList<>();
             for (JsonNode mat : data.path("materials")) {
-                UUID matId =
-                        mat.hasNonNull("id")
-                                ? UUID.fromString(mat.path("id").asText())
-                                : UUID.randomUUID();
                 int pos = mat.path("position").asInt();
-                String docKey =
-                        mat.hasNonNull("document_key") ? mat.path("document_key").asText() : null;
                 String matType = mat.path("material_type").asText();
-                String role =
-                        mat.hasNonNull("usage_role") ? mat.path("usage_role").asText() : "STIMULUS";
-                UUID mediaId =
-                        mat.hasNonNull("media_id")
-                                ? UUID.fromString(mat.path("media_id").asText())
-                                : null;
-                String body = mat.hasNonNull("body") ? mat.path("body").asText() : null;
-                materials.add(
-                        new GroupMaterial(matId, id, pos, docKey, matType, role, mediaId, body));
+                boolean m05Format =
+                        mat.hasNonNull("material_key")
+                                || mat.hasNonNull("media_asset_id")
+                                || mat.hasNonNull("visibility");
+                if (m05Format) {
+                    String key = mat.path("material_key").asText();
+                    String visibility = mat.path("visibility").asText();
+                    String usageRole =
+                            "TRANSCRIPT".equals(matType)
+                                    ? "TRANSCRIPT"
+                                    : ("AFTER_SUBMIT".equals(visibility)
+                                            ? "EXPLANATION"
+                                            : "STIMULUS");
+                    UUID mediaId =
+                            mat.hasNonNull("media_asset_id")
+                                    ? UUID.fromString(mat.path("media_asset_id").asText())
+                                    : null;
+                    materials.add(
+                            new GroupMaterial(
+                                    UUID.nameUUIDFromBytes((id + ":gmat:" + key).getBytes(UTF_8)),
+                                    id,
+                                    pos,
+                                    key,
+                                    matType,
+                                    usageRole,
+                                    mediaId,
+                                    mat.path("body").toString()));
+                } else {
+                    UUID matId =
+                            mat.hasNonNull("id")
+                                    ? UUID.fromString(mat.path("id").asText())
+                                    : UUID.randomUUID();
+                    String docKey =
+                            mat.hasNonNull("document_key")
+                                    ? mat.path("document_key").asText()
+                                    : ("doc_" + pos);
+                    String role =
+                            mat.hasNonNull("usage_role")
+                                    ? mat.path("usage_role").asText()
+                                    : "STIMULUS";
+                    UUID mediaId =
+                            mat.hasNonNull("media_id")
+                                    ? UUID.fromString(mat.path("media_id").asText())
+                                    : null;
+                    String bodyJson = serializeBody(mat.get("body"));
+                    materials.add(
+                            new GroupMaterial(
+                                    matId, id, pos, docKey, matType, role, mediaId, bodyJson));
+                }
             }
             groupMaterials.saveAll(materials);
             groupMaterials.flush();
         }
 
-        Set<UUID> currentChildIds = new HashSet<>();
         if (data.hasNonNull("children") && data.path("children").isArray()) {
+            Set<UUID> currentChildIds = new HashSet<>();
             for (JsonNode child : data.path("children")) {
                 UUID qId = UUID.fromString(child.path("question_id").asText());
                 currentChildIds.add(qId);
@@ -118,16 +155,23 @@ public class QuestionGroupProjectionListener {
                 question.assignGroup(id, pos, blankKey);
                 questions.save(question);
             }
-        }
 
-        List<Question> existingGroupQuestions = questions.findByGroupId(id);
-        for (Question q : existingGroupQuestions) {
-            if (!currentChildIds.contains(q.getId())) {
-                q.retireFromGroup();
-                questions.save(q);
+            List<Question> existingGroupQuestions = questions.findByGroupId(id);
+            for (Question q : existingGroupQuestions) {
+                if (!currentChildIds.contains(q.getId())) {
+                    q.retireFromGroup();
+                    questions.save(q);
+                }
             }
+            questions.flush();
         }
-        questions.flush();
+    }
+
+    private String serializeBody(JsonNode bodyNode) {
+        if (bodyNode == null || bodyNode.isNull()) {
+            return "{}";
+        }
+        return bodyNode.toString();
     }
 
     private JsonNode root(String snapshot) {

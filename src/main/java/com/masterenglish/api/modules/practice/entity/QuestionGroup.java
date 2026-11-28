@@ -10,6 +10,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+/** Read model of a published QUESTION_GROUP revision. */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity

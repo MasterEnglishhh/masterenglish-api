@@ -16,9 +16,9 @@ import com.masterenglish.api.common.events.LearningEvents.DueDeckCountView;
 import com.masterenglish.api.common.events.LearningEvents.LessonProgressSummaryView;
 import com.masterenglish.api.common.events.LearningEvents.VocabularyProgressView;
 import com.masterenglish.api.common.events.NotificationEvents;
-import com.masterenglish.api.common.events.PracticeEvents;
-import com.masterenglish.api.common.events.PracticeEvents.PracticeSummaryView;
-import com.masterenglish.api.common.events.PracticeEvents.TopicAccuracyView;
+import com.masterenglish.api.common.events.ResultsEvents;
+import com.masterenglish.api.common.events.ResultsEvents.PracticeSummaryView;
+import com.masterenglish.api.common.events.ResultsEvents.TopicAccuracyView;
 import com.masterenglish.api.common.events.VocabularyEvents;
 import com.masterenglish.api.common.events.VocabularyEvents.DeckSummaryView;
 import com.masterenglish.api.config.DashboardProperties;
@@ -46,7 +46,7 @@ class DashboardServiceImplTests {
     private final LearningEvents learning = mock(LearningEvents.class);
     private final VocabularyEvents vocabulary = mock(VocabularyEvents.class);
     private final GrammarEvents grammar = mock(GrammarEvents.class);
-    private final PracticeEvents practice = mock(PracticeEvents.class);
+    private final ResultsEvents results = mock(ResultsEvents.class);
     private final NotificationEvents notifications = mock(NotificationEvents.class);
     private final UUID userId = UUID.randomUUID();
 
@@ -60,7 +60,7 @@ class DashboardServiceImplTests {
                         learning,
                         vocabulary,
                         grammar,
-                        practice,
+                        results,
                         notifications,
                         new DashboardProperties(new Recommendations(true)),
                         Clock.fixed(NOW, ZoneOffset.UTC));
@@ -78,7 +78,7 @@ class DashboardServiceImplTests {
         when(learning.getDailyStudySeconds(eq(userId), any())).thenReturn(0L);
         when(grammar.listVisibleTopics()).thenReturn(List.of());
         when(grammar.listVisibleLessons()).thenReturn(List.of());
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(new PracticeSummaryView(0, 0, null, List.of(), List.of(), Set.of()));
     }
 
@@ -122,7 +122,7 @@ class DashboardServiceImplTests {
         UUID topicId = UUID.randomUUID();
         when(grammar.listVisibleTopics())
                 .thenReturn(List.of(new VisibleTopicView(topicId, "tenses", "Tenses", "BASIC", 1)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(
                         new PracticeSummaryView(
                                 1,
@@ -157,7 +157,7 @@ class DashboardServiceImplTests {
                                         weakTopic, "conditionals", "Conditionals", "BASIC", 2),
                                 new VisibleTopicView(
                                         strongTopic, "articles", "Articles", "BASIC", 3)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(
                         new PracticeSummaryView(
                                 4,
@@ -190,7 +190,7 @@ class DashboardServiceImplTests {
                         List.of(
                                 new VisibleTopicView(
                                         strongTopic, "articles", "Articles", "BASIC", 1)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(
                         new PracticeSummaryView(
                                 2,
@@ -211,7 +211,7 @@ class DashboardServiceImplTests {
     void streakCalculatesAcrossTimezoneAndPreservesYesterdayStreak() {
         when(learning.findActivityLocalDays(userId, TZ))
                 .thenReturn(Set.of(LocalDate.of(2026, 11, 24), LocalDate.of(2026, 11, 22)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(
                         new PracticeSummaryView(
                                 1,
@@ -263,7 +263,7 @@ class DashboardServiceImplTests {
                 .thenReturn(
                         new LessonProgressSummaryView(
                                 1, 1, Set.of(lessonDone), Set.of(lessonInProgress)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(
                         new PracticeSummaryView(
                                 2,
@@ -324,7 +324,7 @@ class DashboardServiceImplTests {
     void excludesFutureDaysDeduplicatesSameDayAndHandlesBrokenStreak() {
         when(learning.findActivityLocalDays(userId, TZ))
                 .thenReturn(Set.of(LocalDate.of(2026, 11, 25), LocalDate.of(2026, 11, 26)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(
                         new PracticeSummaryView(
                                 1,
@@ -342,7 +342,7 @@ class DashboardServiceImplTests {
         // Broken streak: only 2 days ago active -> streakDays = 0, totalActivityDays = 1
         when(learning.findActivityLocalDays(userId, TZ))
                 .thenReturn(Set.of(LocalDate.of(2026, 11, 23)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(new PracticeSummaryView(0, 0, null, List.of(), List.of(), Set.of()));
 
         var broken = service.getLearnerDashboard(userId);
@@ -362,14 +362,14 @@ class DashboardServiceImplTests {
                         learning,
                         vocabulary,
                         grammar,
-                        practice,
+                        results,
                         notifications,
                         DashboardProperties.defaults(),
                         Clock.fixed(Instant.parse("2026-03-09T12:00:00Z"), ZoneOffset.UTC));
         when(notifications.findLearnerTimezone(userId)).thenReturn(nyZone);
         when(learning.findActivityLocalDays(userId, nyZone))
                 .thenReturn(Set.of(LocalDate.of(2026, 3, 7), LocalDate.of(2026, 3, 8)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(nyZone)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(nyZone)))
                 .thenReturn(
                         new PracticeSummaryView(
                                 1, 0, 85, List.of(), List.of(), Set.of(LocalDate.of(2026, 3, 9))));
@@ -436,7 +436,7 @@ class DashboardServiceImplTests {
                                 new VisibleTopicView(t4, "t4", "Topic 4", "BASIC", 4),
                                 new VisibleTopicView(t5, "t5", "Topic 5", "BASIC", 5),
                                 new VisibleTopicView(t6, "t6", "Topic 6", "BASIC", 6)));
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(
                         new PracticeSummaryView(
                                 6,
@@ -474,7 +474,7 @@ class DashboardServiceImplTests {
 
         // When no weak topics & no due cards, saved vocabulary fallback routes to
         // /learn/vocabulary?view=saved.
-        when(practice.getPracticeSummary(eq(userId), any(), eq(TZ)))
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
                 .thenReturn(new PracticeSummaryView(0, 0, null, List.of(), List.of(), Set.of()));
         var fallbackOnly = service.getLearnerDashboard(userId);
         assertThat(fallbackOnly.recommendations())
@@ -491,7 +491,7 @@ class DashboardServiceImplTests {
                         learning,
                         vocabulary,
                         grammar,
-                        practice,
+                        results,
                         notifications,
                         DashboardProperties.defaults(),
                         Clock.fixed(NOW, ZoneOffset.UTC));

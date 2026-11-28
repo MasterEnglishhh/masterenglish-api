@@ -2,7 +2,7 @@
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Trạng thái | **ĐÃ DUYỆT** 26/11/2026. O1–O4 theo đề xuất ở 12.2: O1 media thật để T6; O2 giữ cả hai FK; O3 quyết định sau Q7; O4 chấp nhận. Rà soát chéo T0–T7 (duyệt 26/11/2026): bỏ 3 cột ước tính 990 khỏi V14 (AD-1); tên file seed là `V1__m05_local_seed.sql`; thêm test `seedRunnerNotLoadedWithoutLocalProfile`. |
+| Trạng thái | **ĐÃ DUYỆT** 26/11/2026. O1–O4 theo đề xuất ở 12.2: O1 media thật để T6; O2 giữ cả hai FK; O3 quyết định sau Q7; O4 chấp nhận. Rà soát chéo T0–T7 (duyệt 26/11/2026): bỏ 3 cột ước tính 990 khỏi V14 (AD-1); tên file seed là `V1__m05_local_seed.sql`; thêm test `seedRunnerNotLoadedWithoutLocalProfile`. **Triển khai (26/11/2026, nhánh `feat/m05-toeic`, chưa commit):** V14, V15, seed, runner và 4 lớp test đã có. `spotlessCheck` xanh. Nhóm test T1 cùng test hiện có (practice, vocabulary migration/upgrade, ErrorHandling, ArchUnit): 112/112 xanh. Lệch so với brief: (a) user seed có thêm `first_name`/`last_name` vì `ck_users_verified_profile`; (b) `questions_c12` thêm `group_position IS NOT NULL` vì CHECK bỏ qua NULL; (c) `grammarSeedWorksWithExistingEndpoint` dùng endpoint V13 (§11.2 đã sửa); (d) `v13CodeStillWorksAfterUpgrade` thay bằng `v13StyleWritesStillAccepted` ở mức DB, vì các test V13 hiện có chạy trên schema mới; (e) test precheck nằm ở lớp riêng `PracticeV15PrecheckTests` vì cần container riêng. Chưa làm: DoD 9 (chạy Q7 trên production) là việc người vận hành. |
 | Ngày | 26/11/2026 |
 | Commit nền | `4afb631` cộng các tài liệu T0 (chưa commit) |
 | Phụ thuộc | T0 đã duyệt: [brief T0](T0-brief-contract-freeze.md), [00](../00-toeic-research-and-gap-report.md), [01](../01-adrs-07-to-13.md), [02](../02-snapshot-json-schemas-v1.md), [CONTRACT](../../practice/CONTRACT.md) |
@@ -101,17 +101,20 @@ Nhãn: `[CREATE]`, `[MODIFY]`, `[DO NOT TOUCH]`. SQL trong brief là đặc tả
 - Vì vậy, các cột chỉ bắt buộc cho v1 là **nullable ở T1**. `NOT NULL` và trigger append-only thuộc migration của T3.
 
 **Hợp đồng bàn giao cho T3** (bắt buộc, kiểm ở DoD của T3). Migration đầu tiên của T3 phải:
-1. Chạy lại nguyên văn khối 1–4 của V15, để bắt các dòng code cũ ghi giữa T1 và T3.
-2. Chèn slot rỗng cho mọi câu chưa có `attempt_answers`.
-3. `UPDATE attempt_snapshot_options SET is_correct = NULL`.
-4. `SET NOT NULL`:
+1. Chạy lại nguyên văn khối 1–4 của V15 (cùng kiểm tra khối 0 và 5), để bắt các dòng code cũ ghi giữa T1 và T3.
+2. Cập nhật bổ sung cho dữ liệu phát sinh trong cửa sổ T1→T3:
+   - `attempt_answers.is_correct`: với mọi dòng thuộc lượt `SUBMITTED` còn `is_correct IS NULL` (do V15 đã gán `snapshot_id` khi bài còn `IN_PROGRESS` rồi code V13 mới nộp), gán `COALESCE(selected_option_id = (answer_key_snapshot->>'correct_option_snapshot_id')::uuid, FALSE)` (câu bỏ trống là `FALSE`).
+   - `attempts.last_active_at`: với mọi lượt `IN_PROGRESS`, nâng lên bằng giá trị lớn nhất của `last_active_at` hiện tại, `attempts.updated_at` và `MAX(attempt_answers.answered_at)` (không làm lùi `last_active_at`, vì code V13 chỉ cập nhật `attempt_answers.answered_at` khi lưu đáp án).
+3. Chèn slot rỗng cho mọi câu chưa có `attempt_answers`.
+4. `UPDATE attempt_snapshot_options SET is_correct = NULL`.
+5. `SET NOT NULL`:
    - `attempt_question_snapshots`: `schema_version`, `question_snapshot`, `answer_key_snapshot`, `display_number`, `category`, `grading_policy_version`, `option_order`;
    - `attempt_snapshot_options`: `snapshot_id`, `label`;
    - `attempt_answers`: `snapshot_id`.
-5. Bỏ vế "dòng V13" của `attempt_question_snapshots_c10`.
-6. Tạo 3 trigger `me_history_append_only()` trên bảng snapshot.
+6. Bỏ vế "dòng V13" của `attempt_question_snapshots_c10`.
+7. Tạo 3 trigger `me_history_append_only()` trên bảng snapshot.
 
-T1 không tạo trigger vì bước 1 và 3 của T3 cần `UPDATE` trên bảng snapshot.
+T1 không tạo trigger vì bước 1 và 4 của T3 cần `UPDATE` trên bảng snapshot.
 
 ### M2. Backfill V13 → JSON v1
 
@@ -234,9 +237,10 @@ T1 chốt `data` cho ba loại TOEIC mới (validator ở task projection phải
 
 | `content_type` | Trường `data` |
 |---|---|
+| `QUESTION` (GRAMMAR) | Giữ đúng 13 trường của hợp đồng M04 (`CONTRACT §6.1` / `QuestionSnapshotValidator`): `category`, `part_number`, `question_type_code`, `practice_mode`, `difficulty`, `prompt`, `group`, `options[{id, position, body}]`, `answer_key{correctOptionId}`, `explanation`, `materials[]`, `topic_ids[]`, `word_sense_ids[]` (không thêm trường mở rộng TOEIC). |
 | `QUESTION` (TOEIC/VOCABULARY) | `category`, `part_number`, `question_type_code`, `practice_mode`, `difficulty`, `question_kind`, `option_order`, `prompt`, `prompt_transcript` (`{speaker,text}` hoặc null), `insert_sentence`, `blank_key`, `group` (`{group_id, group_position}` hoặc null), `options[{id, position, body, speaker?}]`, `answer_key{correctOptionId}`, `explanation`, `refs[]`, `evidence[]`, `materials[]` (MaterialV1, 02 §3), `topic_ids[]`, `word_sense_ids[]` |
 | `QUESTION_GROUP` | `category`, `part_number`, `group_type`, `title`, `materials[]` (MaterialV1, gồm cả `AFTER_SUBMIT`) |
-| `PRACTICE_SET` | `category`, `title`, `part_number`, `selection_mode`, `selection_config`, `time_limit_seconds`, `deck_id`, `topic_id`, `items[{position, question_id \| group_id}]` |
+| `PRACTICE_SET` | `category`, `title`, `difficulty?`, `description?` (bổ sung T2 V16), `part_number`, `selection_mode`, `selection_config` (DYNAMIC: `questionCount`, `partNumbers` (TOEIC), `difficulty?`, `wordSenseIds` (VOCABULARY), `grammarTopicIds` (GRAMMAR) — bổ sung T2), `time_limit_seconds`, `deck_id`, `topic_id`, `items[{position, question_id \| group_id}]` |
 
 ---
 
@@ -317,10 +321,11 @@ ALTER TABLE questions
         AND btrim(explanation) <> '' AND char_length(explanation) <= 20000),
     ADD CONSTRAINT questions_c10 CHECK (category = 'TOEIC' OR prompt IS NOT NULL OR practice_mode = 'LISTEN_AND_CHOOSE'),
     ADD CONSTRAINT questions_c11 CHECK (
-        (category = 'TOEIC' AND part_number BETWEEN 1 AND 7) OR (category <> 'TOEIC' AND part_number IS NULL)),
+        (category = 'TOEIC' AND part_number IS NOT NULL AND part_number BETWEEN 1 AND 7)
+        OR (category <> 'TOEIC' AND part_number IS NULL)),
     ADD CONSTRAINT questions_c12 CHECK (
         (group_id IS NULL AND group_position IS NULL AND blank_key IS NULL)
-        OR (group_id IS NOT NULL AND group_position BETWEEN 1 AND 10)),
+        OR (group_id IS NOT NULL AND group_position IS NOT NULL AND group_position BETWEEN 1 AND 10)),
     ADD CONSTRAINT questions_c13 CHECK (category <> 'TOEIC' OR (part_number IN (3,4,6,7)) = (group_id IS NOT NULL)),
     ADD CONSTRAINT questions_c14 CHECK ((blank_key IS NOT NULL) = (category = 'TOEIC' AND part_number = 6)
                                         AND (blank_key IS NULL OR blank_key ~ '^b[1-9]$')),
@@ -511,10 +516,10 @@ ALTER TABLE attempts
     ADD CONSTRAINT attempts_c22 CHECK (scoring_version IN (1, 2)),
     ADD CONSTRAINT attempts_c23 CHECK (
         (scoring_version = 1 AND (score IS NULL OR score BETWEEN 0 AND 100))
-        OR (scoring_version = 2 AND (score IS NULL OR score = correct_count))),
+        OR (scoring_version = 2 AND (score IS NULL OR score IS NOT DISTINCT FROM correct_count))),
     ADD CONSTRAINT attempts_c24 CHECK (submit_reason IS NULL OR submit_reason IN ('MANUAL','TIME_LIMIT')),
     ADD CONSTRAINT attempts_c25 CHECK (submit_reason IS DISTINCT FROM 'TIME_LIMIT'
-        OR (deadline_at IS NOT NULL AND effective_finished_at = deadline_at)),
+        OR (deadline_at IS NOT NULL AND effective_finished_at IS NOT DISTINCT FROM deadline_at)),
     ADD CONSTRAINT attempts_c26 CHECK (scoring_version = 1 OR status <> 'SUBMITTED' OR (
         submit_reason IS NOT NULL AND answered_count IS NOT NULL AND effective_finished_at IS NOT NULL
         AND duration_seconds IS NOT NULL AND snapshot_sealed_at IS NOT NULL)),
@@ -563,11 +568,11 @@ CREATE TABLE attempt_group_snapshots (
     CONSTRAINT attempt_group_snapshots_c8 CHECK (part_number <> 7 OR expected_question_count BETWEEN 2 AND 5),
     CONSTRAINT attempt_group_snapshots_c9 CHECK (jsonb_typeof(public_snapshot) = 'object'
         AND octet_length(public_snapshot::text) <= 1048576
-        AND (public_snapshot->>'schema_version')::int = schema_version
-        AND (public_snapshot->>'part_number')::int = part_number),
+        AND (public_snapshot->>'schema_version')::int IS NOT DISTINCT FROM schema_version
+        AND (public_snapshot->>'part_number')::int IS NOT DISTINCT FROM part_number),
     CONSTRAINT attempt_group_snapshots_c10 CHECK (private_snapshot IS NULL OR (
         jsonb_typeof(private_snapshot) = 'object' AND octet_length(private_snapshot::text) <= 1048576
-        AND jsonb_typeof(private_snapshot->'materials') = 'array'
+        AND jsonb_typeof(private_snapshot->'materials') IS NOT DISTINCT FROM 'array'
         AND jsonb_array_length(private_snapshot->'materials') >= 1)),
     CONSTRAINT fk_attempt_group_snapshots_source_revision
         FOREIGN KEY (source_group_id, source_revision_id) REFERENCES content_revisions (content_item_id, id) ON DELETE RESTRICT
@@ -606,20 +611,21 @@ ALTER TABLE attempt_question_snapshots
             AND category IS NOT NULL AND display_number IS NOT NULL
             AND grading_policy_version IS NOT NULL AND option_order IS NOT NULL
             AND ((prompt IS NULL AND explanation IS NULL AND source_revision_id IS NOT NULL)
-                 OR (question_snapshot->>'legacy_backfill') = 'true'))),
+                 OR (question_snapshot->>'legacy_backfill') IS NOT DISTINCT FROM 'true'))),
     ADD CONSTRAINT attempt_question_snapshots_c11 CHECK (schema_version IS NULL OR (
-        (category = 'TOEIC' AND part_number BETWEEN 1 AND 7 AND topic_id IS NULL)
+        (category = 'TOEIC' AND part_number IS NOT NULL AND part_number BETWEEN 1 AND 7 AND topic_id IS NULL)
         OR (category = 'GRAMMAR' AND part_number IS NULL AND topic_id IS NOT NULL)
         OR (category = 'VOCABULARY' AND part_number IS NULL AND topic_id IS NULL))),
     ADD CONSTRAINT attempt_question_snapshots_c12 CHECK (question_snapshot IS NULL OR (
         jsonb_typeof(question_snapshot) = 'object' AND octet_length(question_snapshot::text) <= 1048576
-        AND (question_snapshot->>'schema_version')::int = schema_version
-        AND question_snapshot->>'category' = category
+        AND (question_snapshot->>'schema_version')::int IS NOT DISTINCT FROM schema_version
+        AND question_snapshot->>'category' IS NOT DISTINCT FROM category
         AND (question_snapshot->>'part_number')::int IS NOT DISTINCT FROM part_number
-        AND question_snapshot->>'option_order' = option_order)),
+        AND question_snapshot->>'option_order' IS NOT DISTINCT FROM option_order)),
     ADD CONSTRAINT attempt_question_snapshots_c13 CHECK (answer_key_snapshot IS NULL OR (
         jsonb_typeof(answer_key_snapshot) = 'object' AND octet_length(answer_key_snapshot::text) <= 1048576
-        AND (answer_key_snapshot->>'schema_version')::int = schema_version)),
+        AND (answer_key_snapshot->>'schema_version')::int IS NOT DISTINCT FROM schema_version
+        AND (answer_key_snapshot->>'correct_option_snapshot_id') IS NOT NULL)),
     ADD CONSTRAINT fk_attempt_question_snapshots_group
         FOREIGN KEY (attempt_id, group_snapshot_id) REFERENCES attempt_group_snapshots (attempt_id, id) ON DELETE RESTRICT,
     ADD CONSTRAINT fk_attempt_question_snapshots_source_revision
@@ -1291,8 +1297,8 @@ Commit chỉ khi người dùng yêu cầu. Mỗi bước chạy được độc
 | `submittedAndInProgressGrammarAttemptsAreBackfilled` | Lượt SUBMITTED và lượt IN_PROGRESS (mỗi lượt 3 câu, có trả lời và bỏ trống):<br>• mọi snapshot `schema_version = 1`; `question_snapshot ->> 'legacy_backfill' = 'true'`;<br>• `answer_key_snapshot ->> 'correct_option_snapshot_id'` = `id` của lựa chọn `is_correct`;<br>• options có `label` A–D, `snapshot_id` đúng; answers có `snapshot_id`;<br>• lượt SUBMITTED: `is_correct` khớp, `answered_count`, `submit_reason = 'MANUAL'`, `duration_seconds ≥ 0`;<br>• lượt IN_PROGRESS: `is_correct IS NULL`;<br>• `prompt`, `explanation` cũ giữ nguyên. |
 | `legacyRowsKeepScoringVersion1` | `scoring_version = 1`, `score` không đổi |
 | `backfillIsRerunnable` | Chạy lại khối 1–4 bằng JDBC → 0 dòng bị cập nhật |
-| `precheckAbortsOnMissingCorrectOption` | DB thứ hai: snapshot V13 có 0 lựa chọn đúng → migrate V15 ném `FlywayException`, message chứa `V15:` |
-| `v13CodeStillWorksAfterUpgrade` | Sau upgrade, gọi `PracticeService` hiện có (start GRAMMAR, save, submit) → thành công; dòng mới có `schema_version IS NULL` |
+| `precheckAbortsOnMissingCorrectOption` | DB thứ hai: snapshot V13 có 0 lựa chọn đúng → migrate V15 ném `FlywayException`, message chứa `không có đúng một lựa chọn đúng` |
+| ~~`v13CodeStillWorksAfterUpgrade`~~ (gỡ ở T3, phạm vi chuyển sang `V17UpgradeTests`) | Sau upgrade V15, giữ hợp đồng gọi V13 cho đến khi T3 gỡ `PracticeService` V13; từ T3, toàn bộ đường nâng cấp V13 → V15 → V17 được kiểm trong `V17UpgradeTests`. |
 
 **`M05SeedIntegrationTests`** (Testcontainers, nạp seed bằng `ScriptUtils`):
 
@@ -1307,7 +1313,7 @@ Commit chỉ khi người dùng yêu cầu. Mỗi bước chạy được độc
 | `part7InsertPositionsComplete` | V-04: `memo` của G05 có đủ `insert.position` 1–4 |
 | `chatAnchorsResolve` | V-05: mọi `refs`/`evidence` có `anchor` đều trỏ tới `messages[].anchor` tồn tại |
 | `everyTranscriptIsAfterSubmit` | `group_materials WHERE material_type = 'TRANSCRIPT'` → mọi `visibility = 'AFTER_SUBMIT'` |
-| ~~`grammarSeedWorksWithExistingEndpoint`~~ (thay bởi T3 §4.10, vì T3 gỡ endpoint cũ) `grammarSeedWorksWithNewEndpoint` | ~~`POST /api/v1/grammar/topics/{T01}/attempts` với `questionCount = 3` → 201 (endpoint cũ vẫn chạy trên dữ liệu seed)~~ `POST /api/v1/attempts` với `{"source":{"type":"GRAMMAR_TOPIC","topicId":"{T01}"},"questionCount":3}` và `Idempotency-Key` → 201. Test này viết ở T1 với endpoint cũ, rồi chuyển sang endpoint mới ở commit T3 gỡ endpoint cũ. |
+| `grammarSeedWorksWithNewEndpoint` (đã đổi ở T3 từ `grammarSeedWorksWithExistingEndpoint`) | `POST /api/v1/attempts` với `GRAMMAR_TOPIC` (`topicId = T01`, `questionCount = 3`) → 201 (và replay cùng `Idempotency-Key` → 200). |
 
 Cách đếm:
 - `question_options`: P1 2×4 + P2 2×3 + 20 câu TOEIC khác ×4 + VOCAB 3×4 + GRAMMAR 3×4 = 8 + 6 + 80 + 12 + 12 = **118**.

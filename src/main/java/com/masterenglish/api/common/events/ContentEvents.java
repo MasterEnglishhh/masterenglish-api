@@ -4,11 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.masterenglish.api.common.api.PageResponse;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
@@ -28,6 +30,16 @@ public class ContentEvents {
 
     public String audioUrl(UUID wordId, UUID revisionId) {
         return events.request(reply -> new AudioUrlRequested(wordId, revisionId, reply));
+    }
+
+    /** Metadata of CONTENT media; ids not found or not CONTENT purpose are absent from the map. */
+    public Map<UUID, MediaDescriptor> describeMedia(Set<UUID> mediaIds) {
+        return events.request(reply -> new MediaDescriptionRequested(Set.copyOf(mediaIds), reply));
+    }
+
+    /** Presigned GET location (5 minutes) when storage is configured and the asset is playable. */
+    public Optional<URI> mediaPlaybackLocation(UUID mediaId) {
+        return events.request(reply -> new MediaPlaybackRequested(mediaId, reply));
     }
 
     public String audioUrl(UUID wordId, UUID revisionId, UUID senseId) {
@@ -167,6 +179,19 @@ public class ContentEvents {
             EventReply<Optional<String>> reply) {}
 
     public record AudioUrlRequested(UUID wordId, UUID revisionId, EventReply<String> reply) {}
+
+    public record MediaDescriptor(
+            UUID id,
+            String mediaType,
+            String mimeType,
+            long fileSizeBytes,
+            Integer durationMs,
+            String status) {}
+
+    public record MediaDescriptionRequested(
+            Set<UUID> mediaIds, EventReply<Map<UUID, MediaDescriptor>> reply) {}
+
+    public record MediaPlaybackRequested(UUID mediaId, EventReply<Optional<URI>> reply) {}
 
     public record SenseAudioUrlRequested(
             UUID wordId, UUID revisionId, UUID senseId, EventReply<String> reply) {}

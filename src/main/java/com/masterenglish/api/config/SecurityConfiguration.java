@@ -79,6 +79,8 @@ public class SecurityConfiguration {
                                             "/api/actuator/health",
                                             "/api/actuator/health/**")
                                     .permitAll()
+                                    .requestMatchers("/api/actuator/**")
+                                    .hasRole("SYSTEM_ADMIN")
                                     .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf")
                                     .permitAll()
                                     .requestMatchers(

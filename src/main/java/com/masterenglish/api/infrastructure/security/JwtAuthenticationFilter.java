@@ -1,7 +1,6 @@
 package com.masterenglish.api.infrastructure.security;
 
 import com.masterenglish.api.modules.identity.entity.User;
-import com.masterenglish.api.modules.identity.repository.UserRepository;
 import com.masterenglish.api.modules.identity.service.AuthSessionService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -26,21 +25,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final AuthCookieHelper authCookieHelper;
     private final JwtTokenService jwtTokenService;
     private final AuthSessionService authSessionService;
-    private final UserRepository userRepository;
 
     public JwtAuthenticationFilter(
             AuthCookieHelper authCookieHelper,
             JwtTokenService jwtTokenService,
-            AuthSessionService authSessionService,
-            UserRepository userRepository) {
+            AuthSessionService authSessionService) {
         this.authCookieHelper =
                 Objects.requireNonNull(authCookieHelper, "authCookieHelper must not be null");
         this.jwtTokenService =
                 Objects.requireNonNull(jwtTokenService, "jwtTokenService must not be null");
         this.authSessionService =
                 Objects.requireNonNull(authSessionService, "authSessionService must not be null");
-        this.userRepository =
-                Objects.requireNonNull(userRepository, "userRepository must not be null");
     }
 
     @Override
@@ -53,19 +48,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String token = tokenOpt.get();
             try {
                 JwtClaims claims = jwtTokenService.parseAndValidateToken(token);
-                if (authSessionService.isSessionActive(claims.sessionId(), claims.authVersion())) {
-                    Optional<User> userOpt = userRepository.findById(claims.userId());
-                    if (userOpt.isPresent()) {
-                        User user = userOpt.get();
-                        if (user.isActive() && user.getAuthVersion() == claims.authVersion()) {
-                            UserPrincipal principal = UserPrincipal.create(user);
-                            UsernamePasswordAuthenticationToken authentication =
-                                    new UsernamePasswordAuthenticationToken(
-                                            principal, null, principal.getAuthorities());
-                            authentication.setDetails(
-                                    new WebAuthenticationDetailsSource().buildDetails(request));
-                            SecurityContextHolder.getContext().setAuthentication(authentication);
-                        }
+                Optional<User> userOpt =
+                        authSessionService.findActiveSessionUser(
+                                claims.sessionId(), claims.authVersion());
+                if (userOpt.isPresent()) {
+                    User user = userOpt.get();
+                    if (user.isActive() && user.getAuthVersion() == claims.authVersion()) {
+                        UserPrincipal principal = UserPrincipal.create(user);
+                        UsernamePasswordAuthenticationToken authentication =
+                                new UsernamePasswordAuthenticationToken(
+                                        principal, null, principal.getAuthorities());
+                        authentication.setDetails(
+                                new WebAuthenticationDetailsSource().buildDetails(request));
+                        SecurityContextHolder.getContext().setAuthentication(authentication);
                     }
                 }
             } catch (Exception e) {

@@ -8,7 +8,6 @@ import com.masterenglish.api.config.WebSecurityProperties;
 import com.masterenglish.api.modules.identity.entity.Role;
 import com.masterenglish.api.modules.identity.entity.User;
 import com.masterenglish.api.modules.identity.entity.UserStatus;
-import com.masterenglish.api.modules.identity.repository.UserRepository;
 import com.masterenglish.api.modules.identity.service.AuthSessionService;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
@@ -196,7 +195,6 @@ class JwtAuthenticationFilterTests {
         @Mock private AuthCookieHelper authCookieHelper;
         @Mock private JwtTokenService jwtTokenService;
         @Mock private AuthSessionService authSessionService;
-        @Mock private UserRepository userRepository;
 
         private JwtAuthenticationFilter filter;
         private UUID userId;
@@ -209,7 +207,7 @@ class JwtAuthenticationFilterTests {
             SecurityContextHolder.clearContext();
             filter =
                     new JwtAuthenticationFilter(
-                            authCookieHelper, jwtTokenService, authSessionService, userRepository);
+                            authCookieHelper, jwtTokenService, authSessionService);
 
             userId = UUID.randomUUID();
             sessionId = UUID.randomUUID();
@@ -252,9 +250,8 @@ class JwtAuthenticationFilterTests {
                             Instant.now().minusSeconds(60),
                             Instant.now().plusSeconds(840));
             when(jwtTokenService.parseAndValidateToken(tokenString)).thenReturn(claims);
-            when(authSessionService.isSessionActive(sessionId, user.getAuthVersion()))
-                    .thenReturn(true);
-            when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+            when(authSessionService.findActiveSessionUser(sessionId, user.getAuthVersion()))
+                    .thenReturn(Optional.of(user));
 
             filter.doFilter(request, response, filterChain);
 
@@ -292,9 +289,8 @@ class JwtAuthenticationFilterTests {
                             Instant.now().minusSeconds(60),
                             Instant.now().plusSeconds(840));
             when(jwtTokenService.parseAndValidateToken(tokenString)).thenReturn(claims);
-            when(authSessionService.isSessionActive(sessionId, user.getAuthVersion()))
-                    .thenReturn(true);
-            when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+            when(authSessionService.findActiveSessionUser(sessionId, user.getAuthVersion()))
+                    .thenReturn(Optional.of(user));
 
             filter.doFilter(request, response, filterChain);
 
@@ -342,8 +338,8 @@ class JwtAuthenticationFilterTests {
                             Instant.now().minusSeconds(60),
                             Instant.now().plusSeconds(840));
             when(jwtTokenService.parseAndValidateToken(tokenString)).thenReturn(claims);
-            when(authSessionService.isSessionActive(sessionId, user.getAuthVersion()))
-                    .thenReturn(false);
+            when(authSessionService.findActiveSessionUser(sessionId, user.getAuthVersion()))
+                    .thenReturn(Optional.empty());
 
             filter.doFilter(request, response, filterChain);
 
@@ -390,8 +386,8 @@ class JwtAuthenticationFilterTests {
                             Instant.now().minusSeconds(60),
                             Instant.now().plusSeconds(840));
             when(jwtTokenService.parseAndValidateToken(tokenString)).thenReturn(claims);
-            when(authSessionService.isSessionActive(sessionId, oldAuthVersion)).thenReturn(true);
-            when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+            when(authSessionService.findActiveSessionUser(sessionId, oldAuthVersion))
+                    .thenReturn(Optional.of(user));
 
             filter.doFilter(request, response, filterChain);
 
@@ -420,9 +416,8 @@ class JwtAuthenticationFilterTests {
                             Instant.now().minusSeconds(60),
                             Instant.now().plusSeconds(840));
             when(jwtTokenService.parseAndValidateToken(tokenString)).thenReturn(claims);
-            when(authSessionService.isSessionActive(sessionId, user.getAuthVersion()))
-                    .thenReturn(true);
-            when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+            when(authSessionService.findActiveSessionUser(sessionId, user.getAuthVersion()))
+                    .thenReturn(Optional.of(user));
 
             filter.doFilter(request, response, filterChain);
 

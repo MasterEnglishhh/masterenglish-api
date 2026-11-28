@@ -1119,6 +1119,7 @@ class QuestionAuthoringIntegrationTests {
     }
 
     @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @DisplayName(
             "Người học nhận câu hỏi không để lộ đáp án/giải thích trước khi nộp, nhận giải thích sau khi nộp")
     void learnerPracticeAttemptSealsAnswersAndSelectsQuestion() throws Exception {
@@ -1143,58 +1144,73 @@ class QuestionAuthoringIntegrationTests {
 
         UUID questionId = createAndPublishQuestion(data);
 
-        // Learner starts practice for this topic
+        // Learner starts practice for this topic via M05 results API
         UUID requestId = UUID.randomUUID();
         MvcResult startResult =
                 mockMvc.perform(
-                                post("/api/v1/grammar/topics/" + topicId + "/attempts")
+                                post("/api/v1/attempts")
                                         .with(user(learnerPrincipal()))
                                         .with(csrf())
+                                        .header("Idempotency-Key", requestId.toString())
                                         .contentType(MediaType.APPLICATION_JSON)
-                                        .content("{\"requestId\":\"" + requestId + "\"}"))
+                                        .content(
+                                                "{\"source\":{\"type\":\"GRAMMAR_TOPIC\",\"topicId\":\""
+                                                        + topicId
+                                                        + "\"},\"questionCount\":1}"))
                         .andExpect(status().isCreated())
                         .andReturn();
 
         JsonNode attemptJson =
                 objectMapper.readTree(startResult.getResponse().getContentAsString());
         UUID attemptId = UUID.fromString(attemptJson.path("id").asText());
-        JsonNode questions = attemptJson.path("questions");
-        assertThat(questions).isNotEmpty();
+        JsonNode items = attemptJson.path("questions");
+        assertThat(items).isNotEmpty();
 
-        JsonNode q0 = questions.get(0);
+        JsonNode q0 = items.get(0);
+        UUID snapshotId = UUID.fromString(q0.path("snapshotId").asText());
         assertThat(q0.path("prompt").asText()).isEqualTo("What is the capital of England?");
-        // Sealed snapshot check: explanation and correct flags must be null before submission
-        assertThat(q0.path("explanation").isNull()).isTrue();
-        assertThat(q0.path("correct").isNull()).isTrue();
+        // Sealed snapshot check: explanation and correct flags must be absent/null before submit
+        assertThat(q0.path("explanation").isMissingNode() || q0.path("explanation").isNull())
+                .isTrue();
+        assertThat(q0.path("correct").isMissingNode() || q0.path("correct").isNull()).isTrue();
         assertThat(q0.has("answer_key")).isFalse();
         UUID selectedOptionId = null;
         for (JsonNode opt : q0.path("options")) {
-            assertThat(opt.path("correct").isNull()).isTrue();
+            assertThat(opt.path("correct").isMissingNode() || opt.path("correct").isNull())
+                    .isTrue();
             if ("London".equals(opt.path("body").asText())) {
-                selectedOptionId = UUID.fromString(opt.path("id").asText());
+                selectedOptionId = UUID.fromString(opt.path("optionId").asText());
             }
         }
         assertThat(selectedOptionId).isNotNull();
 
         // Kiểm chứng gửi ID gốc từ authoring bị từ chối 400 (do attempt snapshot sinh ID riêng)
         mockMvc.perform(
-                        put("/api/v1/attempts/" + attemptId + "/answers/1")
+                        put("/api/v1/attempts/" + attemptId + "/answers/" + snapshotId)
                                 .with(user(learnerPrincipal()))
                                 .with(csrf())
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"optionId\":\"" + opt1 + "\"}"))
+                                .content(
+                                        "{\"selectedOptionId\":\""
+                                                + opt1
+                                                + "\",\"expectedVersion\":0}"))
                 .andExpect(status().isBadRequest());
 
         // Learner answers với optionId từ attempt DTO
         mockMvc.perform(
-                        put("/api/v1/attempts/" + attemptId + "/answers/1")
+                        put("/api/v1/attempts/" + attemptId + "/answers/" + snapshotId)
                                 .with(user(learnerPrincipal()))
                                 .with(csrf())
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"optionId\":\"" + selectedOptionId + "\"}"))
+                                .content(
+                                        "{\"selectedOptionId\":\""
+                                                + selectedOptionId
+                                                + "\",\"expectedVersion\":0}"))
                 .andExpect(status().isOk());
 
-        // Learner submits
+        // Learner submits and reads results
         MvcResult submitResult =
                 mockMvc.perform(
                                 post("/api/v1/attempts/" + attemptId + "/submit")
@@ -1206,15 +1222,23 @@ class QuestionAuthoringIntegrationTests {
         JsonNode submitJson =
                 objectMapper.readTree(submitResult.getResponse().getContentAsString());
         assertThat(submitJson.path("status").asText()).isEqualTo("SUBMITTED");
-        assertThat(submitJson.path("score").asInt()).isEqualTo(100);
+        assertThat(submitJson.path("result").path("correctCount").asInt()).isEqualTo(1);
 
-        JsonNode submittedQ0 = submitJson.path("questions").get(0);
-        assertThat(submittedQ0.path("correct").asBoolean()).isTrue();
-        assertThat(submittedQ0.path("explanation").asText())
+        MvcResult resultsRes =
+                mockMvc.perform(
+                                get("/api/v1/attempts/" + attemptId + "/results")
+                                        .with(user(learnerPrincipal())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        JsonNode resultsJson = objectMapper.readTree(resultsRes.getResponse().getContentAsString());
+        JsonNode submittedQ0 = resultsJson.path("questions").get(0);
+        assertThat(submittedQ0.path("answer").path("isCorrect").asBoolean()).isTrue();
+        assertThat(submittedQ0.path("review").path("explanation").asText())
                 .isEqualTo("London is the capital of England and the United Kingdom.");
     }
 
     @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @DisplayName(
             "Cùng một câu hỏi thuộc nhiều topic nhưng khi selection bài tập hỗn hợp chỉ chọn duy nhất 1 lần (distinct)")
     void multiTopicDistinctSelection() throws Exception {
@@ -1338,15 +1362,21 @@ class QuestionAuthoringIntegrationTests {
         UUID requestId = UUID.randomUUID();
         Map<String, Object> mixedBody =
                 Map.of(
-                        "requestId", requestId.toString(),
-                        "topicIds", List.of(topic1.toString(), topic2.toString()),
-                        "questionCount", 10);
+                        "source",
+                        Map.of(
+                                "type",
+                                "MIXED_GRAMMAR",
+                                "topicIds",
+                                List.of(topic1.toString(), topic2.toString())),
+                        "questionCount",
+                        1);
 
         MvcResult mixedResult =
                 mockMvc.perform(
-                                post("/api/v1/grammar/attempts/mixed")
+                                post("/api/v1/attempts")
                                         .with(user(learnerPrincipal()))
                                         .with(csrf())
+                                        .header("Idempotency-Key", requestId.toString())
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(objectMapper.writeValueAsString(mixedBody)))
                         .andExpect(status().isCreated())
@@ -1354,11 +1384,11 @@ class QuestionAuthoringIntegrationTests {
 
         JsonNode attemptJson =
                 objectMapper.readTree(mixedResult.getResponse().getContentAsString());
-        JsonNode questions = attemptJson.path("questions");
+        JsonNode items = attemptJson.path("questions");
 
         // Question must appear exactly ONCE
         long matchCount = 0;
-        for (JsonNode q : questions) {
+        for (JsonNode q : items) {
             if ("Multi-topic shared question prompt".equals(q.path("prompt").asText())) {
                 matchCount++;
             }
@@ -1643,14 +1673,63 @@ class QuestionAuthoringIntegrationTests {
             "TOEIC options constraints: Part 2 bắt buộc 3 options, Part 1/5 bắt buộc 4 options, non-TOEIC part_number=null")
     void toeicQuestionPartOptionsConstraints() throws Exception {
         // 1. TOEIC Part 2 with 3 options -> succeeds
-        var p2Opts = makeOptions(3);
+        var p2Opts =
+                makeOptions(3).stream()
+                        .map(
+                                o ->
+                                        Map.<String, Object>of(
+                                                "id",
+                                                o.get("id"),
+                                                "position",
+                                                o.get("position"),
+                                                "body",
+                                                o.get("body"),
+                                                "speaker",
+                                                "M-Au"))
+                        .toList();
+        UUID audioId = UUID.randomUUID();
+        String hex = audioId.toString().replace("-", "");
+        jdbcTemplate.update(
+                """
+                INSERT INTO media_assets (
+                    id, media_type, purpose, bucket, object_key, original_filename,
+                    mime_type, file_size_bytes, checksum_sha256, duration_ms, status, uploaded_by,
+                    created_at, updated_at)
+                VALUES (?, 'AUDIO', 'CONTENT', 'test-bucket', ?, 'p2.mp3',
+                        'audio/mpeg', 12000, ?, 5000, 'READY', ?, NOW(), NOW())
+                """,
+                audioId,
+                "audio/" + audioId + ".mp3",
+                hex + hex,
+                contentAdminUser.getId());
+
         Map<String, Object> p2Data = new LinkedHashMap<>();
         p2Data.put("category", "TOEIC");
         p2Data.put("part_number", 2);
         p2Data.put("question_type_code", "SINGLE_CHOICE");
         p2Data.put("practice_mode", "STANDARD");
         p2Data.put("difficulty", "EASY");
-        p2Data.put("prompt", "Where is the meeting room?");
+        p2Data.put("question_kind", "STANDARD");
+        p2Data.put("prompt", null);
+        p2Data.put(
+                "prompt_transcript",
+                Map.of("speaker", "W-Br", "text", "Where is the meeting room?"));
+        p2Data.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "material_key",
+                                "audio",
+                                "material_type",
+                                "AUDIO",
+                                "visibility",
+                                "BEFORE_SUBMIT",
+                                "position",
+                                1,
+                                "media_asset_id",
+                                audioId.toString(),
+                                "body",
+                                Map.of("duration_seconds", 5))));
         p2Data.put("explanation", "It is on the third floor.");
         p2Data.put("options", p2Opts);
         p2Data.put("answer_key", Map.of("correctOptionId", p2Opts.get(0).get("id")));
@@ -1658,7 +1737,20 @@ class QuestionAuthoringIntegrationTests {
         assertThat(questionRepository.findById(p2Id).get().getPartNumber()).isEqualTo(2);
 
         // 2. TOEIC Part 2 with 4 options -> fails validation
-        var p2InvalidOpts = makeOptions(4);
+        var p2InvalidOpts =
+                makeOptions(4).stream()
+                        .map(
+                                o ->
+                                        Map.<String, Object>of(
+                                                "id",
+                                                o.get("id"),
+                                                "position",
+                                                o.get("position"),
+                                                "body",
+                                                o.get("body"),
+                                                "speaker",
+                                                "M-Au"))
+                        .toList();
         Map<String, Object> p2Invalid = new LinkedHashMap<>(p2Data);
         p2Invalid.put("options", p2InvalidOpts);
         p2Invalid.put("answer_key", Map.of("correctOptionId", p2InvalidOpts.get(0).get("id")));

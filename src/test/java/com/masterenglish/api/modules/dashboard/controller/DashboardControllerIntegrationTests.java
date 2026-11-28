@@ -513,49 +513,90 @@ class DashboardControllerIntegrationTests {
             UUID userId, UUID topicId, int totalCount, int correctCount, Instant submittedAt) {
         UUID attemptId = UUID.randomUUID();
         int score = (int) Math.round((correctCount * 100.0) / totalCount);
+        Timestamp startedTs = Timestamp.from(submittedAt.minusSeconds(120));
+        Timestamp submittedTs = Timestamp.from(submittedAt);
         jdbc.update(
-                "INSERT INTO attempts (id, user_id, category, source_type, source_topic_id, request_id, request_hash, status, total_count, correct_count, score, started_at, submitted_at, updated_at) "
-                        + "VALUES (?, ?, 'GRAMMAR', 'GRAMMAR_TOPIC', ?, ?, ?, 'SUBMITTED', ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO attempts (id, user_id, category, source_type, source_topic_id, request_id,"
+                        + " request_hash, status, total_count, answered_count, correct_count, score,"
+                        + " scoring_version, submit_reason, snapshot_sealed_at, started_at, last_active_at,"
+                        + " submitted_at, effective_finished_at, duration_seconds, updated_at) "
+                        + "VALUES (?, ?, 'GRAMMAR', 'GRAMMAR_TOPIC', ?, ?, ?, 'SUBMITTED', ?, ?, ?, ?, 1,"
+                        + " 'MANUAL', ?, ?, ?, ?, ?, 120, ?)",
                 attemptId,
                 userId,
                 topicId,
                 UUID.randomUUID(),
                 "0".repeat(64),
                 totalCount,
+                totalCount,
                 correctCount,
                 score,
-                submittedAt.minusSeconds(120).atOffset(java.time.ZoneOffset.UTC),
-                submittedAt.atOffset(java.time.ZoneOffset.UTC),
-                submittedAt.atOffset(java.time.ZoneOffset.UTC));
+                startedTs,
+                startedTs,
+                submittedTs,
+                submittedTs,
+                submittedTs,
+                submittedTs);
 
         for (int pos = 1; pos <= totalCount; pos++) {
             UUID qId = publishQuestion(topicId, "Q" + pos);
+            UUID revId = currentRevision(qId);
+            UUID snapId = UUID.randomUUID();
             UUID rightOpt = UUID.randomUUID();
             UUID wrongOpt = UUID.randomUUID();
+            String qJson =
+                    "{\"schema_version\":1,\"category\":\"GRAMMAR\",\"part_number\":null,"
+                            + "\"question_type_code\":\"SINGLE_CHOICE\",\"practice_mode\":\"STANDARD\","
+                            + "\"option_order\":\"FIXED\",\"option_display\":\"TEXT\","
+                            + "\"question_kind\":\"STANDARD\",\"prompt\":\"Prompt\","
+                            + "\"refs\":[],\"materials\":[],\"meta\":{\"topic_ids\":[\""
+                            + topicId
+                            + "\"],\"word_sense_ids\":[]}}";
+            String akJson =
+                    "{\"schema_version\":1,\"correct_option_snapshot_id\":\""
+                            + rightOpt
+                            + "\",\"correct_option_ordinal\":1,\"explanation\":\"Expl\",\"evidence\":[]}";
             jdbc.update(
-                    "INSERT INTO attempt_question_snapshots (attempt_id, position, question_id, topic_id, question_type_code, practice_mode, prompt, explanation) "
-                            + "VALUES (?, ?, ?, ?, 'SINGLE_CHOICE', 'STANDARD', 'Prompt', 'Expl')",
+                    "INSERT INTO attempt_question_snapshots (id, attempt_id, position, display_number,"
+                            + " question_id, source_revision_id, category, topic_id, question_type_code,"
+                            + " practice_mode, option_order, schema_version, grading_policy_version,"
+                            + " question_snapshot, answer_key_snapshot) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, 'GRAMMAR', ?, 'SINGLE_CHOICE', 'STANDARD', 'FIXED',"
+                            + " 1, 'SINGLE_CHOICE_V1', ?::jsonb, ?::jsonb)",
+                    snapId,
                     attemptId,
+                    pos,
                     pos,
                     qId,
-                    topicId);
+                    revId,
+                    topicId,
+                    qJson,
+                    akJson);
             jdbc.update(
-                    "INSERT INTO attempt_snapshot_options (id, attempt_id, question_position, position, body, is_correct) VALUES (?, ?, ?, 1, 'Right', true)",
+                    "INSERT INTO attempt_snapshot_options (id, attempt_id, question_position, snapshot_id,"
+                            + " position, label, body, is_correct) VALUES (?, ?, ?, ?, 1, 'A', 'Right', NULL)",
                     rightOpt,
                     attemptId,
-                    pos);
+                    pos,
+                    snapId);
             jdbc.update(
-                    "INSERT INTO attempt_snapshot_options (id, attempt_id, question_position, position, body, is_correct) VALUES (?, ?, ?, 2, 'Wrong', false)",
+                    "INSERT INTO attempt_snapshot_options (id, attempt_id, question_position, snapshot_id,"
+                            + " position, label, body, is_correct) VALUES (?, ?, ?, ?, 2, 'B', 'Wrong', NULL)",
                     wrongOpt,
                     attemptId,
-                    pos);
-            UUID chosen = pos <= correctCount ? rightOpt : wrongOpt;
+                    pos,
+                    snapId);
+            boolean isCorrect = pos <= correctCount;
+            UUID chosen = isCorrect ? rightOpt : wrongOpt;
             jdbc.update(
-                    "INSERT INTO attempt_answers (attempt_id, question_position, selected_option_id, answered_at) VALUES (?, ?, ?, ?)",
+                    "INSERT INTO attempt_answers (attempt_id, question_position, snapshot_id,"
+                            + " selected_option_id, answered_at, is_correct) VALUES (?, ?, ?, ?, ?, ?)",
                     attemptId,
                     pos,
+                    snapId,
                     chosen,
-                    Timestamp.from(submittedAt));
+                    submittedTs,
+                    isCorrect);
         }
     }
 

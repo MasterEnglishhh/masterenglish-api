@@ -10,9 +10,9 @@ import com.masterenglish.api.common.events.LearningEvents.DueDeckCountView;
 import com.masterenglish.api.common.events.LearningEvents.LessonProgressSummaryView;
 import com.masterenglish.api.common.events.LearningEvents.VocabularyProgressView;
 import com.masterenglish.api.common.events.NotificationEvents;
-import com.masterenglish.api.common.events.PracticeEvents;
-import com.masterenglish.api.common.events.PracticeEvents.PracticeSummaryView;
-import com.masterenglish.api.common.events.PracticeEvents.TopicAccuracyView;
+import com.masterenglish.api.common.events.ResultsEvents;
+import com.masterenglish.api.common.events.ResultsEvents.PracticeSummaryView;
+import com.masterenglish.api.common.events.ResultsEvents.TopicAccuracyView;
 import com.masterenglish.api.common.events.VocabularyEvents;
 import com.masterenglish.api.common.events.VocabularyEvents.DeckSummaryView;
 import com.masterenglish.api.common.time.TimeZones;
@@ -76,7 +76,7 @@ public class DashboardServiceImpl implements DashboardService {
     private final LearningEvents learning;
     private final VocabularyEvents vocabulary;
     private final GrammarEvents grammar;
-    private final PracticeEvents practice;
+    private final ResultsEvents results;
     private final NotificationEvents notifications;
     private final DashboardProperties properties;
     private final Clock clock;
@@ -86,7 +86,7 @@ public class DashboardServiceImpl implements DashboardService {
             LearningEvents learning,
             VocabularyEvents vocabulary,
             GrammarEvents grammar,
-            PracticeEvents practice,
+            ResultsEvents results,
             NotificationEvents notifications,
             DashboardProperties properties,
             Clock clock) {
@@ -94,7 +94,7 @@ public class DashboardServiceImpl implements DashboardService {
         this.learning = Objects.requireNonNull(learning);
         this.vocabulary = Objects.requireNonNull(vocabulary);
         this.grammar = Objects.requireNonNull(grammar);
-        this.practice = Objects.requireNonNull(practice);
+        this.results = Objects.requireNonNull(results);
         this.notifications = Objects.requireNonNull(notifications);
         this.properties = Objects.requireNonNull(properties);
         this.clock = Objects.requireNonNull(clock);
@@ -118,7 +118,7 @@ public class DashboardServiceImpl implements DashboardService {
         LessonProgressSummaryView lessonProgress = learning.getLessonProgressSummary(userId);
         List<DueDeckCountView> rawDueDecks = learning.countDueCardsByDeck(userId, now);
         PracticeSummaryView practiceSummary =
-                practice.getPracticeSummary(userId, weaknessSince, timezone);
+                results.getPracticeSummary(userId, weaknessSince, timezone);
         Optional<LearningGoalView> goal = identity.findLearningGoal(userId);
         NotificationSummary notificationSummary = safeNotificationSummary(userId);
 

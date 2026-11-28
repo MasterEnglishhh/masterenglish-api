@@ -14,6 +14,7 @@ import com.masterenglish.api.modules.content.entity.ContentRevision;
 import com.masterenglish.api.modules.content.repository.ContentSourceLinkRepository;
 import com.masterenglish.api.modules.content.repository.ContentSourceRepository;
 import com.masterenglish.api.modules.content.repository.RevisionDependencyRepository;
+import com.masterenglish.api.modules.content.repository.RevisionMediaRefRepository;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +29,7 @@ class ContentPublicationTests {
                         mock(ContentSourceLinkRepository.class),
                         mock(ContentSourceRepository.class),
                         mock(RevisionDependencyRepository.class),
+                        mock(RevisionMediaRefRepository.class),
                         events,
                         new ObjectMapper());
 

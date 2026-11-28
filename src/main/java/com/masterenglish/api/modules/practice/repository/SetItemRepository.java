@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface SetItemRepository extends JpaRepository<SetItem, UUID> {
+
     void deleteBySetId(UUID setId);
 
     List<SetItem> findBySetIdOrderByPositionAsc(UUID setId);

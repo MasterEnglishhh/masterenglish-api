@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.events.IdentityEvents.DailyGoalTarget;
 import com.masterenglish.api.common.events.LearningEvents;
-import com.masterenglish.api.common.events.PracticeEvents;
+import com.masterenglish.api.common.events.ResultsEvents;
 import com.masterenglish.api.modules.identity.entity.LearningGoal;
 import com.masterenglish.api.modules.identity.entity.Role;
 import com.masterenglish.api.modules.identity.entity.User;
@@ -42,7 +42,7 @@ class NotificationCrossModuleEventsTests {
 
     @Autowired private LearningEvents learning;
     @Autowired private IdentityEvents identity;
-    @Autowired private PracticeEvents practice;
+    @Autowired private ResultsEvents results;
     @Autowired private VocabularySeedService seedService;
     @Autowired private UserWordProgressRepository progress;
     @Autowired private StudySessionRepository studySessions;
@@ -157,7 +157,7 @@ class NotificationCrossModuleEventsTests {
                 learning.sumDailyStudySeconds(Map.of(withGoal.getId(), today));
         assertThat(studySeconds).containsOnly(Map.entry(withGoal.getId(), 25L));
         assertThat(learning.getDailyStudySeconds(withGoal.getId(), today)).isEqualTo(25L);
-        assertThat(practice.existsOwnedAttempt(withGoal.getId(), UUID.randomUUID())).isFalse();
+        assertThat(results.existsOwnedAttempt(withGoal.getId(), UUID.randomUUID())).isFalse();
     }
 
     private static UUID sense(int number) {

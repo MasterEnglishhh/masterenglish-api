@@ -37,7 +37,7 @@ Tài liệu này không phải nguồn chuẩn độc lập. Mọi chỗ lệch 
 | D9 | Phân bổ topic Mixed: thuật toán xác định theo hash request, ưu tiên topic ít câu hơn, UUID phá hòa. Lưu `topicIds` và `attributedTopicId` trong snapshot. Thống kê allocation không đếm trùng. Hai loại thống kê tách bạch | Đã chốt (thay quy tắc `min(C)`) | Mục 7.2 |
 | D10 | Thiếu câu: HTTP 409 `INSUFFICIENT_QUESTIONS` kèm `requestedCount`, `availableCount`. 0 câu dùng mã riêng | Đã chấp thuận | Mục 4 |
 | D12 | Grammar hiện tại untimed, `deadline_at = NULL`. Giữ cơ chế deadline/TIME_LIMIT trong thiết kế dùng chung | Đã duyệt | Mục 5.5 |
-| D13 | Hoãn mistake lifecycle. Bảo toàn dữ liệu để làm sau | Đã chấp thuận hoãn. **Chưa hoàn thành.** Phần ghi `OPEN` từ event đã chốt thiết kế ở T5 (26/11/2026), chưa triển khai. | Mục 8, 8.5 |
+| D13 | Hoãn mistake lifecycle. Bảo toàn dữ liệu để làm sau | Đã chấp thuận hoãn. **Chưa hoàn thành.** **Một phần (T5):** ghi `OPEN` từ event, đã triển khai trên `feat/m05-toeic`, chưa merge. Vòng đời và luyện lại vẫn hoãn. | Mục 8, 8.5 |
 | D14 | Lazy cleanup cho bài untimed 7 ngày. Không áp dụng cho timed. Không đổi SUBMITTED | Đã chấp thuận | Mục 5.5 |
 | D15 | Endpoint dưới `/api/v1/attempts` | Đã chấp thuận nguyên tắc. **PENDING FE REVIEW** | Mục 3 |
 | C-ERR | Mở rộng `BusinessException`, `ErrorCode`, `GlobalExceptionHandler` khi Giai đoạn 2 | Đã duyệt. Tương thích ngược, allowlist metadata, regression test | Mục 4 |
@@ -59,6 +59,7 @@ Ownership này khớp DATA_DICTIONARY (mục "Practice" và "Results").
 Quy tắc phụ thuộc:
 - Module chỉ phụ thuộc `common` và các facade trong `common/events`. Không import entity hay repository của module khác.
 - `results` → `practice`: `PracticeEvents` (đếm và chọn câu).
+- `dashboard` / `learning` → `results`: `ResultsEvents` (`existsOwnedAttempt`, `getPracticeSummary` và event async `AttemptSubmitted`, tách khỏi `PracticeEvents` sau merge `origin/main`).
 - `results` → `grammar`: `GrammarEvents.isVisibleTopic`.
 - `practice` → `grammar`: `GrammarEvents.isVisibleTopic` khi validate publish.
 - `results` → `identity`: `IdentityEvents.verifyAndLockUser`.
@@ -120,7 +121,8 @@ Quy tắc phụ thuộc:
 | PUT | `/api/v1/attempts/{attemptId}/answers/{snapshotId}` | results | body `{selectedOptionId: UUID \| null, expectedVersion: long}` | ~~200 `AnswerView`~~ (thay bởi T4) 200 `{snapshotId, selectedOptionId, version, answeredAt}` | Mục 4.3 |
 | POST | `/api/v1/attempts/{attemptId}/submit` | results | — | ~~200 `AttemptView` (có kết quả)~~ (thay bởi T4 O3) 200 `AttemptSubmitResponse` `{attemptId, status, result, resultsUrl}`; gọi lại khi đã nộp trả kết quả đã lưu | 404; 409 `ATTEMPT_NOT_OPEN` (`attemptStatus`) nếu ABANDONED |
 | GET | `/api/v1/attempts/{attemptId}/results` (T4) | results | — | 200 `AttemptResultResponse` | 404; 409 `ATTEMPT_NOT_SUBMITTED` (`attemptStatus`) |
-| GET | `/api/v1/attempts/{attemptId}/media/{mediaAssetId}` (T2, T3) | results | — | 302 tới URL R2 ký 5 phút | 404; 503 `SERVICE_UNAVAILABLE` |
+| GET | `/api/v1/attempts/{attemptId}/media/{mediaAssetId}` (T2, T3) | results | — | 302 tới URL R2 ký 5 phút | 404 (IDOR / không thuộc attempt); 503 `SERVICE_UNAVAILABLE` (chưa bật storage hoặc nội dung đã bị thu hồi quyền truy cập `access_revoked_at IS NOT NULL`) |
+| GET | `/api/v1/attempts?status=&sourceType=&category=&page=&size=` (khôi phục sau merge `main`) | results | Tham số lọc tùy chọn `status`, `sourceType`, `category`; phân trang `page`, `size` | 200 `PageResponse<AttemptSummaryResponse>` (`score` `%` với GRAMMAR/VOCABULARY, `null` với TOEIC theo ADR-11) | 400 |
 | GET | `/api/v1/grammar/topics/{topicId}/exercises` | practice | — | 200 `{topicId, availableQuestions}` | 404 |
 | GET | `/api/v1/attempts/statistics/topics?category=GRAMMAR&view=allocation` | results | — | 200 danh sách theo chủ điểm, `view` cố định `allocation` | 400 nếu category hoặc view không hợp lệ |
 | POST | `/api/v1/attempts` (bổ sung T0) | results | Ngoài hai nguồn Grammar còn có `{source:{type:"PRACTICE_SET", practiceSetId}, mode?}`. `questionCount` bị cấm với `PRACTICE_SET`. `mode` mặc định `PRACTICE`; `EXAM` → 400 ở MVP. | 201 / 200 replay | Brief T0 §5.1 |
@@ -349,7 +351,7 @@ Cùng thứ tự khóa.
 
 ### 6.1. Envelope publish (SCHEMA §4)
 
-Đã theo envelope này từ A5 (21/11/2026): validator nhận `data` và kiểm theo đúng các trường trên, không trả thêm trường lạ; projection đọc envelope đã lưu, bóc `data`, giữ `options[].id`, lấy đáp án từ `answer_key`. Test: `QuestionSnapshotValidatorTests`, `PracticeIntegrationTests` (fixture envelope, và `republishingTheSameSnapshotKeepsOptionIds`). Bước 2 (21/11/2026): `QUESTION` đã vào `VALIDATED_TYPES`, nên publish đi qua pipeline thật. `question_type_code`, `practice_mode`, `difficulty` bắt buộc khi publish; draft có thể thiếu. Không còn mặc định ngầm. Test: `QuestionPublicationIntegrationTests` (publish hợp lệ, dữ liệu sai, nguồn sai, topic và option id sai, projection lỗi làm rollback).
+Đã theo envelope này từ A5 (21/11/2026): validator nhận `data` và kiểm theo đúng các trường trên, không trả thêm trường lạ; projection đọc envelope đã lưu, bóc `data`, giữ `options[].id`, lấy đáp án từ `answer_key`. Test: `QuestionSnapshotValidatorTests`, `RepublishRegressionTests` (publish lại không đổi lượt đã niêm phong và giữ id lựa chọn). Bước 2 (21/11/2026): `QUESTION` đã vào `VALIDATED_TYPES`, nên publish đi qua pipeline thật. `question_type_code`, `practice_mode`, `difficulty` bắt buộc khi publish; draft có thể thiếu. Không còn mặc định ngầm. Test: `QuestionPublicationIntegrationTests` (publish hợp lệ, dữ liệu sai, nguồn sai, topic và option id sai, projection lỗi làm rollback).
 
 ```json
 {
@@ -524,7 +526,7 @@ Theo SCHEMA §6, lỗi được tính lại từ lịch sử đã chấm, theo `
 - Có migration thêm `mistake_records` và `attempt_source_mistakes`. Không sửa migration cũ.
 - Có chính sách với bài tự nộp muộn (`effective_finished_at`) khi bật bài timed.
 
-### 8.5. Phần ghi lỗi sai đã chốt thiết kế ở T5 (chưa triển khai)
+### 8.5. Phần ghi lỗi sai đã làm ở T5
 
 Nguồn: [brief T5](../m05/tasks/T5-brief-cross-module-integration-and-listener.md) (duyệt 26/11/2026).
 - Migration `V18__create_mistake_records.sql`:
@@ -535,6 +537,10 @@ Nguồn: [brief T5](../m05/tasks/T5-brief-cross-module-integration-and-listener.
 - Chỉ ghi `OPEN` cho câu sai hoặc bỏ trống (kể cả bỏ trống do hết giờ, T5 O2). Chưa có `IMPROVING`/`RESOLVED`, `attempt_source_mistakes`, nguồn `MISTAKES`, API `GET /mistakes`.
 - Listener chạy trên executor riêng `moduleEventExecutor` (1–2 thread). Publication `FAILED` được gửi lại mỗi 5 phút, tối đa 10 lần; `COMPLETED` bị xóa sau 7 ngày (`completion-mode=update`, T5 O3).
 - Không tạo `AttemptCreationFacade` (T5 O1, giữ T3 O2).
+- Publication đã dùng hết 10 lượt được chuyển sang `event_publication_dead_letter` (V23) trước mỗi đợt gửi lại, đánh index `ix_event_publication_dead_letter_moved_at` và tự dọn bản ghi > 90 ngày trong `EventPublicationMaintenance.purgeCompleted`. Vận hành có thể đưa lại vào hàng đợi bằng `DeadLetterPublicationRepository.requeueById(id)`. Lý do: Modulith chỉ đọc một số giới hạn dòng `FAILED` cũ nhất rồi mới lọc, nên dòng hết lượt sẽ chặn dòng mới. Truy vấn vận hành cho event độc đọc từ bảng này (thay truy vấn ở brief T5 §6.5).
+- Luật chọn câu bổ sung (27/11/2026): loại đơn vị nếu là nhóm không phải TOEIC, câu lệch `category` của bộ đề, câu có học liệu cấp câu `AFTER_SUBMIT`, hoặc câu TOEIC Part 3–7 không đủ 4 lựa chọn. Bộ DYNAMIC chọn bù đơn vị khác; chỉ báo thiếu khi ngân hàng hợp lệ không đủ.
+- `PUT` đáp án bắt buộc có khóa `selectedOptionId`; giá trị `null` nghĩa là bỏ chọn.
+- Luật tiến hóa event (sửa brief T5 §5.3 sau khi kiểm bằng `EventSerializer` thật): khi còn publication chưa `COMPLETED`, không xóa, không đổi tên field và **không thêm field `boolean`/`int`**, vì Jackson 3 bật `FAIL_ON_NULL_FOR_PRIMITIVES` nên từ chối JSON cũ. Field mới phải dùng kiểu đối tượng cho phép `null`. Không đổi tên record hay `LISTENER_ID`.
 
 ## 9. Idempotency và hash
 
@@ -799,7 +805,7 @@ Việc của Giai đoạn 2:
 - `category` hard-code `GRAMMAR`.
 - `attempts` nằm trong `practice`, không phải `results`.
 - Không có test đồng thời. Đã có cho lesson progress (A3, `LessonProgressConcurrencyTests`). Chưa có cho practice (B4).
-- Test hiện khóa cứng điểm theo phần trăm (`PracticeIntegrationTests`, các dòng assert `score` và `accuracyPercent`).
+- Test hiện khóa cứng điểm theo phần trăm (~~`PracticeIntegrationTests`~~ nay là `PercentTests` và `GradingEngineIntegrationTests`).
 - Không có `attributedTopicId`, `meta` trong snapshot.
 
 ## 15. Checklist Giai đoạn 2 (thứ tự bắt buộc)
@@ -839,7 +845,7 @@ Thứ tự: xác minh migration → thiết kế schema thực thi → tách own
 Theo thứ tự phụ thuộc:
 - [x] 4.1 `common/error`: thêm `details`, mã mới, handler. Đáp ứng mục 4.2 và 4.5 (A1).
 - [x] 4.2 Envelope validator và projection: theo SCHEMA §4. Option id ổn định (A5).
-- [ ] 4.3 `attributedTopicId` và `meta` trong `selectQuestions` và snapshot (mục 7.2).
+- [ ] 4.3 `attributedTopicId` và `meta` trong ~~`selectQuestions`~~ `prepareSeal` (T2 O4) và snapshot (mục 7.2).
 - [ ] 4.4 Start: idempotency, lazy cleanup, giới hạn 5, `NO_ELIGIBLE` và `INSUFFICIENT`, khóa theo thứ tự ID, answer slot rỗng (mục 5.1).
 - [ ] 4.5 Autosave: CAS, bỏ chọn, `ATTEMPT_NOT_OPEN`, `OPTION_NOT_IN_SNAPSHOT` (mục 5.2).
 - [ ] 4.6 Submit: `answer_key_snapshot.correctOptionId`, `score = correct_count`, các cột DD khi nộp (mục 5.3).

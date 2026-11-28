@@ -120,6 +120,19 @@ class SecurityConfigurationTests {
     }
 
     @Test
+    void actuatorMetricsRequiresSystemAdminRole() throws Exception {
+        mvc.perform(get("/api/actuator/metrics"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+        mvc.perform(get("/api/actuator/metrics").with(user("learner").roles("LEARNER")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+        mvc.perform(get("/api/actuator/metrics").with(user("sysadmin").roles("SYSTEM_ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("METRICS"));
+    }
+
+    @Test
     void protectedReadReturnsUnauthorizedProblemWithTraceId() throws Exception {
         mvc.perform(
                         get("/api/test/security/private")
@@ -317,6 +330,11 @@ class SecurityConfigurationTests {
         @GetMapping("/api/actuator/health")
         public Map<String, String> health() {
             return Map.of("status", "UP");
+        }
+
+        @GetMapping("/api/actuator/metrics")
+        public Map<String, String> metrics() {
+            return Map.of("status", "METRICS");
         }
 
         @GetMapping("/api/test/security/private")

@@ -1,11 +1,21 @@
 package com.masterenglish.api.modules.content.service.impl;
 
+import com.masterenglish.api.common.events.ContentEvents;
+import com.masterenglish.api.common.storage.PronunciationStorage;
+import com.masterenglish.api.modules.content.entity.MediaAsset;
 import com.masterenglish.api.modules.content.repository.ContentItemRepository;
 import com.masterenglish.api.modules.content.repository.ContentRevisionRepository;
+import com.masterenglish.api.modules.content.repository.MediaAssetRepository;
 import com.masterenglish.api.modules.content.service.ContentQueryService;
+import java.net.URI;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,11 +25,18 @@ public class ContentQueryServiceImpl implements ContentQueryService {
 
     private final ContentItemRepository itemRepository;
     private final ContentRevisionRepository revisionRepository;
+    private final MediaAssetRepository mediaAssetRepository;
+    private final ObjectProvider<PronunciationStorage> storage;
 
     public ContentQueryServiceImpl(
-            ContentItemRepository itemRepository, ContentRevisionRepository revisionRepository) {
+            ContentItemRepository itemRepository,
+            ContentRevisionRepository revisionRepository,
+            MediaAssetRepository mediaAssetRepository,
+            ObjectProvider<PronunciationStorage> storage) {
         this.itemRepository = itemRepository;
         this.revisionRepository = revisionRepository;
+        this.mediaAssetRepository = mediaAssetRepository;
+        this.storage = storage;
     }
 
     @Override
@@ -36,5 +53,51 @@ public class ContentQueryServiceImpl implements ContentQueryService {
     public Optional<String> snapshot(UUID itemId, UUID revisionId, String type, boolean lock) {
         log.debug("Reading content snapshot {} with locking={}", revisionId, lock);
         return revisionRepository.snapshot(itemId, revisionId, type, lock);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, ContentEvents.MediaDescriptor> describeMedia(Set<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, ContentEvents.MediaDescriptor> out = new LinkedHashMap<>();
+        for (MediaAsset asset : mediaAssetRepository.findAllById(ids)) {
+            if (!"CONTENT".equals(asset.getPurpose())) {
+                continue;
+            }
+            out.put(
+                    asset.getId(),
+                    new ContentEvents.MediaDescriptor(
+                            asset.getId(),
+                            asset.getMediaType(),
+                            asset.getMimeType(),
+                            asset.getFileSizeBytes() != null ? asset.getFileSizeBytes() : 0L,
+                            asset.getDurationMs(),
+                            asset.getStatus()));
+        }
+        return Collections.unmodifiableMap(out);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<URI> mediaPlaybackLocation(UUID mediaId) {
+        PronunciationStorage backend = storage.getIfAvailable();
+        if (backend == null || mediaId == null) {
+            return Optional.empty();
+        }
+        return mediaAssetRepository
+                .findById(mediaId)
+                .filter(asset -> "CONTENT".equals(asset.getPurpose()))
+                .filter(
+                        asset ->
+                                "READY".equals(asset.getStatus())
+                                        || "ARCHIVED".equals(asset.getStatus()))
+                .filter(
+                        asset ->
+                                backend.bucket().equals(asset.getBucket())
+                                        && asset.getObjectKey() != null)
+                .filter(asset -> !mediaAssetRepository.isMediaAccessRevoked(asset.getId()))
+                .map(asset -> backend.signGet(asset.getObjectKey()));
     }
 }

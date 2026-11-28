@@ -40,6 +40,8 @@ out/
 .env
 .env.*
 !.env.example
+!.env.benchmark.example
+.env.benchmark
 *.pem
 *.ppk
 
@@ -50,3 +52,6 @@ out/
 # codegraph
 .codegraph/
 
+
+# Serena (công cụ IDE cục bộ)
+.serena/

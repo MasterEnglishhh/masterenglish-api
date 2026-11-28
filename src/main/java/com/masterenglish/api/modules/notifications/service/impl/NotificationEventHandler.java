@@ -31,7 +31,7 @@ class NotificationEventHandler {
         this.contentNotifications = contentNotifications;
     }
 
-    @ApplicationModuleListener
+    @ApplicationModuleListener(id = "notifications.deck-first-published")
     void on(DeckFirstPublished event) {
         contentNotifications.notifyDeckFirstPublished(
                 event.deckId(), event.revisionId(), event.title(), event.level());

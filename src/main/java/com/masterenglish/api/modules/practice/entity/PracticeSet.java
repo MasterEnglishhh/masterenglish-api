@@ -12,6 +12,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
+/** Read model entity for published practice sets. */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
@@ -29,6 +30,14 @@ public class PracticeSet {
     @Column(nullable = false, length = 200)
     private String title;
 
+    @Column(name = "part_number")
+    private Integer partNumber;
+
+    @Column(length = 8)
+    private String difficulty;
+
+    private String description;
+
     @Column(name = "selection_mode", nullable = false, length = 8)
     private String selectionMode;
 
@@ -41,9 +50,6 @@ public class PracticeSet {
 
     @Column(name = "topic_id")
     private UUID topicId;
-
-    @Column(name = "part_number")
-    private Integer partNumber;
 
     @Column(name = "time_limit_seconds")
     private Integer timeLimitSeconds;
@@ -59,6 +65,36 @@ public class PracticeSet {
             UUID publishedRevisionId,
             String category,
             String title,
+            Integer partNumber,
+            String difficulty,
+            String description,
+            String selectionMode,
+            String selectionConfig,
+            UUID deckId,
+            UUID topicId,
+            Integer timeLimitSeconds,
+            Instant now) {
+        this.id = id;
+        this.publishedRevisionId = publishedRevisionId;
+        this.category = category;
+        this.title = title;
+        this.partNumber = partNumber;
+        this.difficulty = difficulty;
+        this.description = description;
+        this.selectionMode = selectionMode;
+        this.selectionConfig = selectionConfig != null ? selectionConfig : "{}";
+        this.deckId = deckId;
+        this.topicId = topicId;
+        this.timeLimitSeconds = timeLimitSeconds;
+        this.createdAt = now;
+        this.updatedAt = now;
+    }
+
+    public PracticeSet(
+            UUID id,
+            UUID publishedRevisionId,
+            String category,
+            String title,
             String selectionMode,
             String selectionConfig,
             UUID deckId,
@@ -66,17 +102,46 @@ public class PracticeSet {
             Integer partNumber,
             Integer timeLimitSeconds,
             Instant now) {
-        this.id = id;
-        this.publishedRevisionId = publishedRevisionId;
+        this(
+                id,
+                publishedRevisionId,
+                category,
+                title,
+                partNumber,
+                null,
+                null,
+                selectionMode,
+                selectionConfig,
+                deckId,
+                topicId,
+                timeLimitSeconds,
+                now);
+    }
+
+    public void replaceWith(
+            UUID revisionId,
+            String category,
+            String title,
+            Integer partNumber,
+            String difficulty,
+            String description,
+            String selectionMode,
+            String selectionConfig,
+            UUID deckId,
+            UUID topicId,
+            Integer timeLimitSeconds,
+            Instant now) {
+        this.publishedRevisionId = revisionId;
         this.category = category;
         this.title = title;
+        this.partNumber = partNumber;
+        this.difficulty = difficulty;
+        this.description = description;
         this.selectionMode = selectionMode;
         this.selectionConfig = selectionConfig != null ? selectionConfig : "{}";
         this.deckId = deckId;
         this.topicId = topicId;
-        this.partNumber = partNumber;
         this.timeLimitSeconds = timeLimitSeconds;
-        this.createdAt = now;
         this.updatedAt = now;
     }
 
@@ -91,15 +156,18 @@ public class PracticeSet {
             Integer partNumber,
             Integer timeLimitSeconds,
             Instant now) {
-        this.publishedRevisionId = revisionId;
-        this.category = category;
-        this.title = title;
-        this.selectionMode = selectionMode;
-        this.selectionConfig = selectionConfig != null ? selectionConfig : "{}";
-        this.deckId = deckId;
-        this.topicId = topicId;
-        this.partNumber = partNumber;
-        this.timeLimitSeconds = timeLimitSeconds;
-        this.updatedAt = now;
+        replaceWith(
+                revisionId,
+                category,
+                title,
+                partNumber,
+                this.difficulty,
+                this.description,
+                selectionMode,
+                selectionConfig,
+                deckId,
+                topicId,
+                timeLimitSeconds,
+                now);
     }
 }

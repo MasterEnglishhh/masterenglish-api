@@ -66,7 +66,8 @@ Mỗi listener gọi service của chính module mình để xử lý event.
   có đúng một phản hồi.
 - Dùng `@ApplicationModuleListener` cho tác vụ hậu xử lý được phép chạy sau
   commit. Các listener đang phục vụ kiểm tra quyền, khóa dữ liệu và publish
-  projection sử dụng `@EventListener` đồng bộ.
+  projection sử dụng `@EventListener` đồng bộ. Listener bất đồng bộ chạy trên
+  `moduleEventExecutor` (1–2 thread) và phải đặt `id` cố định.
   [Tài liệu event của Spring Modulith](https://docs.spring.io/spring-modulith/reference/events.html)
 
 ## Dữ liệu đọc liên module

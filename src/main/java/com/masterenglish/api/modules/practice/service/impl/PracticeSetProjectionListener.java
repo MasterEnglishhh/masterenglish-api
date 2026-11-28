@@ -1,5 +1,7 @@
 package com.masterenglish.api.modules.practice.service.impl;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Projects published PRACTICE_SET revisions into practice_sets and set_items. */
 @Component
 public class PracticeSetProjectionListener {
 
@@ -51,20 +54,23 @@ public class PracticeSetProjectionListener {
         UUID revisionId = event.revisionId();
         String category = data.path("category").asText();
         String title = data.path("title").asText();
+        Integer partNumber =
+                data.hasNonNull("part_number") ? data.path("part_number").asInt() : null;
+        String difficulty = data.hasNonNull("difficulty") ? data.path("difficulty").asText() : null;
+        String description =
+                data.hasNonNull("description") ? data.path("description").asText() : null;
         String selectionMode = data.path("selection_mode").asText();
         String selectionConfig =
-                data.hasNonNull("selection_config")
-                        ? data.path("selection_config").toString()
-                        : "{}";
+                "FIXED".equals(selectionMode) || !data.hasNonNull("selection_config")
+                        ? "{}"
+                        : data.get("selection_config").toString();
         UUID deckId =
                 data.hasNonNull("deck_id") ? UUID.fromString(data.path("deck_id").asText()) : null;
         UUID topicId =
                 data.hasNonNull("topic_id")
                         ? UUID.fromString(data.path("topic_id").asText())
                         : null;
-        Integer partNumber =
-                data.hasNonNull("part_number") ? data.path("part_number").asInt() : null;
-        Integer timeLimit =
+        Integer timeLimitSeconds =
                 data.hasNonNull("time_limit_seconds")
                         ? data.path("time_limit_seconds").asInt()
                         : null;
@@ -73,17 +79,19 @@ public class PracticeSetProjectionListener {
         practiceSets
                 .findById(id)
                 .ifPresentOrElse(
-                        s ->
-                                s.replaceWith(
+                        ps ->
+                                ps.replaceWith(
                                         revisionId,
                                         category,
                                         title,
+                                        partNumber,
+                                        difficulty,
+                                        description,
                                         selectionMode,
                                         selectionConfig,
                                         deckId,
                                         topicId,
-                                        partNumber,
-                                        timeLimit,
+                                        timeLimitSeconds,
                                         now),
                         () ->
                                 practiceSets.save(
@@ -92,18 +100,43 @@ public class PracticeSetProjectionListener {
                                                 revisionId,
                                                 category,
                                                 title,
+                                                partNumber,
+                                                difficulty,
+                                                description,
                                                 selectionMode,
                                                 selectionConfig,
                                                 deckId,
                                                 topicId,
-                                                partNumber,
-                                                timeLimit,
+                                                timeLimitSeconds,
                                                 now)));
 
         setItems.deleteBySetId(id);
         setItems.flush();
-
-        if ("FIXED".equals(selectionMode)
+        if (data.hasNonNull("items")
+                && data.path("items").isArray()
+                && !data.path("items").isEmpty()) {
+            List<SetItem> projected = new ArrayList<>();
+            for (JsonNode item : data.path("items")) {
+                int pos = item.path("position").asInt();
+                UUID qId =
+                        item.hasNonNull("question_id")
+                                ? UUID.fromString(item.path("question_id").asText())
+                                : null;
+                UUID gId =
+                        item.hasNonNull("group_id")
+                                ? UUID.fromString(item.path("group_id").asText())
+                                : null;
+                projected.add(
+                        new SetItem(
+                                UUID.nameUUIDFromBytes((id + ":item:" + pos).getBytes(UTF_8)),
+                                id,
+                                pos,
+                                qId,
+                                gId));
+            }
+            setItems.saveAll(projected);
+            setItems.flush();
+        } else if ("FIXED".equals(selectionMode)
                 && data.hasNonNull("entries")
                 && data.path("entries").isArray()) {
             List<SetItem> items = new ArrayList<>();

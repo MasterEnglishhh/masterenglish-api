@@ -9,6 +9,8 @@ import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /** Read model of the published QUESTION revision. Replaced whenever a new revision is published. */
 @Getter
@@ -28,21 +30,6 @@ public class Question {
     @Column(name = "part_number")
     private Integer partNumber;
 
-    @Column(name = "question_type_code", nullable = false, length = 32)
-    private String questionTypeCode;
-
-    @Column(name = "practice_mode", nullable = false, length = 32)
-    private String practiceMode;
-
-    @Column(nullable = false, length = 8)
-    private String difficulty;
-
-    @Column(nullable = false)
-    private String prompt;
-
-    @Column(nullable = false)
-    private String explanation;
-
     @Column(name = "group_id")
     private UUID groupId;
 
@@ -54,6 +41,43 @@ public class Question {
 
     @Column(name = "blank_key", length = 80)
     private String blankKey;
+
+    @Column(name = "option_order", nullable = false, length = 8)
+    private String optionOrder;
+
+    @Column(name = "question_kind", length = 24)
+    private String questionKind;
+
+    @Column(name = "insert_sentence")
+    private String insertSentence;
+
+    @Column(name = "prompt_speaker", length = 8)
+    private String promptSpeaker;
+
+    @Column(name = "prompt_transcript")
+    private String promptTranscript;
+
+    @Column(name = "question_type_code", nullable = false, length = 32)
+    private String questionTypeCode;
+
+    @Column(name = "practice_mode", nullable = false, length = 32)
+    private String practiceMode;
+
+    @Column(nullable = false, length = 8)
+    private String difficulty;
+
+    @Column private String prompt;
+
+    @Column(nullable = false)
+    private String explanation;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false, columnDefinition = "jsonb")
+    private String refs;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false, columnDefinition = "jsonb")
+    private String evidence;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -75,11 +99,21 @@ public class Question {
                 publishedRevisionId,
                 "GRAMMAR",
                 null,
+                null,
+                null,
+                null,
+                "FIXED",
+                null,
+                null,
+                null,
+                null,
                 questionTypeCode,
                 practiceMode,
                 difficulty,
                 prompt,
                 explanation,
+                "[]",
+                "[]",
                 now);
     }
 
@@ -94,15 +128,70 @@ public class Question {
             String prompt,
             String explanation,
             Instant now) {
+        this(
+                id,
+                publishedRevisionId,
+                category != null ? category : "GRAMMAR",
+                partNumber,
+                null,
+                null,
+                null,
+                "FIXED",
+                null,
+                null,
+                null,
+                null,
+                questionTypeCode,
+                practiceMode,
+                difficulty,
+                prompt,
+                explanation,
+                "[]",
+                "[]",
+                now);
+    }
+
+    public Question(
+            UUID id,
+            UUID publishedRevisionId,
+            String category,
+            Integer partNumber,
+            UUID groupId,
+            Integer groupPosition,
+            String blankKey,
+            String optionOrder,
+            String questionKind,
+            String insertSentence,
+            String promptSpeaker,
+            String promptTranscript,
+            String questionTypeCode,
+            String practiceMode,
+            String difficulty,
+            String prompt,
+            String explanation,
+            String refs,
+            String evidence,
+            Instant now) {
         this.id = id;
         this.publishedRevisionId = publishedRevisionId;
         this.category = category != null ? category : "GRAMMAR";
         this.partNumber = partNumber;
+        this.groupId = groupId;
+        this.groupPosition = groupPosition;
+        this.inCurrentGroup = groupId != null;
+        this.blankKey = blankKey;
+        this.optionOrder = optionOrder != null ? optionOrder : "FIXED";
+        this.questionKind = questionKind;
+        this.insertSentence = insertSentence;
+        this.promptSpeaker = promptSpeaker;
+        this.promptTranscript = promptTranscript;
         this.questionTypeCode = questionTypeCode;
         this.practiceMode = practiceMode;
         this.difficulty = difficulty;
         this.prompt = prompt;
         this.explanation = explanation;
+        this.refs = refs != null ? refs : "[]";
+        this.evidence = evidence != null ? evidence : "[]";
         this.createdAt = now;
         this.updatedAt = now;
     }
@@ -119,11 +208,21 @@ public class Question {
                 revisionId,
                 this.category,
                 this.partNumber,
+                this.groupId,
+                this.groupPosition,
+                this.blankKey,
+                this.optionOrder,
+                this.questionKind,
+                this.insertSentence,
+                this.promptSpeaker,
+                this.promptTranscript,
                 questionTypeCode,
                 practiceMode,
                 difficulty,
                 prompt,
                 explanation,
+                this.refs,
+                this.evidence,
                 now);
     }
 
@@ -137,14 +236,69 @@ public class Question {
             String prompt,
             String explanation,
             Instant now) {
+        replaceWith(
+                revisionId,
+                category != null ? category : this.category,
+                partNumber,
+                this.groupId,
+                this.groupPosition,
+                this.blankKey,
+                this.optionOrder,
+                this.questionKind,
+                this.insertSentence,
+                this.promptSpeaker,
+                this.promptTranscript,
+                questionTypeCode,
+                practiceMode,
+                difficulty,
+                prompt,
+                explanation,
+                this.refs,
+                this.evidence,
+                now);
+    }
+
+    public void replaceWith(
+            UUID revisionId,
+            String category,
+            Integer partNumber,
+            UUID groupId,
+            Integer groupPosition,
+            String blankKey,
+            String optionOrder,
+            String questionKind,
+            String insertSentence,
+            String promptSpeaker,
+            String promptTranscript,
+            String questionTypeCode,
+            String practiceMode,
+            String difficulty,
+            String prompt,
+            String explanation,
+            String refs,
+            String evidence,
+            Instant now) {
         this.publishedRevisionId = revisionId;
         this.category = category != null ? category : this.category;
         this.partNumber = partNumber;
+        this.groupId = groupId;
+        this.groupPosition = groupPosition;
+        if (groupId != null) {
+            this.inCurrentGroup = true;
+        }
+        this.blankKey = blankKey;
+        this.optionOrder = optionOrder != null ? optionOrder : "FIXED";
+        this.questionKind = questionKind;
+        this.insertSentence = insertSentence;
+        this.promptSpeaker = promptSpeaker;
+        this.promptTranscript = promptTranscript;
         this.questionTypeCode = questionTypeCode;
         this.practiceMode = practiceMode;
         this.difficulty = difficulty;
         this.prompt = prompt;
         this.explanation = explanation;
+        this.refs = refs != null ? refs : "[]";
+        this.evidence = evidence != null ? evidence : "[]";
         this.updatedAt = now;
     }
 

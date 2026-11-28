@@ -8,7 +8,8 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface GroupMaterialRepository extends JpaRepository<GroupMaterial, UUID> {
-    void deleteByGroupId(UUID groupId);
 
     List<GroupMaterial> findByGroupIdOrderByPositionAsc(UUID groupId);
+
+    void deleteByGroupId(UUID groupId);
 }

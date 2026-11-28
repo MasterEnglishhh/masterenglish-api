@@ -4,7 +4,7 @@ import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.GrammarEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
-import com.masterenglish.api.common.events.PracticeEvents;
+import com.masterenglish.api.common.events.ResultsEvents;
 import com.masterenglish.api.common.events.VocabularyEvents;
 import com.masterenglish.api.common.time.TimeZones;
 import com.masterenglish.api.modules.learning.dto.request.CloseStudySessionRequest;
@@ -41,7 +41,7 @@ public class StudySessionServiceImpl implements StudySessionService {
     private final IdentityEvents identity;
     private final VocabularyEvents vocabulary;
     private final GrammarEvents grammar;
-    private final PracticeEvents practice;
+    private final ResultsEvents results;
     private final StudySessionRepository studySessions;
     private final Clock clock;
 
@@ -49,13 +49,13 @@ public class StudySessionServiceImpl implements StudySessionService {
             IdentityEvents identity,
             VocabularyEvents vocabulary,
             GrammarEvents grammar,
-            PracticeEvents practice,
+            ResultsEvents results,
             StudySessionRepository studySessions,
             Clock clock) {
         this.identity = Objects.requireNonNull(identity);
         this.vocabulary = Objects.requireNonNull(vocabulary);
         this.grammar = Objects.requireNonNull(grammar);
-        this.practice = Objects.requireNonNull(practice);
+        this.results = Objects.requireNonNull(results);
         this.studySessions = Objects.requireNonNull(studySessions);
         this.clock = Objects.requireNonNull(clock);
     }
@@ -259,7 +259,7 @@ public class StudySessionServiceImpl implements StudySessionService {
                     grammar.findPublishedLesson(request.lessonId())
                             .orElseThrow(() -> notFound("Grammar lesson not found."));
             case PRACTICE -> {
-                if (!practice.existsOwnedAttempt(userId, request.attemptId())) {
+                if (!results.existsOwnedAttempt(userId, request.attemptId())) {
                     throw notFound("Practice attempt not found.");
                 }
             }

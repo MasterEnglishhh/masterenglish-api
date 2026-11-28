@@ -1,0 +1,802 @@
+package com.masterenglish.api.modules.results.repository;
+
+import com.masterenglish.api.modules.results.entity.Attempt;
+import com.masterenglish.api.modules.results.repository.fragment.AttemptSnapshotWriteOperations;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface AttemptRepository
+        extends JpaRepository<Attempt, UUID>, AttemptSnapshotWriteOperations {
+
+    interface ReplayRow {
+        UUID getId();
+
+        String getRequestHash();
+
+        String getStatus();
+    }
+
+    interface OpenAttemptRow {
+        UUID getId();
+
+        UUID getUserId();
+
+        String getCategory();
+
+        String getSourceType();
+
+        int getScoringVersion();
+
+        int getTotalCount();
+
+        Instant getStartedAt();
+
+        Instant getDeadlineAt();
+
+        Instant getLastActiveAt();
+    }
+
+    interface AttemptHeaderRow {
+        UUID getId();
+
+        String getCategory();
+
+        String getSourceType();
+
+        UUID getSourceSetId();
+
+        UUID getSourceTopicId();
+
+        String getStatus();
+
+        String getAttemptMode();
+
+        int getTotalCount();
+
+        Instant getStartedAt();
+
+        Instant getLastActiveAt();
+
+        Instant getDeadlineAt();
+
+        UUID[] getTopicIds();
+    }
+
+    interface PublicGroupRow {
+        UUID getId();
+
+        int getOrdinal();
+
+        int getPartNumber();
+
+        String getPublicJson();
+    }
+
+    interface PublicQuestionRow {
+        UUID getId();
+
+        int getPosition();
+
+        int getDisplayNumber();
+
+        UUID getGroupSnapshotId();
+
+        Integer getPartNumber();
+
+        String getQuestionJson();
+    }
+
+    interface PublicOptionRow {
+        UUID getSnapshotId();
+
+        UUID getId();
+
+        int getPosition();
+
+        String getLabel();
+
+        String getBody();
+    }
+
+    interface SavedAnswerRow {
+        UUID getSnapshotId();
+
+        UUID getSelectedOptionId();
+
+        int getVersion();
+    }
+
+    interface TopicStatsRow {
+        UUID getTopicId();
+
+        long getAttemptCount();
+
+        long getQuestionCount();
+
+        long getCorrectCount();
+    }
+
+    interface GradedRow {
+        UUID getQuestionId();
+
+        Integer getPartNumber();
+
+        boolean getCorrect();
+
+        boolean getUnanswered();
+    }
+
+    interface LockAttemptRow {
+        UUID getId();
+
+        UUID getUserId();
+
+        String getCategory();
+
+        String getSourceType();
+
+        int getScoringVersion();
+
+        int getTotalCount();
+
+        Instant getStartedAt();
+
+        Instant getDeadlineAt();
+
+        String getStatus();
+    }
+
+    interface AnswerSlotRow {
+        UUID getSelectedOptionId();
+
+        int getVersion();
+
+        UUID getLastRequestId();
+
+        Instant getAnsweredAt();
+
+        boolean getOptionOk();
+    }
+
+    interface PartBreakdownRow {
+        int getPartNumber();
+
+        long getTotalCount();
+
+        long getCorrectCount();
+
+        long getAnsweredCount();
+    }
+
+    interface ResultHeaderRow {
+        UUID getId();
+
+        String getCategory();
+
+        String getSourceType();
+
+        UUID getSourceSetId();
+
+        UUID getSourceTopicId();
+
+        String getStatus();
+
+        String getAttemptMode();
+
+        int getTotalCount();
+
+        Integer getCorrectCount();
+
+        Integer getAnsweredCount();
+
+        Integer getListeningCorrect();
+
+        Integer getReadingCorrect();
+
+        Instant getStartedAt();
+
+        Instant getDeadlineAt();
+
+        Instant getSubmittedAt();
+
+        Instant getEffectiveFinishedAt();
+
+        String getSubmitReason();
+
+        Integer getDurationSeconds();
+
+        UUID[] getTopicIds();
+    }
+
+    interface ResultGroupRow {
+        UUID getId();
+
+        int getOrdinal();
+
+        int getPartNumber();
+
+        String getPublicJson();
+
+        String getPrivateJson();
+    }
+
+    interface ResultQuestionRow {
+        UUID getId();
+
+        int getPosition();
+
+        int getDisplayNumber();
+
+        UUID getGroupSnapshotId();
+
+        Integer getPartNumber();
+
+        String getQuestionJson();
+
+        String getAnswerKeyJson();
+    }
+
+    interface ResultOptionRow {
+        UUID getSnapshotId();
+
+        UUID getId();
+
+        int getPosition();
+
+        String getLabel();
+
+        String getBody();
+    }
+
+    interface ResultAnswerRow {
+        UUID getSnapshotId();
+
+        UUID getSelectedOptionId();
+
+        Boolean getIsCorrect();
+    }
+
+    @Query(
+            value =
+                    """
+                    SELECT id, request_hash AS requestHash, status
+                    FROM attempts
+                    WHERE user_id = :userId AND request_id = :requestId
+                    """,
+            nativeQuery = true)
+    Optional<ReplayRow> findReplayRow(
+            @Param("userId") UUID userId, @Param("requestId") UUID requestId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            value =
+                    """
+                    UPDATE attempts
+                    SET status = 'ABANDONED', abandoned_at = :now, updated_at = :now
+                    WHERE user_id = :userId
+                      AND status = 'IN_PROGRESS'
+                      AND deadline_at IS NULL
+                      AND last_active_at <= :cutoff
+                    """,
+            nativeQuery = true)
+    int abandonIdleAttempts(
+            @Param("userId") UUID userId,
+            @Param("cutoff") Instant cutoff,
+            @Param("now") Instant now);
+
+    @Query(
+            value =
+                    """
+                    SELECT id, user_id AS userId, category, source_type AS sourceType,
+                           scoring_version AS scoringVersion, total_count AS totalCount,
+                           started_at AS startedAt, deadline_at AS deadlineAt,
+                           last_active_at AS lastActiveAt
+                    FROM attempts
+                    WHERE user_id = :userId AND status = 'IN_PROGRESS'
+                    ORDER BY id
+                    FOR UPDATE
+                    """,
+            nativeQuery = true)
+    List<OpenAttemptRow> lockOpenAttempts(@Param("userId") UUID userId);
+
+    // R1
+    @Query(
+            value =
+                    """
+                    SELECT a.id, a.category, a.source_type AS sourceType,
+                           a.source_set_id AS sourceSetId, a.source_topic_id AS sourceTopicId,
+                           a.status, a.attempt_mode AS attemptMode, a.total_count AS totalCount,
+                           a.started_at AS startedAt, a.last_active_at AS lastActiveAt,
+                           a.deadline_at AS deadlineAt,
+                           ARRAY(SELECT ast.topic_id FROM attempt_source_topics ast
+                                 WHERE ast.attempt_id = a.id ORDER BY ast.topic_id) AS topicIds
+                    FROM attempts a
+                    WHERE a.id = :attemptId AND a.user_id = :userId
+                    """,
+            nativeQuery = true)
+    Optional<AttemptHeaderRow> findHeader(
+            @Param("attemptId") UUID attemptId, @Param("userId") UUID userId);
+
+    // R2
+    @Query(
+            value =
+                    """
+                    SELECT id, ordinal, part_number AS partNumber,
+                           public_snapshot::text AS publicJson
+                    FROM attempt_group_snapshots
+                    WHERE attempt_id = :attemptId
+                    ORDER BY ordinal
+                    """,
+            nativeQuery = true)
+    List<PublicGroupRow> findPublicGroups(@Param("attemptId") UUID attemptId);
+
+    // R3
+    @Query(
+            value =
+                    """
+                    SELECT id, position, display_number AS displayNumber,
+                           group_snapshot_id AS groupSnapshotId, part_number AS partNumber,
+                           question_snapshot::text AS questionJson
+                    FROM attempt_question_snapshots
+                    WHERE attempt_id = :attemptId
+                    ORDER BY position
+                    """,
+            nativeQuery = true)
+    List<PublicQuestionRow> findPublicQuestions(@Param("attemptId") UUID attemptId);
+
+    // R4
+    @Query(
+            value =
+                    """
+                    SELECT snapshot_id AS snapshotId, id, position, label, body
+                    FROM attempt_snapshot_options
+                    WHERE attempt_id = :attemptId
+                    ORDER BY question_position, position
+                    """,
+            nativeQuery = true)
+    List<PublicOptionRow> findPublicOptions(@Param("attemptId") UUID attemptId);
+
+    // R5
+    @Query(
+            value =
+                    """
+                    SELECT snapshot_id AS snapshotId, selected_option_id AS selectedOptionId, version
+                    FROM attempt_answers
+                    WHERE attempt_id = :attemptId
+                    """,
+            nativeQuery = true)
+    List<SavedAnswerRow> findSavedAnswers(@Param("attemptId") UUID attemptId);
+
+    @Query(
+            value =
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM attempt_media_refs
+                        WHERE attempt_id = :attemptId AND media_asset_id = :mediaAssetId
+                    )
+                    """,
+            nativeQuery = true)
+    boolean hasMediaRef(
+            @Param("attemptId") UUID attemptId, @Param("mediaAssetId") UUID mediaAssetId);
+
+    @Query(
+            value =
+                    """
+                    SELECT s.topic_id AS topicId,
+                           count(DISTINCT a.id) AS attemptCount,
+                           count(*) AS questionCount,
+                           count(*) FILTER (WHERE ans.is_correct) AS correctCount
+                    FROM attempts a
+                    JOIN attempt_question_snapshots s ON s.attempt_id = a.id
+                    JOIN attempt_answers ans
+                        ON ans.attempt_id = s.attempt_id AND ans.question_position = s.position
+                    WHERE a.user_id = :userId
+                      AND a.status = 'SUBMITTED'
+                      AND a.category = 'GRAMMAR'
+                    GROUP BY s.topic_id
+                    ORDER BY s.topic_id
+                    """,
+            nativeQuery = true)
+    List<TopicStatsRow> topicStatistics(@Param("userId") UUID userId);
+
+    // G1
+    @Query(
+            value =
+                    """
+                    UPDATE attempt_answers aa
+                    SET is_correct = (aa.selected_option_id IS NOT NULL
+                                      AND aa.selected_option_id = (s.answer_key_snapshot->>'correct_option_snapshot_id')::uuid),
+                        updated_at = :now
+                    FROM attempt_question_snapshots s
+                    WHERE s.attempt_id = aa.attempt_id
+                      AND s.position = aa.question_position
+                      AND aa.attempt_id = :attemptId
+                    RETURNING s.question_id AS questionId,
+                              s.part_number AS partNumber,
+                              aa.is_correct AS correct,
+                              (aa.selected_option_id IS NULL) AS unanswered
+                    """,
+            nativeQuery = true)
+    List<GradedRow> gradeAndReturn(@Param("attemptId") UUID attemptId, @Param("now") Instant now);
+
+    // G2
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            value =
+                    """
+                    UPDATE attempts
+                    SET status = 'SUBMITTED',
+                        submitted_at = :now,
+                        effective_finished_at = :effectiveFinishedAt,
+                        submit_reason = :submitReason,
+                        correct_count = :correctCount,
+                        answered_count = :answeredCount,
+                        score = CASE WHEN scoring_version = 1 THEN :legacyPercent ELSE :correctCount END,
+                        listening_correct = :listeningCorrect,
+                        reading_correct = :readingCorrect,
+                        duration_seconds = :durationSeconds,
+                        last_active_at = :now,
+                        updated_at = :now,
+                        version = version + 1
+                    WHERE id = :attemptId AND status = 'IN_PROGRESS'
+                    """,
+            nativeQuery = true)
+    int finalizeAttempt(
+            @Param("attemptId") UUID attemptId,
+            @Param("now") Instant now,
+            @Param("effectiveFinishedAt") Instant effectiveFinishedAt,
+            @Param("submitReason") String submitReason,
+            @Param("correctCount") int correctCount,
+            @Param("answeredCount") int answeredCount,
+            @Param("legacyPercent") int legacyPercent,
+            @Param("listeningCorrect") Integer listeningCorrect,
+            @Param("readingCorrect") Integer readingCorrect,
+            @Param("durationSeconds") int durationSeconds);
+
+    // A1 / S1
+    @Query(
+            value =
+                    """
+                    SELECT id, user_id AS userId, category, source_type AS sourceType,
+                           scoring_version AS scoringVersion, total_count AS totalCount,
+                           started_at AS startedAt, deadline_at AS deadlineAt, status
+                    FROM attempts
+                    WHERE id = :attemptId AND user_id = :userId
+                    FOR UPDATE
+                    """,
+            nativeQuery = true)
+    Optional<LockAttemptRow> lockAttemptForUpdate(
+            @Param("attemptId") UUID attemptId, @Param("userId") UUID userId);
+
+    // A2
+    @Query(
+            value =
+                    """
+                    SELECT aa.selected_option_id AS selectedOptionId,
+                           aa.version,
+                           aa.last_request_id AS lastRequestId,
+                           aa.answered_at AS answeredAt,
+                           (CAST(:selectedOptionId AS uuid) IS NULL
+                            OR EXISTS (SELECT 1 FROM attempt_snapshot_options o
+                                       WHERE o.snapshot_id = aa.snapshot_id
+                                         AND o.id = CAST(:selectedOptionId AS uuid))) AS optionOk
+                    FROM attempt_answers aa
+                    WHERE aa.attempt_id = :attemptId AND aa.snapshot_id = :snapshotId
+                    FOR UPDATE OF aa
+                    """,
+            nativeQuery = true)
+    Optional<AnswerSlotRow> lockAnswerSlot(
+            @Param("attemptId") UUID attemptId,
+            @Param("snapshotId") UUID snapshotId,
+            @Param("selectedOptionId") String selectedOptionId);
+
+    // A4
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            value =
+                    """
+                    UPDATE attempt_answers
+                    SET selected_option_id = CAST(:selectedOptionId AS uuid),
+                        answered_at = CASE WHEN CAST(:selectedOptionId AS uuid) IS NULL
+                                           THEN CAST(NULL AS timestamptz)
+                                           ELSE CAST(:now AS timestamptz) END,
+                        version = version + 1,
+                        last_request_id = :requestId,
+                        updated_at = :now
+                    WHERE attempt_id = :attemptId
+                      AND snapshot_id = :snapshotId
+                      AND version = :expectedVersion
+                    """,
+            nativeQuery = true)
+    int updateAnswerCas(
+            @Param("attemptId") UUID attemptId,
+            @Param("snapshotId") UUID snapshotId,
+            @Param("selectedOptionId") String selectedOptionId,
+            @Param("requestId") UUID requestId,
+            @Param("expectedVersion") int expectedVersion,
+            @Param("now") Instant now);
+
+    // A5
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            value =
+                    """
+                    UPDATE attempts
+                    SET last_active_at = :now
+                    WHERE id = :attemptId
+                    """,
+            nativeQuery = true)
+    int touchLastActiveAt(@Param("attemptId") UUID attemptId, @Param("now") Instant now);
+
+    // S1'
+    @Query(
+            value =
+                    """
+                    SELECT s.part_number AS partNumber,
+                           count(*) AS totalCount,
+                           count(*) FILTER (WHERE aa.is_correct) AS correctCount,
+                           count(aa.selected_option_id) AS answeredCount
+                    FROM attempt_answers aa
+                    JOIN attempt_question_snapshots s
+                      ON s.attempt_id = aa.attempt_id AND s.position = aa.question_position
+                    WHERE aa.attempt_id = :attemptId AND s.part_number IS NOT NULL
+                    GROUP BY s.part_number
+                    ORDER BY s.part_number
+                    """,
+            nativeQuery = true)
+    List<PartBreakdownRow> findPartBreakdownForResult(@Param("attemptId") UUID attemptId);
+
+    // Q1
+    @Query(
+            value =
+                    """
+                    SELECT a.id, a.category, a.source_type AS sourceType,
+                           a.source_set_id AS sourceSetId, a.source_topic_id AS sourceTopicId,
+                           a.status, a.attempt_mode AS attemptMode, a.total_count AS totalCount,
+                           a.correct_count AS correctCount, a.answered_count AS answeredCount,
+                           a.listening_correct AS listeningCorrect, a.reading_correct AS readingCorrect,
+                           a.started_at AS startedAt, a.deadline_at AS deadlineAt,
+                           a.submitted_at AS submittedAt, a.effective_finished_at AS effectiveFinishedAt,
+                           a.submit_reason AS submitReason, a.duration_seconds AS durationSeconds,
+                           ARRAY(SELECT ast.topic_id FROM attempt_source_topics ast
+                                 WHERE ast.attempt_id = a.id ORDER BY ast.topic_id) AS topicIds
+                    FROM attempts a
+                    WHERE a.id = :attemptId AND a.user_id = :userId
+                    """,
+            nativeQuery = true)
+    Optional<ResultHeaderRow> findHeaderForResult(
+            @Param("attemptId") UUID attemptId, @Param("userId") UUID userId);
+
+    // Q2
+    @Query(
+            value =
+                    """
+                    SELECT id, ordinal, part_number AS partNumber,
+                           public_snapshot::text AS publicJson,
+                           private_snapshot::text AS privateJson
+                    FROM attempt_group_snapshots
+                    WHERE attempt_id = :attemptId
+                    ORDER BY ordinal
+                    """,
+            nativeQuery = true)
+    List<ResultGroupRow> findGroupsForResult(@Param("attemptId") UUID attemptId);
+
+    // Q3
+    @Query(
+            value =
+                    """
+                    SELECT id, position, display_number AS displayNumber,
+                           group_snapshot_id AS groupSnapshotId, part_number AS partNumber,
+                           question_snapshot::text AS questionJson,
+                           answer_key_snapshot::text AS answerKeyJson
+                    FROM attempt_question_snapshots
+                    WHERE attempt_id = :attemptId
+                    ORDER BY position
+                    """,
+            nativeQuery = true)
+    List<ResultQuestionRow> findQuestionsForResult(@Param("attemptId") UUID attemptId);
+
+    // Q4
+    @Query(
+            value =
+                    """
+                    SELECT snapshot_id AS snapshotId, id, position, label, body
+                    FROM attempt_snapshot_options
+                    WHERE attempt_id = :attemptId
+                    ORDER BY question_position, position
+                    """,
+            nativeQuery = true)
+    List<ResultOptionRow> findOptionsForResult(@Param("attemptId") UUID attemptId);
+
+    // Q5
+    @Query(
+            value =
+                    """
+                    SELECT snapshot_id AS snapshotId, selected_option_id AS selectedOptionId,
+                           is_correct AS isCorrect
+                    FROM attempt_answers
+                    WHERE attempt_id = :attemptId
+                    """,
+            nativeQuery = true)
+    List<ResultAnswerRow> findAnswersForResult(@Param("attemptId") UUID attemptId);
+
+    interface RecentSubmittedAttemptRow {
+        UUID getId();
+
+        String getSourceType();
+
+        int getTotalCount();
+
+        Integer getCorrectCount();
+
+        Integer getScore();
+
+        Instant getSubmittedAt();
+    }
+
+    interface AttemptHistoryRow {
+        UUID getId();
+
+        String getCategory();
+
+        String getSourceType();
+
+        UUID getSourceSetId();
+
+        UUID getSourceTopicId();
+
+        UUID[] getTopicIds();
+
+        String getStatus();
+
+        int getTotalCount();
+
+        Integer getCorrectCount();
+
+        int getScoringVersion();
+
+        Integer getScore();
+
+        Instant getStartedAt();
+
+        Instant getSubmittedAt();
+    }
+
+    boolean existsByIdAndUserId(UUID id, UUID userId);
+
+    long countByUserIdAndCategoryAndStatus(UUID userId, String category, String status);
+
+    @Query(
+            value =
+                    """
+                    SELECT avg(
+                        CASE
+                            WHEN a.scoring_version = 1 THEN a.score::double precision
+                            WHEN a.total_count > 0
+                                THEN ROUND((a.correct_count * 100.0) / a.total_count)::double precision
+                            ELSE NULL
+                        END)
+                    FROM attempts a
+                    WHERE a.user_id = :userId
+                      AND a.status = 'SUBMITTED'
+                      AND a.category = 'GRAMMAR'
+                    """,
+            nativeQuery = true)
+    Double averageGrammarScorePercentByUserId(@Param("userId") UUID userId);
+
+    @Query(
+            value =
+                    """
+                    SELECT a.id,
+                           a.source_type AS sourceType,
+                           a.total_count AS totalCount,
+                           a.correct_count AS correctCount,
+                           CASE
+                               WHEN a.scoring_version = 1 THEN a.score
+                               WHEN a.total_count > 0
+                                   THEN ROUND((a.correct_count * 100.0) / a.total_count)::int
+                               ELSE NULL
+                           END AS score,
+                           a.submitted_at AS submittedAt
+                    FROM attempts a
+                    WHERE a.user_id = :userId
+                      AND a.status = 'SUBMITTED'
+                      AND a.category = 'GRAMMAR'
+                    ORDER BY a.submitted_at DESC, a.id DESC
+                    LIMIT 5
+                    """,
+            nativeQuery = true)
+    List<RecentSubmittedAttemptRow> findRecentSubmittedGrammar(@Param("userId") UUID userId);
+
+    @Query(
+            value =
+                    """
+                    SELECT s.topic_id AS topicId,
+                           count(DISTINCT a.id) AS attemptCount,
+                           count(*) AS questionCount,
+                           count(*) FILTER (WHERE ans.is_correct) AS correctCount
+                    FROM attempts a
+                    JOIN attempt_question_snapshots s ON s.attempt_id = a.id
+                    JOIN attempt_answers ans
+                        ON ans.attempt_id = s.attempt_id AND ans.question_position = s.position
+                    WHERE a.user_id = :userId
+                      AND a.status = 'SUBMITTED'
+                      AND a.category = 'GRAMMAR'
+                      AND a.submitted_at >= :since
+                      AND s.topic_id IS NOT NULL
+                    GROUP BY s.topic_id
+                    ORDER BY s.topic_id
+                    """,
+            nativeQuery = true)
+    List<TopicStatsRow> topicStatisticsSince(
+            @Param("userId") UUID userId, @Param("since") Instant since);
+
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT to_char(
+                        (COALESCE(effective_finished_at, submitted_at) AT TIME ZONE :timezone)::date,
+                        'YYYY-MM-DD')
+                    FROM attempts
+                    WHERE user_id = :userId
+                      AND status = 'SUBMITTED'
+                      AND submitted_at IS NOT NULL
+                    """,
+            nativeQuery = true)
+    List<String> findSubmittedLocalDays(
+            @Param("userId") UUID userId, @Param("timezone") String timezone);
+
+    @Query(
+            value =
+                    """
+                    SELECT a.id,
+                           a.category,
+                           a.source_type AS sourceType,
+                           a.source_set_id AS sourceSetId,
+                           a.source_topic_id AS sourceTopicId,
+                           ARRAY(SELECT ast.topic_id FROM attempt_source_topics ast
+                                 WHERE ast.attempt_id = a.id ORDER BY ast.topic_id) AS topicIds,
+                           a.status,
+                           a.total_count AS totalCount,
+                           a.correct_count AS correctCount,
+                           a.scoring_version AS scoringVersion,
+                           a.score,
+                           a.started_at AS startedAt,
+                           a.submitted_at AS submittedAt
+                    FROM attempts a
+                    WHERE a.user_id = :userId
+                      AND (:hasStatus = false OR a.status = :status)
+                      AND (:hasSourceType = false OR a.source_type = :sourceType)
+                      AND (:hasCategory = false OR a.category = :category)
+                    ORDER BY COALESCE(a.submitted_at, a.started_at) DESC, a.id DESC
+                    """,
+            countQuery =
+                    """
+                    SELECT count(*)
+                    FROM attempts a
+                    WHERE a.user_id = :userId
+                      AND (:hasStatus = false OR a.status = :status)
+                      AND (:hasSourceType = false OR a.source_type = :sourceType)
+                      AND (:hasCategory = false OR a.category = :category)
+                    """,
+            nativeQuery = true)
+    Page<AttemptHistoryRow> findHistory(
+            @Param("userId") UUID userId,
+            @Param("hasStatus") boolean hasStatus,
+            @Param("status") String status,
+            @Param("hasSourceType") boolean hasSourceType,
+            @Param("sourceType") String sourceType,
+            @Param("hasCategory") boolean hasCategory,
+            @Param("category") String category,
+            Pageable pageable);
+}

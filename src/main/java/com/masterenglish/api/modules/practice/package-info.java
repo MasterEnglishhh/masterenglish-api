@@ -3,10 +3,9 @@
         displayName = "Practice Engine (shared quizzes and attempts)",
         allowedDependencies = {
             "common::events",
-            "common::api",
             "common::error",
             "common::security",
-            "common::pagination",
-            "common::time"
+            "common::api",
+            "common::pagination"
         })
 package com.masterenglish.api.modules.practice;

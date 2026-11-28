@@ -21,6 +21,7 @@ import com.masterenglish.api.modules.content.repository.MediaAssetRepository;
 import com.masterenglish.api.modules.content.repository.RevisionDependencyRepository;
 import com.masterenglish.api.modules.content.repository.RevisionMediaRefRepository;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -57,6 +58,7 @@ class ContentPublication {
             ContentSourceLinkRepository sourceLinks,
             ContentSourceRepository sources,
             RevisionDependencyRepository dependencies,
+            RevisionMediaRefRepository mediaRefs,
             ContentEvents contentEvents,
             ObjectMapper mapper) {
         this(
@@ -269,6 +271,7 @@ class ContentPublication {
         if (!materials.isArray()) {
             return;
         }
+        Set<RevisionMediaRef.RevisionMediaRefId> seen = new LinkedHashSet<>();
         for (JsonNode mat : materials) {
             if (mat.hasNonNull("media_id")) {
                 UUID mediaId = UUID.fromString(mat.path("media_id").asText().strip());
@@ -280,12 +283,27 @@ class ContentPublication {
                         mat.hasNonNull("material_type")
                                 ? mat.path("material_type").asText().strip()
                                 : null;
-                validateAndSaveMediaRef(
-                        revisionId,
-                        mediaId,
-                        role,
-                        expectedType,
-                        "Media asset type mismatch: " + mediaId);
+                var refId = new RevisionMediaRef.RevisionMediaRefId(revisionId, mediaId, role);
+                if (seen.add(refId)) {
+                    validateAndSaveMediaRef(
+                            revisionId,
+                            mediaId,
+                            role,
+                            expectedType,
+                            "Media asset type mismatch: " + mediaId);
+                }
+            } else if (mat.hasNonNull("media_asset_id")) {
+                UUID mediaId = UUID.fromString(mat.path("media_asset_id").asText().strip());
+                String materialType = mat.path("material_type").asText("");
+                String visibility = mat.path("visibility").asText("");
+                String role =
+                        "TRANSCRIPT".equals(materialType)
+                                ? "TRANSCRIPT"
+                                : ("AFTER_SUBMIT".equals(visibility) ? "EXPLANATION" : "STIMULUS");
+                var refId = new RevisionMediaRef.RevisionMediaRefId(revisionId, mediaId, role);
+                if (seen.add(refId)) {
+                    mediaRefs.save(new RevisionMediaRef(revisionId, mediaId, role));
+                }
             }
         }
     }
@@ -356,7 +374,7 @@ class ContentPublication {
         }
         UUID revisionId = revision.getId();
         JsonNode children = data.path("children");
-        if (!children.isArray()) {
+        if (!children.isArray() || children.isEmpty()) {
             return;
         }
         List<UUID> childIds = new ArrayList<>();

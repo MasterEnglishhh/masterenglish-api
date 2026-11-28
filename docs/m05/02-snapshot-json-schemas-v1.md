@@ -577,7 +577,7 @@ Câu P1 (không thuộc nhóm). Bốn lựa chọn có `label` A–D, `body = NU
 
 Thứ tự trong transaction start với nguồn `PRACTICE_SET`:
 
-1. Nhận `SealSource` từ `PracticeEvents.loadSetForSealing` ([CONTRACT §2.1](../practice/CONTRACT.md)).
+1. Nhận `SealSource` từ ~~`PracticeEvents.loadSetForSealing`~~ `PracticeEvents.prepareSeal` (sửa bởi T2, [CONTRACT §2.1](../practice/CONTRACT.md)).
 2. **Mỗi nhóm → một dòng `attempt_group_snapshots`.** `ordinal` tăng theo `set_items.position`. Học liệu `BEFORE_SUBMIT` vào `public_snapshot.materials`. Học liệu `AFTER_SUBMIT` vào `private_snapshot.materials`.
 3. **Mỗi câu → một dòng `attempt_question_snapshots`.**
    - `position = display_number` = thứ tự câu trong lượt (theo nhóm, rồi `group_position`).

@@ -96,17 +96,31 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                     "question_type_code",
                     "practice_mode",
                     "difficulty",
+                    "question_kind",
+                    "option_order",
                     "prompt",
+                    "prompt_transcript",
+                    "insert_sentence",
+                    "blank_key",
                     "group",
                     "options",
                     "answer_key",
                     "explanation",
+                    "refs",
+                    "evidence",
                     "materials",
                     "topic_ids",
                     "word_sense_ids");
-    private static final Set<String> QUESTION_OPTION_FIELDS = Set.of("id", "position", "body");
+    private static final Set<String> QUESTION_OPTION_FIELDS =
+            Set.of("id", "position", "body", "speaker");
     private static final Set<String> QUESTION_ANSWER_KEY_FIELDS = Set.of("correctOptionId");
-    private static final Set<String> QUESTION_PRACTICE_MODES = Set.of("STANDARD", "FILL_OPTION");
+    private static final Set<String> QUESTION_PRACTICE_MODES =
+            Set.of(
+                    "STANDARD",
+                    "FILL_OPTION",
+                    "TRANSLATE_EN_VI",
+                    "TRANSLATE_VI_EN",
+                    "LISTEN_AND_CHOOSE");
     private static final Set<String> QUESTION_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
 
     private static final Set<String> QUESTION_GROUP_KNOWN_FIELDS =
@@ -116,8 +130,11 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
             Set.of(
                     "category",
                     "title",
+                    "description",
+                    "difficulty",
                     "selection_mode",
                     "selection_config",
+                    "items",
                     "entries",
                     "deck_id",
                     "topic_id",
