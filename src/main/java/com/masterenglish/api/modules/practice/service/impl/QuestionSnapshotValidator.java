@@ -79,9 +79,22 @@ public class QuestionSnapshotValidator {
                     "SENTENCE_INSERTION",
                     "INSERTION_POSITION",
                     "NOT_EXCEPT");
+    private static final Set<String> M08_MATERIAL_FIELDS =
+            Set.of(
+                    "id",
+                    "position",
+                    "material_type",
+                    "usage_role",
+                    "media_id",
+                    "body",
+                    "document_key");
+    private static final Set<String> M08_MATERIAL_TYPES = Set.of("TEXT", "IMAGE", "AUDIO");
+    private static final Set<String> M08_USAGE_ROLES =
+            Set.of("STIMULUS", "TRANSCRIPT", "EXPLANATION");
     private static final int MAX_PROMPT = 10_000;
     private static final int MAX_EXPLANATION = 20_000;
     private static final int MAX_OPTION_BODY = 2_000;
+    private static final int MAX_MATERIAL_BODY = 50_000;
     private static final int MAX_OPTIONS = 6;
     private static final int MAX_TOPICS = 10;
     private static final int MAX_WORD_SENSES = 10;
@@ -219,11 +232,21 @@ public class QuestionSnapshotValidator {
                         finalizedOptions,
                         parsedMats.materials());
 
-        List<String> violations =
-                integrityValidator.validateQuestionForPublication(
-                        groupCtx != null ? groupCtx.group() : null, rawQuestion, allMedia);
-        if (!violations.isEmpty()) {
-            throw fail("Câu hỏi vi phạm quy tắc toàn vẹn: " + violations);
+        boolean deferredGroupAttachment =
+                groupCtx == null
+                        && "TOEIC".equals(category)
+                        && partNumber != null
+                        && (partNumber == 3
+                                || partNumber == 4
+                                || partNumber == 6
+                                || partNumber == 7);
+        if (!deferredGroupAttachment) {
+            List<String> violations =
+                    integrityValidator.validateQuestionForPublication(
+                            groupCtx != null ? groupCtx.group() : null, rawQuestion, allMedia);
+            if (!violations.isEmpty()) {
+                throw fail("Câu hỏi vi phạm quy tắc toàn vẹn: " + violations);
+            }
         }
     }
 
@@ -281,6 +304,15 @@ public class QuestionSnapshotValidator {
             return node.asText();
         }
         if (node == null || !node.isTextual() || !QUESTION_KINDS.contains(node.asText())) {
+            if ((node == null || node.isNull())
+                    && !data.has("option_order")
+                    && !data.has("prompt_transcript")
+                    && !data.has("insert_sentence")
+                    && !data.has("refs")
+                    && !data.has("evidence")
+                    && !data.has("group")) {
+                return "STANDARD";
+            }
             throw fail("question_kind cho TOEIC không hợp lệ.");
         }
         String kind = node.asText();
@@ -308,6 +340,9 @@ public class QuestionSnapshotValidator {
 
     private static String validateBlankKey(JsonNode data, String category, Integer partNumber) {
         if ("TOEIC".equals(category) && Integer.valueOf(6).equals(partNumber)) {
+            if (!data.has("question_kind") && !data.has("blank_key")) {
+                return null;
+            }
             String key = text(data, "blank_key");
             if (key == null || !BLANK_KEY_PATTERN.matcher(key).matches()) {
                 throw fail("blank_key phải có dạng b1..b4 cho TOEIC Part 6.");
@@ -373,6 +408,9 @@ public class QuestionSnapshotValidator {
         }
         JsonNode groupNode = data.path("group");
         if (!groupNode.isObject()) {
+            if ((groupNode.isMissingNode() || groupNode.isNull()) && !data.has("question_kind")) {
+                return null;
+            }
             throw fail("TOEIC Part " + partNumber + " phải thuộc một question group.");
         }
         rejectUnknown(groupNode, GROUP_REF_FIELDS, "group field");
@@ -388,13 +426,10 @@ public class QuestionSnapshotValidator {
                         .findById(groupId)
                         .orElseThrow(() -> fail("group_id không tồn tại hoặc chưa được xuất bản."));
         if (!category.equals(group.getCategory())
-                || !Objects.equals(
-                        partNumber != null ? partNumber.shortValue() : null,
-                        group.getPartNumber())) {
+                || !Objects.equals(partNumber, group.getPartNumber())) {
             throw fail("group không khớp category hoặc part_number với câu hỏi.");
         }
-        if (questions.existsByGroupIdAndGroupPositionAndIdNot(
-                groupId, (short) groupPos, questionId)) {
+        if (questions.existsByGroupIdAndGroupPositionAndIdNot(groupId, groupPos, questionId)) {
             throw fail("group_position đã được sử dụng bởi câu hỏi khác trong nhóm.");
         }
         if (blankKey != null
@@ -497,12 +532,77 @@ public class QuestionSnapshotValidator {
                     "TOEIC Part " + partNumber + " không được có material cấp câu.");
             return new ParsedMaterials(List.of(), Map.of());
         }
+        if (materialsNode.isArray() && isM08Materials(materialsNode)) {
+            validateM08Materials(materialsNode);
+            return new ParsedMaterials(List.of(), Map.of());
+        }
         ParsedMaterials parsed =
                 parseAndValidateMaterials(materialsNode, contentEvents, "materials");
         if ("VOCABULARY".equals(category) && parsed.materials().size() > 2) {
             throw fail("VOCABULARY chỉ hỗ trợ tối đa 2 materials.");
         }
         return parsed;
+    }
+
+    private static boolean isM08Materials(JsonNode materials) {
+        for (JsonNode mat : materials) {
+            if (mat.isObject()
+                    && (mat.has("media_id")
+                            || mat.has("usage_role")
+                            || mat.has("document_key")
+                            || mat.has("id"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void validateM08Materials(JsonNode materials) {
+        if (!materials.isArray() || materials.size() > 10) {
+            throw fail("materials phải là mảng tối đa 10 phần tử.");
+        }
+        Set<Integer> positions = new HashSet<>();
+        for (JsonNode mat : materials) {
+            if (!mat.isObject()) {
+                throw fail("Mỗi material phải là object.");
+            }
+            rejectUnknown(mat, M08_MATERIAL_FIELDS, "material field");
+            if (mat.hasNonNull("id")) {
+                uuid(mat.path("id"), "material.id phải là UUID.");
+            }
+            JsonNode posNode = mat.path("position");
+            if (!posNode.isInt() || posNode.asInt() < 1 || !positions.add(posNode.asInt())) {
+                throw fail("material.position phải là số nguyên dương duy nhất.");
+            }
+            requireText(mat, "material_type", "material_type là bắt buộc.");
+            String type = text(mat, "material_type");
+            if (!M08_MATERIAL_TYPES.contains(type)) {
+                throw fail("material_type chỉ nhận TEXT, IMAGE hoặc AUDIO.");
+            }
+            if (mat.hasNonNull("usage_role")) {
+                String role = text(mat, "usage_role");
+                if (!M08_USAGE_ROLES.contains(role)) {
+                    throw fail("usage_role chỉ nhận STIMULUS, TRANSCRIPT hoặc EXPLANATION.");
+                }
+            }
+            if ("TEXT".equals(type)) {
+                if (mat.hasNonNull("media_id")) {
+                    throw fail("material TEXT không được chứa media_id.");
+                }
+                plainText(mat, "body", MAX_MATERIAL_BODY);
+            } else {
+                if (mat.hasNonNull("body")) {
+                    throw fail("material IMAGE/AUDIO không được chứa body.");
+                }
+                uuid(mat.path("media_id"), "material.media_id phải là UUID.");
+            }
+            if (mat.hasNonNull("document_key")) {
+                String docKey = text(mat, "document_key");
+                if (docKey == null || docKey.length() > 80) {
+                    throw fail("document_key không được vượt quá 80 ký tự.");
+                }
+            }
+        }
     }
 
     /**
@@ -514,10 +614,14 @@ public class QuestionSnapshotValidator {
         if (!options.isArray()) {
             throw fail("options phải là mảng.");
         }
+        int maxOptions =
+                "TOEIC".equals(category)
+                        ? (Integer.valueOf(2).equals(partNumber) ? 3 : 4)
+                        : MAX_OPTIONS;
         if ("TOEIC".equals(category)) {
-            int expected = Integer.valueOf(2).equals(partNumber) ? 3 : 4;
-            if (options.size() != expected) {
-                throw fail("TOEIC Part " + partNumber + " yêu cầu đúng " + expected + " lựa chọn.");
+            if (options.size() != maxOptions) {
+                throw fail(
+                        "TOEIC Part " + partNumber + " yêu cầu đúng " + maxOptions + " lựa chọn.");
             }
         } else if (options.size() < 2 || options.size() > MAX_OPTIONS) {
             throw fail("options phải là mảng từ 2 đến 6 phần tử.");
@@ -543,9 +647,9 @@ public class QuestionSnapshotValidator {
             JsonNode position = option.path("position");
             if (!position.isInt()
                     || position.asInt() < 1
-                    || position.asInt() > MAX_OPTIONS
+                    || position.asInt() > maxOptions
                     || !positions.add(position.asInt())) {
-                throw fail("position phải là số nguyên duy nhất từ 1 đến 6.");
+                throw fail("position phải là số nguyên duy nhất từ 1 đến " + maxOptions + ".");
             }
             plainText(option, "body", MAX_OPTION_BODY);
             String speaker = nullableText(option, "speaker");

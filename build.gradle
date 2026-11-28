@@ -72,6 +72,7 @@ dependencyManagement {
 }
 
 tasks.named('test') {
+	dependsOn tasks.named('bootJar')
 	useJUnitPlatform()
 	maxHeapSize = '1536m'
 	// Explicit test-only keys; bootRun/production must supply their own environment.

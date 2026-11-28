@@ -1,6 +1,5 @@
--- V18: TOEIC practice schema, additive only (D8 v2, brief T1). V13 is not changed.
--- Code written against V13 keeps working until T3 replaces it (brief T1 §3.M1).
--- Snapshot-only columns stay nullable here; T3 makes them NOT NULL.
+-- V25: TOEIC practice schema, additive on top of V21-V24 (M08 + M05). V13 is not changed.
+-- Snapshot-only columns stay nullable here; V28 makes them NOT NULL.
 
 -- 1. Question types, groups, questions
 CREATE TABLE question_types (
@@ -17,38 +16,10 @@ ALTER TABLE questions
     ADD CONSTRAINT fk_questions_question_type_code_question_types
         FOREIGN KEY (question_type_code) REFERENCES question_types (code) ON DELETE RESTRICT;
 
-CREATE TABLE question_groups (
-    id                    UUID PRIMARY KEY,
-    content_type          VARCHAR(30) GENERATED ALWAYS AS ('QUESTION_GROUP'::VARCHAR) STORED,
-    published_revision_id UUID NOT NULL,
-    category              VARCHAR(16) NOT NULL,
-    part_number           SMALLINT,
-    title                 VARCHAR(200) NOT NULL,
-    group_type            VARCHAR(24) NOT NULL,
-    created_at            TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT question_groups_c1 UNIQUE (id, category),
-    CONSTRAINT question_groups_c2 CHECK (category IN ('VOCABULARY','GRAMMAR','TOEIC')),
-    CONSTRAINT question_groups_c3 CHECK (group_type IN ('GENERAL','CONVERSATION','TALK','TEXT_COMPLETION','PASSAGE')),
-    CONSTRAINT question_groups_c4 CHECK (
-        (category = 'TOEIC' AND part_number IS NOT NULL AND (
-            (part_number = 3 AND group_type = 'CONVERSATION') OR (part_number = 4 AND group_type = 'TALK')
-            OR (part_number = 6 AND group_type = 'TEXT_COMPLETION') OR (part_number = 7 AND group_type = 'PASSAGE')))
-        OR (category <> 'TOEIC' AND part_number IS NULL AND group_type = 'GENERAL')),
-    CONSTRAINT question_groups_c5 CHECK (btrim(title) <> ''),
-    CONSTRAINT fk_question_groups_id_content_type_content_items
-        FOREIGN KEY (id, content_type) REFERENCES content_items (id, content_type) ON DELETE RESTRICT,
-    CONSTRAINT fk_question_groups_id_published_revision_id_content_revisions
-        FOREIGN KEY (id, published_revision_id) REFERENCES content_revisions (content_item_id, id)
-        ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED
-);
+ALTER TABLE question_groups
+    ADD CONSTRAINT question_groups_c6 CHECK (btrim(title) <> '');
 
 ALTER TABLE questions
-    ADD COLUMN part_number       SMALLINT,
-    ADD COLUMN group_id          UUID CONSTRAINT fk_questions_group_id_question_groups
-                                      REFERENCES question_groups (id) ON DELETE RESTRICT,
-    ADD COLUMN group_position    SMALLINT,
-    ADD COLUMN blank_key         VARCHAR(8),
     ADD COLUMN option_order      VARCHAR(8) NOT NULL DEFAULT 'FIXED',
     ADD COLUMN question_kind     VARCHAR(24),
     ADD COLUMN insert_sentence   TEXT,
@@ -59,9 +30,12 @@ ALTER TABLE questions
     ALTER COLUMN prompt DROP NOT NULL;
 
 ALTER TABLE questions
-    DROP CONSTRAINT questions_c2,   -- category = 'GRAMMAR'
-    DROP CONSTRAINT questions_c4,   -- practice_mode IN ('STANDARD','FILL_OPTION')
-    DROP CONSTRAINT questions_c6;   -- prompt NOT blank
+    DROP CONSTRAINT IF EXISTS questions_c2,
+    DROP CONSTRAINT IF EXISTS questions_c4,
+    DROP CONSTRAINT IF EXISTS questions_c6,
+    DROP CONSTRAINT IF EXISTS questions_c7,
+    DROP CONSTRAINT IF EXISTS questions_c8,
+    DROP CONSTRAINT IF EXISTS questions_c9;
 
 ALTER TABLE questions
     ADD CONSTRAINT questions_c7  CHECK (category IN ('VOCABULARY','GRAMMAR','TOEIC')),
@@ -79,9 +53,12 @@ ALTER TABLE questions
     ADD CONSTRAINT questions_c12 CHECK (
         (group_id IS NULL AND group_position IS NULL AND blank_key IS NULL)
         OR (group_id IS NOT NULL AND group_position IS NOT NULL AND group_position BETWEEN 1 AND 10)),
-    ADD CONSTRAINT questions_c13 CHECK (category <> 'TOEIC' OR (part_number IN (3,4,6,7)) = (group_id IS NOT NULL)),
-    ADD CONSTRAINT questions_c14 CHECK ((blank_key IS NOT NULL) = (category = 'TOEIC' AND part_number = 6)
-                                        AND (blank_key IS NULL OR blank_key ~ '^b[1-9]$')),
+    ADD CONSTRAINT questions_c13 CHECK (group_id IS NULL OR category <> 'TOEIC' OR part_number IN (3,4,6,7)),
+    ADD CONSTRAINT questions_c14 CHECK (
+        (group_id IS NULL AND blank_key IS NULL)
+        OR (group_id IS NOT NULL
+            AND (blank_key IS NOT NULL) = (category = 'TOEIC' AND part_number = 6)
+            AND (blank_key IS NULL OR blank_key ~ '^b[1-9]$'))),
     ADD CONSTRAINT questions_c15 CHECK (option_order IN ('FIXED','SHUFFLED') AND (category <> 'TOEIC' OR option_order = 'FIXED')),
     ADD CONSTRAINT questions_c16 CHECK (
         (question_kind IS NULL OR question_kind IN
@@ -93,7 +70,6 @@ ALTER TABLE questions
         AND (question_kind IS DISTINCT FROM 'GRAPHIC' OR part_number IN (3,4))
         AND ((question_kind IS NOT DISTINCT FROM 'INSERTION_POSITION') = (insert_sentence IS NOT NULL))
         AND (insert_sentence IS NULL OR (btrim(insert_sentence) <> '' AND char_length(insert_sentence) <= 1000))),
-    ADD CONSTRAINT questions_c17 UNIQUE (group_id, group_position),
     ADD CONSTRAINT questions_c18 CHECK (
         ((part_number IS NOT DISTINCT FROM 2) = (prompt_transcript IS NOT NULL))
         AND ((prompt_transcript IS NULL) = (prompt_speaker IS NULL))
@@ -108,30 +84,28 @@ ALTER TABLE question_options
     ADD CONSTRAINT question_options_c4 CHECK (speaker IS NULL OR speaker ~ '^(N|[MW]-(Am|Br|Cn|Au))$');
 
 -- 2. Group materials, question materials, practice sets, set items, question words
-CREATE TABLE group_materials (
-    id            UUID PRIMARY KEY,
-    group_id      UUID NOT NULL CONSTRAINT fk_group_materials_group_id_question_groups
-                       REFERENCES question_groups (id) ON DELETE RESTRICT,
-    position      SMALLINT NOT NULL,
-    document_key  VARCHAR(32) NOT NULL,
-    material_type VARCHAR(16) NOT NULL,
-    usage_role    VARCHAR(20) NOT NULL DEFAULT 'STIMULUS',
-    visibility    VARCHAR(16) GENERATED ALWAYS AS
-                  (CASE WHEN usage_role = 'STIMULUS' THEN 'BEFORE_SUBMIT' ELSE 'AFTER_SUBMIT' END) STORED,
-    media_id      UUID CONSTRAINT fk_group_materials_media_id_media_assets
-                       REFERENCES media_assets (id) ON DELETE RESTRICT,
-    body          JSONB NOT NULL DEFAULT '{}'::jsonb,
-    CONSTRAINT group_materials_c1 UNIQUE (group_id, position),
-    CONSTRAINT group_materials_c2 UNIQUE (group_id, document_key),
-    CONSTRAINT group_materials_c3 CHECK (position BETWEEN 1 AND 20),
-    CONSTRAINT group_materials_c4 CHECK (document_key ~ '^[a-z][a-z0-9_-]{0,31}$'),
-    CONSTRAINT group_materials_c5 CHECK (material_type IN ('AUDIO','IMAGE','RICH_TEXT','CHAT','TABLE','TRANSCRIPT')),
-    CONSTRAINT group_materials_c6 CHECK (usage_role IN ('STIMULUS','TRANSCRIPT','EXPLANATION')),
-    CONSTRAINT group_materials_c7 CHECK ((material_type IN ('AUDIO','IMAGE')) = (media_id IS NOT NULL)),
-    CONSTRAINT group_materials_c8 CHECK ((material_type = 'TRANSCRIPT') = (usage_role = 'TRANSCRIPT')),
-    CONSTRAINT group_materials_c9 CHECK (material_type NOT IN ('AUDIO','IMAGE') OR usage_role = 'STIMULUS'),
-    CONSTRAINT group_materials_c10 CHECK (jsonb_typeof(body) = 'object' AND octet_length(body::text) <= 262144)
-);
+ALTER TABLE group_materials
+    DROP CONSTRAINT IF EXISTS group_materials_c2,
+    DROP CONSTRAINT IF EXISTS group_materials_c3,
+    DROP CONSTRAINT IF EXISTS group_materials_c4,
+    DROP CONSTRAINT IF EXISTS group_materials_c5,
+    DROP CONSTRAINT IF EXISTS group_materials_c6;
+
+ALTER TABLE group_materials
+    ALTER COLUMN material_type TYPE VARCHAR(16),
+    ALTER COLUMN body TYPE JSONB USING CASE WHEN body IS NULL THEN '{}'::jsonb ELSE to_jsonb(body) END,
+    ALTER COLUMN body SET DEFAULT '{}'::jsonb,
+    ADD COLUMN visibility VARCHAR(16) GENERATED ALWAYS AS
+        (CASE WHEN usage_role = 'STIMULUS' THEN 'BEFORE_SUBMIT' ELSE 'AFTER_SUBMIT' END) STORED;
+
+ALTER TABLE group_materials
+    ADD CONSTRAINT group_materials_c3 CHECK (position BETWEEN 1 AND 20),
+    ADD CONSTRAINT group_materials_c5 CHECK (material_type IN ('TEXT','AUDIO','IMAGE','RICH_TEXT','CHAT','TABLE','TRANSCRIPT')),
+    ADD CONSTRAINT group_materials_c6 CHECK (usage_role IN ('STIMULUS','TRANSCRIPT','EXPLANATION')),
+    ADD CONSTRAINT group_materials_c7 CHECK ((material_type IN ('AUDIO','IMAGE')) = (media_id IS NOT NULL)),
+    ADD CONSTRAINT group_materials_c8 CHECK ((material_type = 'TRANSCRIPT') = (usage_role = 'TRANSCRIPT')),
+    ADD CONSTRAINT group_materials_c9 CHECK (material_type NOT IN ('AUDIO','IMAGE') OR usage_role = 'STIMULUS'),
+    ADD CONSTRAINT group_materials_c10 CHECK (octet_length(body::text) <= 262144);
 
 CREATE TABLE question_materials (
     id            UUID PRIMARY KEY,
@@ -158,60 +132,14 @@ CREATE TABLE question_materials (
     CONSTRAINT question_materials_c10 CHECK (jsonb_typeof(body) = 'object' AND octet_length(body::text) <= 262144)
 );
 
-CREATE TABLE practice_sets (
-    id                    UUID PRIMARY KEY,
-    content_type          VARCHAR(30) GENERATED ALWAYS AS ('PRACTICE_SET'::VARCHAR) STORED,
-    published_revision_id UUID NOT NULL,
-    category              VARCHAR(16) NOT NULL,
-    title                 VARCHAR(200) NOT NULL,
-    selection_mode        VARCHAR(8) NOT NULL,
-    selection_config      JSONB NOT NULL DEFAULT '{}'::jsonb,
-    deck_id               UUID CONSTRAINT fk_practice_sets_deck_id_decks REFERENCES decks (id) ON DELETE RESTRICT,
-    topic_id              UUID CONSTRAINT fk_practice_sets_topic_id_grammar_topics
-                               REFERENCES grammar_topics (id) ON DELETE RESTRICT,
-    part_number           SMALLINT,
-    time_limit_seconds    INTEGER,
-    created_at            TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT practice_sets_c1 CHECK (category IN ('VOCABULARY','GRAMMAR','TOEIC')),
-    CONSTRAINT practice_sets_c2 CHECK (selection_mode IN ('FIXED','DYNAMIC')),
-    CONSTRAINT practice_sets_c3 CHECK (jsonb_typeof(selection_config) = 'object'
-                                       AND octet_length(selection_config::text) <= 16384),
-    CONSTRAINT practice_sets_c4 CHECK (time_limit_seconds IS NULL OR time_limit_seconds > 0),
-    CONSTRAINT practice_sets_c5 CHECK (
-        (category = 'TOEIC' AND (part_number IS NULL OR part_number BETWEEN 1 AND 7))
-        OR (category <> 'TOEIC' AND part_number IS NULL)),
-    CONSTRAINT practice_sets_c6 CHECK (deck_id IS NULL OR category = 'VOCABULARY'),
-    CONSTRAINT practice_sets_c7 CHECK (topic_id IS NULL OR category = 'GRAMMAR'),
-    CONSTRAINT practice_sets_c8 CHECK (btrim(title) <> ''),
-    CONSTRAINT practice_sets_c9 CHECK ((selection_mode = 'FIXED') = (selection_config = '{}'::jsonb)),
-    CONSTRAINT fk_practice_sets_id_content_type_content_items
-        FOREIGN KEY (id, content_type) REFERENCES content_items (id, content_type) ON DELETE RESTRICT,
-    CONSTRAINT fk_practice_sets_id_published_revision_id_content_revisions
-        FOREIGN KEY (id, published_revision_id) REFERENCES content_revisions (content_item_id, id)
-        ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED
-);
+ALTER TABLE practice_sets
+    ADD CONSTRAINT practice_sets_c8 CHECK (btrim(title) <> ''),
+    ADD CONSTRAINT practice_sets_c9 CHECK ((selection_mode = 'FIXED') = (selection_config = '{}'::jsonb));
 
-CREATE TABLE set_items (
-    id          UUID PRIMARY KEY,
-    set_id      UUID NOT NULL CONSTRAINT fk_set_items_set_id_practice_sets REFERENCES practice_sets (id) ON DELETE RESTRICT,
-    position    INTEGER NOT NULL,
-    question_id UUID CONSTRAINT fk_set_items_question_id_questions REFERENCES questions (id) ON DELETE RESTRICT,
-    group_id    UUID CONSTRAINT fk_set_items_group_id_question_groups REFERENCES question_groups (id) ON DELETE RESTRICT,
-    CONSTRAINT set_items_c1 UNIQUE (set_id, position),
-    CONSTRAINT set_items_c2 CHECK (position BETWEEN 1 AND 200),
-    CONSTRAINT set_items_c3 CHECK (num_nonnulls(question_id, group_id) = 1),
-    CONSTRAINT set_items_c4 UNIQUE (set_id, question_id),
-    CONSTRAINT set_items_c5 UNIQUE (set_id, group_id)
-);
+ALTER TABLE set_items
+    ADD CONSTRAINT set_items_c4 UNIQUE (set_id, question_id),
+    ADD CONSTRAINT set_items_c5 UNIQUE (set_id, group_id);
 
-CREATE TABLE question_words (
-    question_id   UUID NOT NULL CONSTRAINT fk_question_words_question_id_questions
-                       REFERENCES questions (id) ON DELETE RESTRICT,
-    word_sense_id UUID NOT NULL CONSTRAINT fk_question_words_word_sense_id_word_senses
-                       REFERENCES word_senses (id) ON DELETE RESTRICT,
-    CONSTRAINT question_words_c1 PRIMARY KEY (question_id, word_sense_id)
-);
 CREATE INDEX ix_question_words_sense ON question_words (word_sense_id, question_id);
 
 -- 3. attempts: TOEIC modes, scoring versions, lifecycle. Cột ước tính 990 không có (AD-1).

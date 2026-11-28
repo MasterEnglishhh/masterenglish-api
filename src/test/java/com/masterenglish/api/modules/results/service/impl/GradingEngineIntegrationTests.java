@@ -175,7 +175,7 @@ class GradingEngineIntegrationTests {
         Flyway.configure()
                 .dataSource(ds)
                 .locations("classpath:db/migration")
-                .target("17")
+                .target("24")
                 .load()
                 .migrate();
         try (Connection c = ds.getConnection();

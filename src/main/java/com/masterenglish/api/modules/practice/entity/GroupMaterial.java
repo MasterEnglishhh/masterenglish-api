@@ -24,9 +24,9 @@ public class GroupMaterial {
     private UUID groupId;
 
     @Column(nullable = false)
-    private short position;
+    private int position;
 
-    @Column(name = "document_key", nullable = false, length = 32)
+    @Column(name = "document_key", length = 80)
     private String documentKey;
 
     @Column(name = "material_type", nullable = false, length = 16)
@@ -39,13 +39,13 @@ public class GroupMaterial {
     private UUID mediaId;
 
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(nullable = false, columnDefinition = "jsonb")
+    @Column(columnDefinition = "jsonb")
     private String body;
 
     public GroupMaterial(
             UUID id,
             UUID groupId,
-            short position,
+            int position,
             String documentKey,
             String materialType,
             String usageRole,

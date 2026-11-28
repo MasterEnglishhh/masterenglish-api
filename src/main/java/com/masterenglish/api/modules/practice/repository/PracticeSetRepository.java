@@ -400,4 +400,6 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     """,
             nativeQuery = true)
     Optional<FixedSealVersionRow> findFixedSealVersion(@Param("setId") UUID setId);
+
+    Optional<PracticeSet> findByIdAndCategory(UUID id, String category);
 }

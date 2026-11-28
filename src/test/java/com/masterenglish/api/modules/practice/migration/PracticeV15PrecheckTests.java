@@ -28,7 +28,7 @@ class PracticeV15PrecheckTests {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
-                .target("17")
+                .target("24")
                 .load()
                 .migrate();
         try (Connection c =

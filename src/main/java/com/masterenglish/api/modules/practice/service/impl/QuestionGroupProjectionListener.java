@@ -7,12 +7,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.events.ContentEvents.RevisionPublished;
 import com.masterenglish.api.modules.practice.entity.GroupMaterial;
+import com.masterenglish.api.modules.practice.entity.Question;
 import com.masterenglish.api.modules.practice.entity.QuestionGroup;
 import com.masterenglish.api.modules.practice.repository.GroupMaterialRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionGroupRepository;
+import com.masterenglish.api.modules.practice.repository.QuestionRepository;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -23,18 +27,23 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class QuestionGroupProjectionListener {
 
-    private final QuestionGroupRepository groups;
+    private static final String QUESTION_GROUP = QuestionGroupSnapshotValidator.QUESTION_GROUP;
+
+    private final QuestionGroupRepository questionGroups;
     private final GroupMaterialRepository groupMaterials;
+    private final QuestionRepository questions;
     private final ObjectMapper mapper;
     private final Clock clock;
 
     public QuestionGroupProjectionListener(
-            QuestionGroupRepository groups,
+            QuestionGroupRepository questionGroups,
             GroupMaterialRepository groupMaterials,
+            QuestionRepository questions,
             ObjectMapper mapper,
             Clock clock) {
-        this.groups = groups;
+        this.questionGroups = questionGroups;
         this.groupMaterials = groupMaterials;
+        this.questions = questions;
         this.mapper = mapper;
         this.clock = clock;
     }
@@ -42,25 +51,27 @@ public class QuestionGroupProjectionListener {
     @EventListener
     @Transactional(propagation = Propagation.MANDATORY)
     public void on(RevisionPublished event) {
-        if (!QuestionGroupSnapshotValidator.QUESTION_GROUP.equals(event.type())) {
+        if (!QUESTION_GROUP.equals(event.type())) {
             return;
         }
         JsonNode root = root(event.snapshot());
         JsonNode data = root.has("data") ? root.path("data") : root;
+
         UUID id = event.itemId();
         UUID revisionId = event.revisionId();
         String category = data.path("category").asText();
-        Short partNumber =
-                data.hasNonNull("part_number") ? (short) data.path("part_number").asInt() : null;
+        Integer partNumber =
+                data.hasNonNull("part_number") ? data.path("part_number").asInt() : null;
         String title = data.path("title").asText();
         String groupType = data.path("group_type").asText();
         var now = clock.instant();
 
-        groups.findById(id)
+        questionGroups
+                .findById(id)
                 .ifPresentOrElse(
                         g -> g.replaceWith(revisionId, category, partNumber, title, groupType, now),
                         () ->
-                                groups.save(
+                                questionGroups.save(
                                         new QuestionGroup(
                                                 id,
                                                 revisionId,
@@ -72,31 +83,95 @@ public class QuestionGroupProjectionListener {
 
         groupMaterials.deleteByGroupId(id);
         groupMaterials.flush();
-        List<GroupMaterial> mats = new ArrayList<>();
-        for (JsonNode m : data.path("materials")) {
-            String key = m.path("material_key").asText();
-            String matType = m.path("material_type").asText();
-            String visibility = m.path("visibility").asText();
-            String usageRole =
-                    "TRANSCRIPT".equals(matType)
-                            ? "TRANSCRIPT"
-                            : ("AFTER_SUBMIT".equals(visibility) ? "EXPLANATION" : "STIMULUS");
-            UUID mediaId =
-                    m.hasNonNull("media_asset_id")
-                            ? UUID.fromString(m.path("media_asset_id").asText())
-                            : null;
-            mats.add(
-                    new GroupMaterial(
-                            UUID.nameUUIDFromBytes((id + ":gmat:" + key).getBytes(UTF_8)),
-                            id,
-                            (short) m.path("position").asInt(),
-                            key,
-                            matType,
-                            usageRole,
-                            mediaId,
-                            m.path("body").toString()));
+
+        if (data.hasNonNull("materials") && data.path("materials").isArray()) {
+            List<GroupMaterial> materials = new ArrayList<>();
+            for (JsonNode mat : data.path("materials")) {
+                int pos = mat.path("position").asInt();
+                String matType = mat.path("material_type").asText();
+                boolean m05Format =
+                        mat.hasNonNull("material_key")
+                                || mat.hasNonNull("media_asset_id")
+                                || mat.hasNonNull("visibility");
+                if (m05Format) {
+                    String key = mat.path("material_key").asText();
+                    String visibility = mat.path("visibility").asText();
+                    String usageRole =
+                            "TRANSCRIPT".equals(matType)
+                                    ? "TRANSCRIPT"
+                                    : ("AFTER_SUBMIT".equals(visibility)
+                                            ? "EXPLANATION"
+                                            : "STIMULUS");
+                    UUID mediaId =
+                            mat.hasNonNull("media_asset_id")
+                                    ? UUID.fromString(mat.path("media_asset_id").asText())
+                                    : null;
+                    materials.add(
+                            new GroupMaterial(
+                                    UUID.nameUUIDFromBytes((id + ":gmat:" + key).getBytes(UTF_8)),
+                                    id,
+                                    pos,
+                                    key,
+                                    matType,
+                                    usageRole,
+                                    mediaId,
+                                    mat.path("body").toString()));
+                } else {
+                    UUID matId =
+                            mat.hasNonNull("id")
+                                    ? UUID.fromString(mat.path("id").asText())
+                                    : UUID.randomUUID();
+                    String docKey =
+                            mat.hasNonNull("document_key")
+                                    ? mat.path("document_key").asText()
+                                    : ("doc_" + pos);
+                    String role =
+                            mat.hasNonNull("usage_role")
+                                    ? mat.path("usage_role").asText()
+                                    : "STIMULUS";
+                    UUID mediaId =
+                            mat.hasNonNull("media_id")
+                                    ? UUID.fromString(mat.path("media_id").asText())
+                                    : null;
+                    String bodyJson = serializeBody(mat.get("body"));
+                    materials.add(
+                            new GroupMaterial(
+                                    matId, id, pos, docKey, matType, role, mediaId, bodyJson));
+                }
+            }
+            groupMaterials.saveAll(materials);
+            groupMaterials.flush();
         }
-        groupMaterials.saveAll(mats);
+
+        if (data.hasNonNull("children") && data.path("children").isArray()) {
+            Set<UUID> currentChildIds = new HashSet<>();
+            for (JsonNode child : data.path("children")) {
+                UUID qId = UUID.fromString(child.path("question_id").asText());
+                currentChildIds.add(qId);
+                int pos = child.path("position").asInt();
+                String blankKey =
+                        child.hasNonNull("blank_key") ? child.path("blank_key").asText() : null;
+                Question question = questions.findByIdForUpdate(qId).orElseThrow();
+                question.assignGroup(id, pos, blankKey);
+                questions.save(question);
+            }
+
+            List<Question> existingGroupQuestions = questions.findByGroupId(id);
+            for (Question q : existingGroupQuestions) {
+                if (!currentChildIds.contains(q.getId())) {
+                    q.retireFromGroup();
+                    questions.save(q);
+                }
+            }
+            questions.flush();
+        }
+    }
+
+    private String serializeBody(JsonNode bodyNode) {
+        if (bodyNode == null || bodyNode.isNull()) {
+            return "{}";
+        }
+        return bodyNode.toString();
     }
 
     private JsonNode root(String snapshot) {

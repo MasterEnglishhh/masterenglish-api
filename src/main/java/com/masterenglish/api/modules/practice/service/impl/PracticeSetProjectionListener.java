@@ -23,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class PracticeSetProjectionListener {
 
+    private static final String PRACTICE_SET = PracticeSetSnapshotValidator.PRACTICE_SET;
+
     private final PracticeSetRepository practiceSets;
     private final SetItemRepository setItems;
     private final ObjectMapper mapper;
@@ -42,17 +44,18 @@ public class PracticeSetProjectionListener {
     @EventListener
     @Transactional(propagation = Propagation.MANDATORY)
     public void on(RevisionPublished event) {
-        if (!PracticeSetSnapshotValidator.PRACTICE_SET.equals(event.type())) {
+        if (!PRACTICE_SET.equals(event.type())) {
             return;
         }
         JsonNode root = root(event.snapshot());
         JsonNode data = root.has("data") ? root.path("data") : root;
+
         UUID id = event.itemId();
         UUID revisionId = event.revisionId();
         String category = data.path("category").asText();
         String title = data.path("title").asText();
-        Short partNumber =
-                data.hasNonNull("part_number") ? (short) data.path("part_number").asInt() : null;
+        Integer partNumber =
+                data.hasNonNull("part_number") ? data.path("part_number").asInt() : null;
         String difficulty = data.hasNonNull("difficulty") ? data.path("difficulty").asText() : null;
         String description =
                 data.hasNonNull("description") ? data.path("description").asText() : null;
@@ -109,26 +112,49 @@ public class PracticeSetProjectionListener {
 
         setItems.deleteBySetId(id);
         setItems.flush();
-        List<SetItem> projected = new ArrayList<>();
-        for (JsonNode item : data.path("items")) {
-            int pos = item.path("position").asInt();
-            UUID qId =
-                    item.hasNonNull("question_id")
-                            ? UUID.fromString(item.path("question_id").asText())
-                            : null;
-            UUID gId =
-                    item.hasNonNull("group_id")
-                            ? UUID.fromString(item.path("group_id").asText())
-                            : null;
-            projected.add(
-                    new SetItem(
-                            UUID.nameUUIDFromBytes((id + ":item:" + pos).getBytes(UTF_8)),
-                            id,
-                            pos,
-                            qId,
-                            gId));
+        if (data.hasNonNull("items")
+                && data.path("items").isArray()
+                && !data.path("items").isEmpty()) {
+            List<SetItem> projected = new ArrayList<>();
+            for (JsonNode item : data.path("items")) {
+                int pos = item.path("position").asInt();
+                UUID qId =
+                        item.hasNonNull("question_id")
+                                ? UUID.fromString(item.path("question_id").asText())
+                                : null;
+                UUID gId =
+                        item.hasNonNull("group_id")
+                                ? UUID.fromString(item.path("group_id").asText())
+                                : null;
+                projected.add(
+                        new SetItem(
+                                UUID.nameUUIDFromBytes((id + ":item:" + pos).getBytes(UTF_8)),
+                                id,
+                                pos,
+                                qId,
+                                gId));
+            }
+            setItems.saveAll(projected);
+            setItems.flush();
+        } else if ("FIXED".equals(selectionMode)
+                && data.hasNonNull("entries")
+                && data.path("entries").isArray()) {
+            List<SetItem> items = new ArrayList<>();
+            for (JsonNode entry : data.path("entries")) {
+                int pos = entry.path("position").asInt();
+                UUID qId =
+                        entry.hasNonNull("question_id")
+                                ? UUID.fromString(entry.path("question_id").asText())
+                                : null;
+                UUID gId =
+                        entry.hasNonNull("group_id")
+                                ? UUID.fromString(entry.path("group_id").asText())
+                                : null;
+                items.add(new SetItem(UUID.randomUUID(), id, pos, qId, gId));
+            }
+            setItems.saveAll(items);
+            setItems.flush();
         }
-        setItems.saveAll(projected);
     }
 
     private JsonNode root(String snapshot) {

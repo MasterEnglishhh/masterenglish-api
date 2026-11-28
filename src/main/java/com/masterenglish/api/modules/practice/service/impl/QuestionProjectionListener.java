@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.events.ContentEvents.GroupedQuestionCheckRequested;
 import com.masterenglish.api.common.events.ContentEvents.RevisionPublished;
 import com.masterenglish.api.modules.practice.entity.Question;
 import com.masterenglish.api.modules.practice.entity.QuestionMaterial;
@@ -58,6 +59,17 @@ public class QuestionProjectionListener {
 
     @EventListener
     @Transactional(propagation = Propagation.MANDATORY)
+    public void on(GroupedQuestionCheckRequested event) {
+        boolean grouped =
+                questions
+                        .findByIdForUpdate(event.questionId())
+                        .map(Question::isGrouped)
+                        .orElse(false);
+        event.reply().complete(grouped);
+    }
+
+    @EventListener
+    @Transactional(propagation = Propagation.MANDATORY)
     public void on(RevisionPublished event) {
         if (!QUESTION.equals(event.type())) {
             return;
@@ -66,23 +78,26 @@ public class QuestionProjectionListener {
         JsonNode data = root.has("data") ? root.path("data") : root;
         UUID id = event.itemId();
         UUID revisionId = event.revisionId();
-
-        String category = data.path("category").asText();
-        Short partNumber =
-                data.hasNonNull("part_number") ? (short) data.path("part_number").asInt() : null;
+        String category = data.hasNonNull("category") ? data.path("category").asText() : "GRAMMAR";
+        Integer partNumber =
+                data.hasNonNull("part_number") ? data.path("part_number").asInt() : null;
         JsonNode groupNode = data.get("group");
         UUID groupId =
                 groupNode != null && groupNode.isObject() && groupNode.hasNonNull("group_id")
                         ? UUID.fromString(groupNode.path("group_id").asText())
                         : null;
-        Short groupPosition =
+        Integer groupPosition =
                 groupNode != null && groupNode.isObject() && groupNode.hasNonNull("group_position")
-                        ? (short) groupNode.path("group_position").asInt()
+                        ? groupNode.path("group_position").asInt()
                         : null;
         String blankKey = nullableText(data, "blank_key");
         String optionOrder =
                 data.hasNonNull("option_order") ? data.path("option_order").asText() : "FIXED";
-        String questionKind = nullableText(data, "question_kind");
+        String rawQuestionKind = nullableText(data, "question_kind");
+        String questionKind =
+                ("TOEIC".equals(category) && rawQuestionKind == null)
+                        ? "STANDARD"
+                        : rawQuestionKind;
         String insertSentence = nullableText(data, "insert_sentence");
 
         JsonNode ptNode = data.get("prompt_transcript");
@@ -90,7 +105,6 @@ public class QuestionProjectionListener {
                 ptNode != null && ptNode.isObject() ? nullableText(ptNode, "speaker") : null;
         String promptTranscript =
                 ptNode != null && ptNode.isObject() ? nullableText(ptNode, "text") : null;
-
         String type = data.path("question_type_code").asText();
         String mode = data.path("practice_mode").asText();
         String difficulty = data.path("difficulty").asText();
@@ -202,19 +216,25 @@ public class QuestionProjectionListener {
 
         questionTopics.deleteByIdQuestionId(id);
         questionTopics.flush();
-        List<QuestionTopic> topics = new ArrayList<>();
-        for (JsonNode topic : data.path("topic_ids")) {
-            topics.add(new QuestionTopic(id, UUID.fromString(topic.asText())));
+        if (data.hasNonNull("topic_ids") && data.path("topic_ids").isArray()) {
+            List<QuestionTopic> topics = new ArrayList<>();
+            for (JsonNode topic : data.path("topic_ids")) {
+                topics.add(new QuestionTopic(id, UUID.fromString(topic.asText())));
+            }
+            questionTopics.saveAll(topics);
+            questionTopics.flush();
         }
-        questionTopics.saveAll(topics);
 
         questionWords.deleteByIdQuestionId(id);
         questionWords.flush();
-        List<QuestionWord> words = new ArrayList<>();
-        for (JsonNode sense : data.path("word_sense_ids")) {
-            words.add(new QuestionWord(id, UUID.fromString(sense.asText())));
+        if (data.hasNonNull("word_sense_ids") && data.path("word_sense_ids").isArray()) {
+            List<QuestionWord> words = new ArrayList<>();
+            for (JsonNode ws : data.path("word_sense_ids")) {
+                words.add(new QuestionWord(id, UUID.fromString(ws.asText().strip())));
+            }
+            questionWords.saveAll(words);
+            questionWords.flush();
         }
-        questionWords.saveAll(words);
     }
 
     private static String nullableText(JsonNode node, String field) {

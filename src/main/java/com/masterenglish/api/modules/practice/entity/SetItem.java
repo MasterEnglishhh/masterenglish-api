@@ -6,12 +6,14 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.util.UUID;
 import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /** Ordered member unit (standalone question or question group) in a FIXED practice set. */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor
 @Entity
 @Table(name = "set_items")
 public class SetItem {
@@ -29,12 +31,4 @@ public class SetItem {
 
     @Column(name = "group_id")
     private UUID groupId;
-
-    public SetItem(UUID id, UUID setId, int position, UUID questionId, UUID groupId) {
-        this.id = id;
-        this.setId = setId;
-        this.position = position;
-        this.questionId = questionId;
-        this.groupId = groupId;
-    }
 }

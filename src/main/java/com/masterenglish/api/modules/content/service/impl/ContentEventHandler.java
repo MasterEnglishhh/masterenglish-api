@@ -8,6 +8,7 @@ import com.masterenglish.api.common.events.ContentEvents.MediaPlaybackRequested;
 import com.masterenglish.api.common.events.ContentEvents.PronunciationImportRequested;
 import com.masterenglish.api.common.events.ContentEvents.PublishedRevisionRequested;
 import com.masterenglish.api.common.events.ContentEvents.SeedPublicationRequested;
+import com.masterenglish.api.common.events.ContentEvents.SenseAudioUrlRequested;
 import com.masterenglish.api.common.events.ContentEvents.SnapshotRequested;
 import com.masterenglish.api.common.events.ContentEvents.SourceCreationRequested;
 import com.masterenglish.api.common.events.ContentEvents.SourceExistsRequested;
@@ -65,6 +66,14 @@ class ContentEventHandler {
     @EventListener
     void on(MediaPlaybackRequested event) {
         event.reply().complete(queries.mediaPlaybackLocation(event.mediaId()));
+    }
+
+    @EventListener
+    void on(SenseAudioUrlRequested event) {
+        event.reply()
+                .complete(
+                        pronunciation.audioUrl(
+                                event.wordId(), event.revisionId(), event.senseId()));
     }
 
     @EventListener

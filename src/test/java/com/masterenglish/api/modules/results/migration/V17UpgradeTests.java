@@ -44,7 +44,7 @@ class V17UpgradeTests {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
-                .target("17")
+                .target("24")
                 .load()
                 .migrate();
         try (Connection c = connect()) {
@@ -54,7 +54,7 @@ class V17UpgradeTests {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
-                .target("19")
+                .target("26")
                 .load()
                 .migrate();
 
@@ -65,7 +65,7 @@ class V17UpgradeTests {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
-                .target("21")
+                .target("28")
                 .load()
                 .migrate();
     }

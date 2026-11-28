@@ -369,7 +369,7 @@ class M05UpgradeFromV13Tests {
                                 postgres.getUsername(),
                                 postgres.getPassword())
                         .locations("classpath:db/migration")
-                        .target("19")
+                        .target("26")
                         .load()
                         .migrate();
         assertThat(noop.migrationsExecuted).isZero();

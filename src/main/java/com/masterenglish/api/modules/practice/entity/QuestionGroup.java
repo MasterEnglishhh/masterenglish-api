@@ -26,7 +26,7 @@ public class QuestionGroup {
     private String category;
 
     @Column(name = "part_number")
-    private Short partNumber;
+    private Integer partNumber;
 
     @Column(nullable = false, length = 200)
     private String title;
@@ -44,7 +44,7 @@ public class QuestionGroup {
             UUID id,
             UUID publishedRevisionId,
             String category,
-            Short partNumber,
+            Integer partNumber,
             String title,
             String groupType,
             Instant now) {
@@ -61,7 +61,7 @@ public class QuestionGroup {
     public void replaceWith(
             UUID revisionId,
             String category,
-            Short partNumber,
+            Integer partNumber,
             String title,
             String groupType,
             Instant now) {

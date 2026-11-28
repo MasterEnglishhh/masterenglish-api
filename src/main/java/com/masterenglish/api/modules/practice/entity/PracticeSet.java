@@ -31,7 +31,7 @@ public class PracticeSet {
     private String title;
 
     @Column(name = "part_number")
-    private Short partNumber;
+    private Integer partNumber;
 
     @Column(length = 8)
     private String difficulty;
@@ -65,7 +65,7 @@ public class PracticeSet {
             UUID publishedRevisionId,
             String category,
             String title,
-            Short partNumber,
+            Integer partNumber,
             String difficulty,
             String description,
             String selectionMode,
@@ -82,7 +82,7 @@ public class PracticeSet {
         this.difficulty = difficulty;
         this.description = description;
         this.selectionMode = selectionMode;
-        this.selectionConfig = selectionConfig;
+        this.selectionConfig = selectionConfig != null ? selectionConfig : "{}";
         this.deckId = deckId;
         this.topicId = topicId;
         this.timeLimitSeconds = timeLimitSeconds;
@@ -90,11 +90,39 @@ public class PracticeSet {
         this.updatedAt = now;
     }
 
-    public void replaceWith(
+    public PracticeSet(
+            UUID id,
             UUID publishedRevisionId,
             String category,
             String title,
-            Short partNumber,
+            String selectionMode,
+            String selectionConfig,
+            UUID deckId,
+            UUID topicId,
+            Integer partNumber,
+            Integer timeLimitSeconds,
+            Instant now) {
+        this(
+                id,
+                publishedRevisionId,
+                category,
+                title,
+                partNumber,
+                null,
+                null,
+                selectionMode,
+                selectionConfig,
+                deckId,
+                topicId,
+                timeLimitSeconds,
+                now);
+    }
+
+    public void replaceWith(
+            UUID revisionId,
+            String category,
+            String title,
+            Integer partNumber,
             String difficulty,
             String description,
             String selectionMode,
@@ -103,17 +131,43 @@ public class PracticeSet {
             UUID topicId,
             Integer timeLimitSeconds,
             Instant now) {
-        this.publishedRevisionId = publishedRevisionId;
+        this.publishedRevisionId = revisionId;
         this.category = category;
         this.title = title;
         this.partNumber = partNumber;
         this.difficulty = difficulty;
         this.description = description;
         this.selectionMode = selectionMode;
-        this.selectionConfig = selectionConfig;
+        this.selectionConfig = selectionConfig != null ? selectionConfig : "{}";
         this.deckId = deckId;
         this.topicId = topicId;
         this.timeLimitSeconds = timeLimitSeconds;
         this.updatedAt = now;
+    }
+
+    public void replaceWith(
+            UUID revisionId,
+            String category,
+            String title,
+            String selectionMode,
+            String selectionConfig,
+            UUID deckId,
+            UUID topicId,
+            Integer partNumber,
+            Integer timeLimitSeconds,
+            Instant now) {
+        replaceWith(
+                revisionId,
+                category,
+                title,
+                partNumber,
+                this.difficulty,
+                this.description,
+                selectionMode,
+                selectionConfig,
+                deckId,
+                topicId,
+                timeLimitSeconds,
+                now);
     }
 }
