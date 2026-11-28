@@ -510,6 +510,191 @@ class SnapshotBuilderTests {
         assertThat(keyJson.path("evidence").get(0).has("anchor")).isFalse();
     }
 
+    @Test
+    void templateCacheReusesJsonAcrossAttemptsAndMissesOnContentChange() throws Exception {
+        UUID opt1 = UUID.fromString("00000000-0000-4000-8000-000000000201");
+        UUID opt2 = UUID.fromString("00000000-0000-4000-8000-000000000202");
+        SealGroup group =
+                new SealGroup(
+                        GROUP_ID,
+                        REV_ID,
+                        1,
+                        7,
+                        "PASSAGE",
+                        "Reading V1",
+                        1,
+                        null,
+                        Map.of(),
+                        List.of(
+                                new SealMaterial(
+                                        "passage",
+                                        "RICH_TEXT",
+                                        "BEFORE_SUBMIT",
+                                        1,
+                                        null,
+                                        "{\"blocks\":[{\"type\":\"paragraph\",\"inlines\":[{\"type\":\"text\",\"text\":\"Passage v1\"}]}]}"),
+                                new SealMaterial(
+                                        "audio",
+                                        "AUDIO",
+                                        "BEFORE_SUBMIT",
+                                        2,
+                                        MEDIA_ID,
+                                        "{\"duration_seconds\":10}")));
+        SealQuestion qV1 =
+                new SealQuestion(
+                        Q_ID,
+                        REV_ID,
+                        1,
+                        GROUP_ID,
+                        1,
+                        "TOEIC",
+                        7,
+                        "SINGLE_CHOICE",
+                        "STANDARD",
+                        "STANDARD",
+                        "FIXED",
+                        "TEXT",
+                        null,
+                        "Question v1",
+                        null,
+                        List.of(new SealRef("passage", null)),
+                        List.of(),
+                        List.of(
+                                new SealOption(opt1, 1, "A", "Yes", null),
+                                new SealOption(opt2, 2, "B", "No", null)),
+                        opt1,
+                        "Because v1",
+                        List.of(new SealRef("passage", null)),
+                        null,
+                        null,
+                        Set.of(),
+                        Set.of());
+        SealSource sealV1 =
+                new SealSource(SET_ID, REV_ID, "TOEIC", null, null, List.of(group), List.of(qV1));
+
+        UUID attempt1 = UUID.randomUUID();
+        UUID attempt2 = UUID.randomUUID();
+        BuiltSnapshot snap1 =
+                SnapshotBuilder.build(
+                        attempt1,
+                        UUID.randomUUID(),
+                        USER_ID,
+                        Instant.parse("2026-11-28T10:00:00Z"),
+                        "PRACTICE",
+                        "1".repeat(64),
+                        "PRACTICE_SET",
+                        null,
+                        null,
+                        sealV1,
+                        MAPPER);
+        BuiltSnapshot snap2 =
+                SnapshotBuilder.build(
+                        attempt2,
+                        UUID.randomUUID(),
+                        USER_ID,
+                        Instant.parse("2026-11-28T10:01:00Z"),
+                        "PRACTICE",
+                        "2".repeat(64),
+                        "PRACTICE_SET",
+                        null,
+                        null,
+                        sealV1,
+                        MAPPER);
+
+        // Same immutable DB content -> exact same serialized template JSON, but fresh
+        // snapshot/option IDs & media URLs.
+        assertThat(snap2.groupRows().getFirst().publicJson())
+                .isEqualTo(snap1.groupRows().getFirst().publicJson());
+        assertThat(snap2.questionRows().getFirst().questionJson())
+                .isEqualTo(snap1.questionRows().getFirst().questionJson());
+        assertThat(snap2.questionRows().getFirst().id())
+                .isNotEqualTo(snap1.questionRows().getFirst().id());
+        assertThat(snap2.optionRows().getFirst().id())
+                .isNotEqualTo(snap1.optionRows().getFirst().id());
+        assertThat(snap2.activeResponse().groups().getFirst().materials().get(1).mediaUrl())
+                .isEqualTo("/api/v1/attempts/" + attempt2 + "/media/" + MEDIA_ID);
+
+        // Mutated content with identical group/question IDs and revisionIds must miss cache.
+        SealGroup groupMutated =
+                new SealGroup(
+                        GROUP_ID,
+                        REV_ID,
+                        1,
+                        7,
+                        "PASSAGE",
+                        "Reading V1",
+                        1,
+                        null,
+                        Map.of(),
+                        List.of(
+                                new SealMaterial(
+                                        "passage",
+                                        "RICH_TEXT",
+                                        "BEFORE_SUBMIT",
+                                        1,
+                                        null,
+                                        "{\"blocks\":[{\"type\":\"paragraph\",\"inlines\":[{\"type\":\"text\",\"text\":\"Passage MUTATED\"}]}]}"),
+                                new SealMaterial(
+                                        "audio",
+                                        "AUDIO",
+                                        "BEFORE_SUBMIT",
+                                        2,
+                                        MEDIA_ID,
+                                        "{\"duration_seconds\":10}")));
+        SealQuestion qMutated =
+                new SealQuestion(
+                        Q_ID,
+                        REV_ID,
+                        1,
+                        GROUP_ID,
+                        1,
+                        "TOEIC",
+                        7,
+                        "SINGLE_CHOICE",
+                        "STANDARD",
+                        "STANDARD",
+                        "FIXED",
+                        "TEXT",
+                        null,
+                        "MUTATED prompt",
+                        null,
+                        List.of(new SealRef("passage", null)),
+                        List.of(),
+                        qV1.options(),
+                        opt1,
+                        "Because v1",
+                        List.of(new SealRef("passage", null)),
+                        null,
+                        null,
+                        Set.of(),
+                        Set.of());
+        BuiltSnapshot snapMutated =
+                SnapshotBuilder.build(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        USER_ID,
+                        Instant.parse("2026-11-28T10:02:00Z"),
+                        "PRACTICE",
+                        "3".repeat(64),
+                        "PRACTICE_SET",
+                        null,
+                        null,
+                        new SealSource(
+                                SET_ID,
+                                REV_ID,
+                                "TOEIC",
+                                null,
+                                null,
+                                List.of(groupMutated),
+                                List.of(qMutated)),
+                        MAPPER);
+
+        assertThat(snapMutated.groupRows().getFirst().publicJson()).contains("Passage MUTATED");
+        assertThat(snapMutated.questionRows().getFirst().questionJson()).contains("MUTATED prompt");
+        assertThat(snapMutated.activeResponse().questions().getFirst().prompt())
+                .isEqualTo("MUTATED prompt");
+    }
+
     private static SealQuestion groupedQuestion(int displayNumber, UUID groupId) {
         UUID opt1 = UUID.fromString("00000000-0000-4000-8000-000000000101");
         UUID opt2 = UUID.fromString("00000000-0000-4000-8000-000000000102");

@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -30,8 +31,11 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -40,6 +44,13 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** Pure snapshot builder mapping {@link SealSource} into DB write rows and active DTOs (02 §6). */
 final class SnapshotBuilder {
+
+    static final int TEMPLATE_CACHE_MAX_ENTRIES = 1024;
+
+    private static final BoundedTemplateCache<GroupTemplateKey, GroupTemplate>
+            GROUP_TEMPLATE_CACHE = new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final BoundedTemplateCache<QuestionTemplateKey, QuestionTemplate>
+            QUESTION_TEMPLATE_CACHE = new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
 
     record BuiltSnapshot(
             NewAttemptRow attemptRow,
@@ -113,23 +124,17 @@ final class SnapshotBuilder {
             UUID groupSnapshotId = UUID.randomUUID();
             groupSnapshotIdBySource.put(group.groupId(), groupSnapshotId);
 
-            List<SealMaterial> publicMaterials = new ArrayList<>();
-            List<SealMaterial> privateMaterials = new ArrayList<>();
-            for (SealMaterial m : group.materials()) {
-                if (m.mediaAssetId() != null) {
-                    mediaAssetIds.add(m.mediaAssetId());
-                }
-                if ("AFTER_SUBMIT".equals(m.visibility())) {
-                    privateMaterials.add(m);
-                } else {
-                    publicMaterials.add(m);
-                }
-            }
+            GroupTemplate template =
+                    GROUP_TEMPLATE_CACHE.getOrCompute(
+                            new GroupTemplateKey(
+                                    group.partNumber(),
+                                    group.groupType(),
+                                    group.title(),
+                                    group.speakerCount(),
+                                    group.materials()),
+                            key -> buildGroupTemplate(group, jsonMapper));
 
-            List<JsonNode> publicBodies = parseMaterialBodies(publicMaterials, jsonMapper);
-            String publicJson =
-                    buildGroupPublicJson(group, publicMaterials, publicBodies, jsonMapper);
-            String privateJson = buildGroupPrivateJson(privateMaterials, jsonMapper);
+            mediaAssetIds.addAll(template.mediaAssetIds());
 
             groupRows.add(
                     new GroupSnapshotRow(
@@ -139,11 +144,15 @@ final class SnapshotBuilder {
                             group.ordinal(),
                             group.partNumber(),
                             group.expectedQuestionCount(),
-                            publicJson,
-                            privateJson));
+                            template.publicJson(),
+                            template.privateJson()));
 
             List<MaterialResponse> matDtos =
-                    toMaterialResponses(mediaPrefix, publicMaterials, publicBodies, jsonMapper);
+                    toMaterialResponses(
+                            mediaPrefix,
+                            template.publicMaterials(),
+                            template.publicBodies(),
+                            jsonMapper);
             groupResponses.add(
                     new GroupResponse(
                             groupSnapshotId,
@@ -166,18 +175,26 @@ final class SnapshotBuilder {
             UUID groupSnapshotId =
                     q.groupId() == null ? null : groupSnapshotIdBySource.get(q.groupId());
 
-            // Schema v1 has no private slot for question materials, so only BEFORE_SUBMIT ones are
-            // sealed.
-            List<SealMaterial> publicMaterials =
-                    q.materials().stream()
-                            .filter(m -> "BEFORE_SUBMIT".equals(m.visibility()))
-                            .toList();
+            QuestionTemplate template =
+                    QUESTION_TEMPLATE_CACHE.getOrCompute(
+                            new QuestionTemplateKey(
+                                    q.category(),
+                                    q.partNumber(),
+                                    q.questionTypeCode(),
+                                    q.practiceMode(),
+                                    q.optionOrder(),
+                                    q.optionDisplay(),
+                                    q.questionKind(),
+                                    q.blankKey(),
+                                    q.prompt(),
+                                    q.insertSentence(),
+                                    q.refs(),
+                                    q.materials(),
+                                    q.topicIds(),
+                                    q.wordSenseIds()),
+                            key -> buildQuestionTemplate(q, jsonMapper));
 
-            for (SealMaterial m : publicMaterials) {
-                if (m.mediaAssetId() != null) {
-                    mediaAssetIds.add(m.mediaAssetId());
-                }
-            }
+            mediaAssetIds.addAll(template.mediaAssetIds());
 
             List<SealOption> orderedOptions = orderOptions(requestId, q);
             List<OptionResponse> optionDtos = new ArrayList<>(orderedOptions.size());
@@ -223,8 +240,6 @@ final class SnapshotBuilder {
                         "Missing correct option in sealed question " + q.questionId());
             }
 
-            List<JsonNode> publicBodies = parseMaterialBodies(publicMaterials, jsonMapper);
-            String questionJson = buildQuestionJson(q, publicMaterials, publicBodies, jsonMapper);
             String keyJson =
                     buildAnswerKeyJson(
                             q,
@@ -248,17 +263,15 @@ final class SnapshotBuilder {
                             q.category(),
                             q.partNumber(),
                             q.optionOrder(),
-                            questionJson,
+                            template.questionJson(),
                             keyJson));
 
-            List<RefResponse> refDtos =
-                    q.refs().isEmpty()
-                            ? List.of()
-                            : q.refs().stream()
-                                    .map(r -> new RefResponse(r.materialKey(), r.anchor()))
-                                    .toList();
             List<MaterialResponse> qMatDtos =
-                    toMaterialResponses(mediaPrefix, publicMaterials, publicBodies, jsonMapper);
+                    toMaterialResponses(
+                            mediaPrefix,
+                            template.publicMaterials(),
+                            template.publicBodies(),
+                            jsonMapper);
 
             questionResponses.add(
                     new QuestionResponse(
@@ -272,7 +285,7 @@ final class SnapshotBuilder {
                             q.prompt(),
                             q.blankKey(),
                             q.insertSentence(),
-                            refDtos,
+                            template.refDtos(),
                             qMatDtos,
                             optionDtos));
             savedAnswers.put(snapshotId, new SavedAnswerResponse(null, 0));
@@ -315,8 +328,63 @@ final class SnapshotBuilder {
                                         "GRAMMAR question missing topic_id: " + q.questionId()));
     }
 
+    private static GroupTemplate buildGroupTemplate(SealGroup group, JsonMapper jsonMapper) {
+        List<SealMaterial> publicMaterials = new ArrayList<>();
+        List<SealMaterial> privateMaterials = new ArrayList<>();
+        List<UUID> mediaIds = new ArrayList<>();
+        for (SealMaterial m : group.materials()) {
+            if (m.mediaAssetId() != null) {
+                mediaIds.add(m.mediaAssetId());
+            }
+            if ("AFTER_SUBMIT".equals(m.visibility())) {
+                privateMaterials.add(m);
+            } else {
+                publicMaterials.add(m);
+            }
+        }
+        List<JsonNode> publicBodies = parseMaterialBodies(publicMaterials, jsonMapper);
+        String publicJson = buildGroupPublicJson(group, publicMaterials, publicBodies, jsonMapper);
+        String privateJson = buildGroupPrivateJson(privateMaterials, jsonMapper);
+        return new GroupTemplate(
+                List.copyOf(publicMaterials),
+                List.copyOf(publicBodies),
+                List.copyOf(mediaIds),
+                publicJson,
+                privateJson);
+    }
+
+    private static QuestionTemplate buildQuestionTemplate(SealQuestion q, JsonMapper jsonMapper) {
+        // Schema v1 has no private slot for question materials, so only BEFORE_SUBMIT ones are
+        // sealed.
+        List<SealMaterial> publicMaterials =
+                q.materials().stream().filter(m -> "BEFORE_SUBMIT".equals(m.visibility())).toList();
+        List<UUID> mediaIds = new ArrayList<>();
+        for (SealMaterial m : publicMaterials) {
+            if (m.mediaAssetId() != null) {
+                mediaIds.add(m.mediaAssetId());
+            }
+        }
+        List<JsonNode> publicBodies = parseMaterialBodies(publicMaterials, jsonMapper);
+        String questionJson = buildQuestionJson(q, publicMaterials, publicBodies, jsonMapper);
+        List<RefResponse> refDtos =
+                q.refs().isEmpty()
+                        ? List.of()
+                        : q.refs().stream()
+                                .map(r -> new RefResponse(r.materialKey(), r.anchor()))
+                                .toList();
+        return new QuestionTemplate(
+                publicMaterials,
+                List.copyOf(publicBodies),
+                List.copyOf(mediaIds),
+                refDtos,
+                questionJson);
+    }
+
     private static List<SealOption> orderOptions(UUID requestId, SealQuestion q) {
         if (!"SHUFFLED".equals(q.optionOrder())) {
+            if (optionsSorted(q.options())) {
+                return q.options();
+            }
             return q.options().stream()
                     .sorted(Comparator.comparingInt(SealOption::position))
                     .toList();
@@ -533,12 +601,17 @@ final class SnapshotBuilder {
         return out;
     }
 
-    static String mediaUrlPrefix(UUID attemptId) {
-        return "/api/v1/attempts/" + attemptId + "/media/";
+    private static boolean optionsSorted(List<SealOption> options) {
+        for (int i = 1; i < options.size(); i++) {
+            if (options.get(i - 1).position() > options.get(i).position()) {
+                return false;
+            }
+        }
+        return true;
     }
 
-    static String mediaUrl(UUID attemptId, UUID mediaAssetId) {
-        return mediaUrlPrefix(attemptId) + mediaAssetId;
+    static String mediaUrlPrefix(UUID attemptId) {
+        return "/api/v1/attempts/" + attemptId + "/media/";
     }
 
     private static JsonNode readTree(JsonMapper mapper, String json) {
@@ -554,6 +627,77 @@ final class SnapshotBuilder {
             return mapper.writeValueAsString(node);
         } catch (JacksonException e) {
             throw new IllegalStateException("Failed to serialize snapshot JSON", e);
+        }
+    }
+
+    private record GroupTemplateKey(
+            Integer partNumber,
+            String groupType,
+            String title,
+            Integer speakerCount,
+            List<SealMaterial> materials) {}
+
+    private record GroupTemplate(
+            List<SealMaterial> publicMaterials,
+            List<JsonNode> publicBodies,
+            List<UUID> mediaAssetIds,
+            String publicJson,
+            String privateJson) {}
+
+    private record QuestionTemplateKey(
+            String category,
+            Integer partNumber,
+            String questionTypeCode,
+            String practiceMode,
+            String optionOrder,
+            String optionDisplay,
+            String questionKind,
+            String blankKey,
+            String prompt,
+            String insertSentence,
+            List<SealRef> refs,
+            List<SealMaterial> materials,
+            Set<UUID> topicIds,
+            Set<UUID> wordSenseIds) {}
+
+    private record QuestionTemplate(
+            List<SealMaterial> publicMaterials,
+            List<JsonNode> publicBodies,
+            List<UUID> mediaAssetIds,
+            List<RefResponse> refDtos,
+            String questionJson) {}
+
+    private static final class BoundedTemplateCache<K, V> {
+        private final int maxEntries;
+        private final ConcurrentHashMap<K, V> map;
+        private final ArrayDeque<K> order;
+
+        BoundedTemplateCache(int maxEntries) {
+            this.maxEntries = maxEntries;
+            this.map = new ConcurrentHashMap<>(Math.min(maxEntries, 256));
+            this.order = new ArrayDeque<>(Math.min(maxEntries, 256));
+        }
+
+        V getOrCompute(K key, Function<K, V> loader) {
+            Objects.requireNonNull(key, "key must not be null");
+            V cached = map.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            V computed =
+                    Objects.requireNonNull(loader.apply(key), "computed value must not be null");
+            synchronized (order) {
+                V existing = map.putIfAbsent(key, computed);
+                if (existing != null) {
+                    return existing;
+                }
+                order.addLast(key);
+                while (order.size() > maxEntries) {
+                    K evicted = order.removeFirst();
+                    map.remove(evicted);
+                }
+                return computed;
+            }
         }
     }
 }

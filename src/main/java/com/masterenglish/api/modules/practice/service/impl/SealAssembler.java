@@ -27,6 +27,9 @@ import java.util.UUID;
 /** Pure assembler from validated raw units to immutable {@link SealSource} (brief T2 §3.M5). */
 final class SealAssembler {
 
+    private static final BoundedContentCache<String, Set<String>> TRANSCRIPT_SPEAKERS_CACHE =
+            new BoundedContentCache<>();
+
     private SealAssembler() {}
 
     static SealSource assemble(
@@ -99,7 +102,11 @@ final class SealAssembler {
                         : "TEXT";
 
         List<RawOption> sortedOptions =
-                rq.options().stream().sorted(Comparator.comparingInt(RawOption::position)).toList();
+                optionsSorted(rq.options())
+                        ? rq.options()
+                        : rq.options().stream()
+                                .sorted(Comparator.comparingInt(RawOption::position))
+                                .toList();
 
         List<SealOption> options = new ArrayList<>(sortedOptions.size());
         UUID correctOptionId = null;
@@ -145,42 +152,91 @@ final class SealAssembler {
     }
 
     private static List<SealMaterial> toSealMaterials(List<RawMaterial> materials) {
-        return materials.stream()
-                .sorted(Comparator.comparingInt(RawMaterial::position))
-                .map(
-                        m ->
-                                new SealMaterial(
-                                        m.materialKey(),
-                                        m.materialType(),
-                                        m.visibility(),
-                                        m.position(),
-                                        m.mediaAssetId(),
-                                        m.bodyJson()))
-                .toList();
+        if (materials.isEmpty()) {
+            return List.of();
+        }
+        List<RawMaterial> ordered =
+                materialsSorted(materials)
+                        ? materials
+                        : materials.stream()
+                                .sorted(Comparator.comparingInt(RawMaterial::position))
+                                .toList();
+        List<SealMaterial> out = new ArrayList<>(ordered.size());
+        for (RawMaterial m : ordered) {
+            out.add(
+                    new SealMaterial(
+                            m.materialKey(),
+                            m.materialType(),
+                            m.visibility(),
+                            m.position(),
+                            m.mediaAssetId(),
+                            m.bodyJson()));
+        }
+        return out;
+    }
+
+    private static boolean optionsSorted(List<RawOption> options) {
+        for (int i = 1; i < options.size(); i++) {
+            if (options.get(i - 1).position() > options.get(i).position()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean materialsSorted(List<RawMaterial> materials) {
+        for (int i = 1; i < materials.size(); i++) {
+            if (materials.get(i - 1).position() > materials.get(i).position()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static Integer countSpeakers(List<RawMaterial> materials, ObjectMapper objectMapper) {
-        Set<String> speakers = new HashSet<>();
+        Set<String> firstSpeakers = null;
+        Set<String> combined = null;
         for (RawMaterial m : materials) {
             if (!"TRANSCRIPT".equals(m.materialType()) || m.bodyJson() == null) {
                 continue;
             }
-            try {
-                JsonNode segments = objectMapper.readTree(m.bodyJson()).path("segments");
-                if (segments.isArray()) {
-                    for (JsonNode seg : segments) {
-                        if ("speech".equals(seg.path("type").asText(""))) {
-                            String speaker = seg.path("speaker").asText("");
-                            if (SourceIntegrityValidator.isConversationSpeaker(speaker)) {
-                                speakers.add(speaker);
-                            }
-                        }
-                    }
+            Set<String> speakers =
+                    TRANSCRIPT_SPEAKERS_CACHE.getOrCompute(
+                            m.bodyJson(), json -> extractSpeakers(json, objectMapper));
+            if (firstSpeakers == null) {
+                firstSpeakers = speakers;
+            } else {
+                if (combined == null) {
+                    combined = new HashSet<>(firstSpeakers);
                 }
-            } catch (JsonProcessingException ignored) {
-                // Already validated by SourceIntegrityValidator
+                combined.addAll(speakers);
             }
         }
-        return speakers.size();
+        if (combined != null) {
+            return combined.size();
+        }
+        return firstSpeakers != null ? firstSpeakers.size() : 0;
+    }
+
+    private static Set<String> extractSpeakers(String bodyJson, ObjectMapper objectMapper) {
+        try {
+            JsonNode segments = objectMapper.readTree(bodyJson).path("segments");
+            if (!segments.isArray()) {
+                return Set.of();
+            }
+            Set<String> speakers = new HashSet<>();
+            for (JsonNode seg : segments) {
+                if ("speech".equals(seg.path("type").asText(""))) {
+                    String speaker = seg.path("speaker").asText("");
+                    if (SourceIntegrityValidator.isConversationSpeaker(speaker)) {
+                        speakers.add(speaker);
+                    }
+                }
+            }
+            return Set.copyOf(speakers);
+        } catch (JsonProcessingException ignored) {
+            // Already validated by SourceIntegrityValidator
+            return Set.of();
+        }
     }
 }

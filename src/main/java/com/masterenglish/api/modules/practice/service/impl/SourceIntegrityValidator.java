@@ -11,6 +11,7 @@ import com.masterenglish.api.modules.practice.service.impl.SealModels.RawOption;
 import com.masterenglish.api.modules.practice.service.impl.SealModels.RawQuestion;
 import com.masterenglish.api.modules.practice.service.impl.SealModels.RawUnit;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -34,6 +35,8 @@ final class SourceIntegrityValidator {
     private static final Set<Integer> INSERT_POSITIONS = Set.of(1, 2, 3, 4);
 
     private final ObjectMapper objectMapper;
+    private final BoundedContentCache<UnitValidationKey, List<String>> unitValidationCache =
+            new BoundedContentCache<>();
 
     SourceIntegrityValidator(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
@@ -52,6 +55,11 @@ final class SourceIntegrityValidator {
 
     /** Returns rule codes violated by this unit, or an empty list when valid. */
     List<String> validateUnit(RawUnit unit, Map<UUID, MediaDescriptor> media) {
+        return unitValidationCache.getOrCompute(
+                unitKey(unit, media), key -> computeUnitViolations(unit, media));
+    }
+
+    private List<String> computeUnitViolations(RawUnit unit, Map<UUID, MediaDescriptor> media) {
         Set<String> violations = new LinkedHashSet<>();
         RawGroup group = unit.group();
         List<RawQuestion> questions = unit.questions();
@@ -569,6 +577,32 @@ final class SourceIntegrityValidator {
             return null;
         }
     }
+
+    private static UnitValidationKey unitKey(RawUnit unit, Map<UUID, MediaDescriptor> media) {
+        List<MediaDescriptor> descriptors = new ArrayList<>();
+        if (unit.group() != null) {
+            collectMedia(unit.group().materials(), media, descriptors);
+        }
+        for (RawQuestion q : unit.questions()) {
+            collectMedia(q.materials(), media, descriptors);
+        }
+        return new UnitValidationKey(
+                unit,
+                descriptors.isEmpty() ? List.of() : Collections.unmodifiableList(descriptors));
+    }
+
+    private static void collectMedia(
+            List<RawMaterial> materials,
+            Map<UUID, MediaDescriptor> media,
+            List<MediaDescriptor> out) {
+        for (RawMaterial m : materials) {
+            if (m.mediaAssetId() != null) {
+                out.add(media.get(m.mediaAssetId()));
+            }
+        }
+    }
+
+    private record UnitValidationKey(RawUnit unit, List<MediaDescriptor> mediaDescriptors) {}
 
     private record MaterialInfo(String materialType, Set<String> chatAnchors, boolean hasInserts) {}
 }

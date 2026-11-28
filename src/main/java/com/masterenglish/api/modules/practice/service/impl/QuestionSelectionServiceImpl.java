@@ -61,6 +61,10 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
     private final GrammarEvents grammarEvents;
     private final ObjectMapper objectMapper;
     private final SourceIntegrityValidator validator;
+    private final BoundedContentCache<String, List<SealRef>> refsCache =
+            new BoundedContentCache<>();
+    private final BoundedContentCache<String, List<RawOption>> optionsCache =
+            new BoundedContentCache<>();
 
     public QuestionSelectionServiceImpl(
             PracticeSetRepository practiceSets,
@@ -729,9 +733,13 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
     }
 
     private List<SealRef> parseRefs(String json) {
-        if (json == null || json.isBlank()) {
+        if (json == null || json.isBlank() || "[]".equals(json)) {
             return List.of();
         }
+        return refsCache.getOrCompute(json, this::readRefs);
+    }
+
+    private List<SealRef> readRefs(String json) {
         try {
             JsonNode arr = objectMapper.readTree(json);
             if (!arr.isArray()) {
@@ -745,16 +753,20 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                     out.add(new SealRef(key, anchor));
                 }
             }
-            return out;
+            return List.copyOf(out);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Malformed refs/evidence JSON", e);
         }
     }
 
     private List<RawOption> parseOptions(String json) {
-        if (json == null || json.isBlank()) {
+        if (json == null || json.isBlank() || "[]".equals(json)) {
             return List.of();
         }
+        return optionsCache.getOrCompute(json, this::readOptions);
+    }
+
+    private List<RawOption> readOptions(String json) {
         try {
             JsonNode arr = objectMapper.readTree(json);
             if (!arr.isArray()) {
@@ -770,7 +782,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                 n.hasNonNull("speaker") ? n.path("speaker").asText() : null,
                                 n.path("correct").asBoolean()));
             }
-            return out;
+            return List.copyOf(out);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Malformed options JSON", e);
         }

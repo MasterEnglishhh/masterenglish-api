@@ -186,6 +186,93 @@ class RepublishRegressionTests {
         assertThat(optionIds(item)).containsExactlyElementsOf(first);
     }
 
+    @Test
+    void fixedPracticeSetWarmStartReflectsRepublishAndArchive() throws Exception {
+        UUID q1 = UUID.randomUUID();
+        UUID q1OptA = UUID.randomUUID();
+        UUID q1OptB = UUID.randomUUID();
+        UUID q1OptC = UUID.randomUUID();
+        UUID q1OptD = UUID.randomUUID();
+        publishViaAuthoring(
+                q1,
+                "QUESTION",
+                part5Snapshot("P5 warm v1", q1OptA, q1OptB, q1OptC, q1OptD, q1OptA, "Why v1"));
+
+        UUID q2 = UUID.randomUUID();
+        UUID q2OptA = UUID.randomUUID();
+        UUID q2OptB = UUID.randomUUID();
+        UUID q2OptC = UUID.randomUUID();
+        UUID q2OptD = UUID.randomUUID();
+        publishViaAuthoring(
+                q2,
+                "QUESTION",
+                part5Snapshot("P5 warm q2", q2OptA, q2OptB, q2OptC, q2OptD, q2OptB, "Why q2"));
+
+        UUID setId = UUID.randomUUID();
+        String setSnapshot =
+                mapper.writeValueAsString(
+                        Map.of(
+                                "category",
+                                "TOEIC",
+                                "title",
+                                "Fixed Warm Cache Set",
+                                "selection_mode",
+                                "FIXED",
+                                "selection_config",
+                                Map.of(),
+                                "items",
+                                List.of(
+                                        Map.of("position", 1, "question_id", q1.toString()),
+                                        Map.of("position", 2, "question_id", q2.toString()))));
+        publishViaAuthoring(setId, "PRACTICE_SET", setSnapshot);
+
+        String setRequest =
+                "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\"" + setId + "\"}}";
+
+        // 1. Warm start sees v1 content.
+        mockMvc.perform(
+                        post("/api/v1/attempts")
+                                .with(user(UserPrincipal.create(learner)))
+                                .with(csrf())
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(setRequest))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.totalCount").value(2))
+                .andExpect(jsonPath("$.questions[0].prompt").value("P5 warm v1"))
+                .andExpect(jsonPath("$.questions[1].prompt").value("P5 warm q2"));
+
+        // 2. Republish q1 -> new start sees v2 prompt (never stale cached template/validation).
+        publishViaAuthoring(
+                q1,
+                "QUESTION",
+                part5Snapshot("P5 warm v2", q1OptA, q1OptB, q1OptC, q1OptD, q1OptB, "Why v2"));
+        mockMvc.perform(
+                        post("/api/v1/attempts")
+                                .with(user(UserPrincipal.create(learner)))
+                                .with(csrf())
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(setRequest))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.totalCount").value(2))
+                .andExpect(jsonPath("$.questions[0].prompt").value("P5 warm v2"));
+
+        // 3. Archive q2 -> new start sees q2 hidden and rejects FIXED set as insufficient.
+        authoring.archiveItem(q2, "retired for regression test", admin.getId());
+        mockMvc.perform(
+                        post("/api/v1/attempts")
+                                .with(user(UserPrincipal.create(learner)))
+                                .with(csrf())
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(setRequest))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_QUESTIONS"))
+                .andExpect(jsonPath("$.requestedCount").value(2))
+                .andExpect(jsonPath("$.availableCount").value(1));
+    }
+
     private UUID publishTopic() {
         UUID topic = UUID.randomUUID();
         String topicJson =
@@ -246,6 +333,43 @@ class RepublishRegressionTests {
         try {
             return mapper.writeValueAsString(
                     Map.of("schema_version", 1, "content_type", "QUESTION", "data", data));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private String part5Snapshot(
+            String prompt,
+            UUID optA,
+            UUID optB,
+            UUID optC,
+            UUID optD,
+            UUID correctId,
+            String explanation) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("category", "TOEIC");
+        data.put("part_number", 5);
+        data.put("question_type_code", "SINGLE_CHOICE");
+        data.put("practice_mode", "STANDARD");
+        data.put("difficulty", "MEDIUM");
+        data.put("question_kind", "STANDARD");
+        data.put("option_order", "FIXED");
+        data.put("prompt", prompt);
+        data.put("group", null);
+        data.put(
+                "options",
+                List.of(
+                        Map.of("id", optA.toString(), "position", 1, "body", "optA"),
+                        Map.of("id", optB.toString(), "position", 2, "body", "optB"),
+                        Map.of("id", optC.toString(), "position", 3, "body", "optC"),
+                        Map.of("id", optD.toString(), "position", 4, "body", "optD")));
+        data.put("answer_key", Map.of("correctOptionId", correctId.toString()));
+        data.put("explanation", explanation);
+        data.put("materials", List.of());
+        data.put("topic_ids", List.of());
+        data.put("word_sense_ids", List.of());
+        try {
+            return mapper.writeValueAsString(data);
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         }

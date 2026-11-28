@@ -131,7 +131,13 @@ public class AttemptServiceImpl implements AttemptService {
 
         for (int attempt = 0; ; attempt++) {
             try {
-                return tx.execute(status -> doStart(userId, requestId, requestHash, mode, request));
+                StartTxOutcome outcome =
+                        tx.execute(
+                                status -> doStart(userId, requestId, requestHash, mode, request));
+                if (outcome.createdResult() != null) {
+                    return outcome.createdResult();
+                }
+                return StartResult.of(mapActiveAttempt(outcome.replayRows()), false);
             } catch (StaleSealSelectionException ex) {
                 if (attempt >= MAX_STALE_SEAL_RETRIES) {
                     throw new BusinessException(
@@ -140,7 +146,9 @@ public class AttemptServiceImpl implements AttemptService {
                 }
             } catch (DataIntegrityViolationException ex) {
                 if (isAttemptsC2Violation(ex)) {
-                    return tx.execute(status -> replay(userId, requestId, requestHash));
+                    LoadedActiveAttempt loaded =
+                            tx.execute(status -> replay(userId, requestId, requestHash));
+                    return StartResult.of(mapActiveAttempt(loaded), false);
                 }
                 throw ex;
             }
@@ -499,7 +507,7 @@ public class AttemptServiceImpl implements AttemptService {
                                         ErrorCode.SERVICE_UNAVAILABLE, "Media is unavailable."));
     }
 
-    private StartResult doStart(
+    private StartTxOutcome doStart(
             UUID userId,
             UUID requestId,
             String requestHash,
@@ -509,7 +517,7 @@ public class AttemptServiceImpl implements AttemptService {
 
         Optional<ReplayRow> existing = attempts.findReplayRow(userId, requestId);
         if (existing.isPresent()) {
-            return replayExisting(userId, requestHash, existing.get());
+            return new StartTxOutcome(null, replayExisting(userId, requestHash, existing.get()));
         }
 
         rateLimiter.checkStart(userId);
@@ -575,10 +583,10 @@ public class AttemptServiceImpl implements AttemptService {
         attempts.insertEmptyAnswerSlots(attemptId, now);
         attempts.insertMediaRefs(attemptId, built.mediaAssetIds());
 
-        return StartResult.of(built.activeResponse(), true);
+        return new StartTxOutcome(StartResult.of(built.activeResponse(), true), null);
     }
 
-    private StartResult replay(UUID userId, UUID requestId, String requestHash) {
+    private LoadedActiveAttempt replay(UUID userId, UUID requestId, String requestHash) {
         ReplayRow row =
                 attempts.findReplayRow(userId, requestId)
                         .orElseThrow(
@@ -588,16 +596,16 @@ public class AttemptServiceImpl implements AttemptService {
         return replayExisting(userId, requestHash, row);
     }
 
-    private StartResult replayExisting(UUID userId, String requestHash, ReplayRow row) {
+    private LoadedActiveAttempt replayExisting(UUID userId, String requestHash, ReplayRow row) {
         if (!row.getRequestHash().equals(requestHash)) {
             throw new BusinessException(
                     ErrorCode.IDEMPOTENCY_CONFLICT,
                     "Idempotency-Key was already used with a different payload.");
         }
-        LoadedActiveAttempt loaded =
-                loadActiveAttemptRowsAutoSubmittingOverdue(row.getId(), userId);
-        return StartResult.of(mapActiveAttempt(loaded), false);
+        return loadActiveAttemptRowsAutoSubmittingOverdue(row.getId(), userId);
     }
+
+    private record StartTxOutcome(StartResult createdResult, LoadedActiveAttempt replayRows) {}
 
     private LoadedActiveAttempt loadActiveAttemptRowsAutoSubmittingOverdue(
             UUID attemptId, UUID userId) {

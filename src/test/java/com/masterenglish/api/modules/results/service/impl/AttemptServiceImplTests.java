@@ -12,6 +12,8 @@ import com.masterenglish.api.common.error.RateLimitExceededException;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.events.PracticeEvents;
+import com.masterenglish.api.modules.results.dto.request.SourceRequest;
+import com.masterenglish.api.modules.results.dto.request.StartAttemptRequest;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptResultResponse;
 import com.masterenglish.api.modules.results.repository.AttemptRepository;
@@ -20,6 +22,7 @@ import com.masterenglish.api.modules.results.repository.AttemptRepository.LockAt
 import com.masterenglish.api.modules.results.repository.AttemptRepository.PublicGroupRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.PublicOptionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.PublicQuestionRow;
+import com.masterenglish.api.modules.results.repository.AttemptRepository.ReplayRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultAnswerRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultGroupRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultHeaderRow;
@@ -27,6 +30,7 @@ import com.masterenglish.api.modules.results.repository.AttemptRepository.Result
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultQuestionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.SavedAnswerRow;
 import com.masterenglish.api.modules.results.service.LockedAttempt;
+import com.masterenglish.api.modules.results.service.StartResult;
 import com.masterenglish.api.modules.results.service.SubmitReason;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -467,6 +471,139 @@ class AttemptServiceImplTests {
         assertThat(txManager.committedCount).isEqualTo(2);
         verify(gradingEngine).grade(any(LockedAttempt.class), eq(SubmitReason.TIME_LIMIT), eq(NOW));
         assertThat(response.status()).isEqualTo("SUBMITTED");
+    }
+
+    @Test
+    void startReplayReleasesTransactionBeforeMapping() {
+        AttemptRepository attempts = mock(AttemptRepository.class);
+        AttemptGradingEngine gradingEngine = mock(AttemptGradingEngine.class);
+        TrackingTxManager txManager = new TrackingTxManager();
+        AttemptServiceImpl service = newService(attempts, gradingEngine, txManager);
+
+        UUID userId = UUID.randomUUID();
+        UUID setId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        UUID questionSnapId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        StartAttemptRequest request =
+                new StartAttemptRequest(
+                        new SourceRequest("PRACTICE_SET", setId, null, null), null, "PRACTICE");
+        String requestHash = RequestHasher.hash(request);
+
+        ReplayRow replayRow = mock(ReplayRow.class);
+        when(replayRow.getId()).thenReturn(attemptId);
+        when(replayRow.getRequestHash()).thenReturn(requestHash);
+
+        AttemptHeaderRow header = mock(AttemptHeaderRow.class);
+        when(header.getId()).thenReturn(attemptId);
+        when(header.getCategory()).thenReturn("TOEIC");
+        when(header.getSourceType()).thenReturn("PRACTICE_SET");
+        when(header.getSourceSetId()).thenReturn(setId);
+        when(header.getStatus()).thenReturn("IN_PROGRESS");
+        when(header.getAttemptMode()).thenReturn("PRACTICE");
+        when(header.getTotalCount()).thenReturn(1);
+        when(header.getStartedAt()).thenReturn(NOW);
+        when(header.getLastActiveAt()).thenReturn(NOW);
+        when(header.getTopicIds()).thenReturn(new UUID[0]);
+
+        PublicQuestionRow questionRow = mock(PublicQuestionRow.class);
+        when(questionRow.getId()).thenReturn(questionSnapId);
+        when(questionRow.getPosition()).thenReturn(1);
+        when(questionRow.getDisplayNumber()).thenReturn(1);
+        when(questionRow.getQuestionJson())
+                .thenAnswer(
+                        inv -> {
+                            assertThat(txManager.inTransaction.get()).isFalse();
+                            return "{\"question_kind\":\"STANDARD\",\"option_display\":\"TEXT\","
+                                    + "\"prompt\":\"Replayed prompt\",\"refs\":[],\"materials\":[]}";
+                        });
+
+        when(attempts.findReplayRow(userId, requestId)).thenReturn(Optional.of(replayRow));
+        when(attempts.findHeader(attemptId, userId)).thenReturn(Optional.of(header));
+        when(attempts.findPublicGroups(attemptId)).thenReturn(List.of());
+        when(attempts.findPublicQuestions(attemptId)).thenReturn(List.of(questionRow));
+        when(attempts.findPublicOptions(attemptId)).thenReturn(List.of());
+        when(attempts.findSavedAnswers(attemptId)).thenReturn(List.of());
+
+        StartResult result = service.start(userId, requestId.toString(), request);
+
+        assertThat(result.created()).isFalse();
+        assertThat(result.attempt().id()).isEqualTo(attemptId);
+        assertThat(result.attempt().questions().getFirst().prompt()).isEqualTo("Replayed prompt");
+        assertThat(txManager.committedCount).isEqualTo(1);
+        assertThat(txManager.inTransaction.get()).isFalse();
+    }
+
+    @Test
+    void startAttemptsC2ConflictReplayReleasesTransactionBeforeMapping() {
+        AttemptRepository attempts = mock(AttemptRepository.class);
+        AttemptGradingEngine gradingEngine = mock(AttemptGradingEngine.class);
+        TrackingTxManager txManager = new TrackingTxManager();
+        AttemptServiceImpl service = newService(attempts, gradingEngine, txManager);
+
+        UUID userId = UUID.randomUUID();
+        UUID setId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        UUID questionSnapId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        StartAttemptRequest request =
+                new StartAttemptRequest(
+                        new SourceRequest("PRACTICE_SET", setId, null, null), null, "PRACTICE");
+        String requestHash = RequestHasher.hash(request);
+
+        ReplayRow replayRow = mock(ReplayRow.class);
+        when(replayRow.getId()).thenReturn(attemptId);
+        when(replayRow.getRequestHash()).thenReturn(requestHash);
+
+        AttemptHeaderRow header = mock(AttemptHeaderRow.class);
+        when(header.getId()).thenReturn(attemptId);
+        when(header.getCategory()).thenReturn("TOEIC");
+        when(header.getSourceType()).thenReturn("PRACTICE_SET");
+        when(header.getSourceSetId()).thenReturn(setId);
+        when(header.getStatus()).thenReturn("IN_PROGRESS");
+        when(header.getAttemptMode()).thenReturn("PRACTICE");
+        when(header.getTotalCount()).thenReturn(1);
+        when(header.getStartedAt()).thenReturn(NOW);
+        when(header.getLastActiveAt()).thenReturn(NOW);
+        when(header.getTopicIds()).thenReturn(new UUID[0]);
+
+        PublicQuestionRow questionRow = mock(PublicQuestionRow.class);
+        when(questionRow.getId()).thenReturn(questionSnapId);
+        when(questionRow.getPosition()).thenReturn(1);
+        when(questionRow.getDisplayNumber()).thenReturn(1);
+        when(questionRow.getQuestionJson())
+                .thenAnswer(
+                        inv -> {
+                            assertThat(txManager.inTransaction.get()).isFalse();
+                            return "{\"question_kind\":\"STANDARD\",\"option_display\":\"TEXT\","
+                                    + "\"prompt\":\"Conflict replay\",\"refs\":[],\"materials\":[]}";
+                        });
+
+        var c2Violation =
+                new DataIntegrityViolationException(
+                        "unique violation",
+                        new ConstraintViolationException(
+                                "insert failed",
+                                new SQLException(
+                                        "duplicate key value violates unique constraint \"attempts_c2\""),
+                                "attempts_c2"));
+        when(attempts.findReplayRow(userId, requestId))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(replayRow));
+        when(attempts.lockOpenAttempts(userId)).thenThrow(c2Violation);
+        when(attempts.findHeader(attemptId, userId)).thenReturn(Optional.of(header));
+        when(attempts.findPublicGroups(attemptId)).thenReturn(List.of());
+        when(attempts.findPublicQuestions(attemptId)).thenReturn(List.of(questionRow));
+        when(attempts.findPublicOptions(attemptId)).thenReturn(List.of());
+        when(attempts.findSavedAnswers(attemptId)).thenReturn(List.of());
+
+        StartResult result = service.start(userId, requestId.toString(), request);
+
+        assertThat(result.created()).isFalse();
+        assertThat(result.attempt().id()).isEqualTo(attemptId);
+        assertThat(result.attempt().questions().getFirst().prompt()).isEqualTo("Conflict replay");
+        assertThat(txManager.committedCount).isEqualTo(1);
+        assertThat(txManager.inTransaction.get()).isFalse();
     }
 
     private static AttemptServiceImpl newService(
