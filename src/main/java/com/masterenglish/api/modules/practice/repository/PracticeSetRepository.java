@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -32,6 +33,10 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
         Integer getQuestionCount();
 
         int getGroupCount();
+    }
+
+    interface CatalogPageRow extends CatalogSummaryRow {
+        long getTotalCount();
     }
 
     interface CatalogDetailRow extends CatalogSummaryRow {
@@ -83,23 +88,26 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                            ps.selection_mode AS selectionMode, ps.time_limit_seconds AS timeLimitSeconds,
                            CASE WHEN ps.selection_mode = 'FIXED' THEN COALESCE(c.question_count, 0)
                                 ELSE (ps.selection_config->>'questionCount')::int END AS questionCount,
-                           COALESCE(c.group_count, 0) AS groupCount
+                           COALESCE(c.group_count, 0) AS groupCount,
+                           count(*) OVER() AS totalCount
                     FROM practice_sets ps
                     JOIN catalog_visible_items ci
                         ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
                     LEFT JOIN LATERAL (
                         SELECT count(DISTINCT si.group_id) AS group_count,
-                               count(q.id) AS question_count,
+                               count(COALESCE(qs.id, qg.id)) AS question_count,
                                bool_and(vq.id IS NOT NULL
-                                        AND q.category = ps.category
+                                        AND COALESCE(qs.category, qg.category) = ps.category
                                         AND (si.group_id IS NULL OR (vg.id IS NOT NULL AND g.category = 'TOEIC'))) AS all_visible
                         FROM set_items si
                         LEFT JOIN question_groups g ON g.id = si.group_id
                         LEFT JOIN catalog_visible_items vg
                             ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
-                        LEFT JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
+                        LEFT JOIN questions qs ON qs.id = si.question_id
+                        LEFT JOIN questions qg ON qg.group_id = si.group_id
                         LEFT JOIN catalog_visible_items vq
-                            ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                            ON vq.id = COALESCE(qs.id, qg.id)
+                            AND vq.published_revision_id = COALESCE(qs.published_revision_id, qg.published_revision_id)
                         WHERE si.set_id = ps.id
                     ) c ON TRUE
                     WHERE (CAST(:category AS varchar) IS NULL OR ps.category = CAST(:category AS varchar))
@@ -110,42 +118,107 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                       AND (CAST(:pattern AS varchar) IS NULL OR ps.title ILIKE CAST(:pattern AS varchar) ESCAPE '\\')
                       AND (ps.selection_mode = 'DYNAMIC' OR COALESCE(c.all_visible, false))
                     ORDER BY ps.title, ps.id
+                    LIMIT CAST(:limit AS integer) OFFSET :offset
                     """,
-            countQuery =
+            nativeQuery = true)
+    List<CatalogPageRow> findCatalogRows(
+            @Param("category") String category,
+            @Param("partMode") String partMode,
+            @Param("partNumber") Integer partNumber,
+            @Param("difficulty") String difficulty,
+            @Param("pattern") String pattern,
+            @Param("limit") Integer limit,
+            @Param("offset") long offset);
+
+    @Query(
+            value =
                     """
                     SELECT count(*)
                     FROM practice_sets ps
                     JOIN catalog_visible_items ci
                         ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
-                    LEFT JOIN LATERAL (
-                        SELECT bool_and(vq.id IS NOT NULL
-                                        AND q.category = ps.category
-                                        AND (si.group_id IS NULL OR (vg.id IS NOT NULL AND g.category = 'TOEIC'))) AS all_visible
-                        FROM set_items si
-                        LEFT JOIN question_groups g ON g.id = si.group_id
-                        LEFT JOIN catalog_visible_items vg
-                            ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
-                        LEFT JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
-                        LEFT JOIN catalog_visible_items vq
-                            ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
-                        WHERE si.set_id = ps.id
-                    ) c ON TRUE
                     WHERE (CAST(:category AS varchar) IS NULL OR ps.category = CAST(:category AS varchar))
                       AND (CAST(:partMode AS varchar) = 'ANY'
                            OR (CAST(:partMode AS varchar) = 'MULTI' AND ps.part_number IS NULL)
                            OR (CAST(:partMode AS varchar) = 'EXACT' AND ps.part_number = :partNumber))
                       AND (CAST(:difficulty AS varchar) IS NULL OR ps.difficulty = CAST(:difficulty AS varchar))
                       AND (CAST(:pattern AS varchar) IS NULL OR ps.title ILIKE CAST(:pattern AS varchar) ESCAPE '\\')
-                      AND (ps.selection_mode = 'DYNAMIC' OR COALESCE(c.all_visible, false))
+                      AND (
+                          ps.selection_mode = 'DYNAMIC'
+                          OR (
+                              EXISTS (SELECT 1 FROM set_items si WHERE si.set_id = ps.id)
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM set_items si
+                                  WHERE si.set_id = ps.id
+                                    AND si.question_id IS NOT NULL
+                                    AND NOT EXISTS (
+                                        SELECT 1
+                                        FROM questions q
+                                        JOIN catalog_visible_items vq
+                                            ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                                        WHERE q.id = si.question_id AND q.category = ps.category
+                                    )
+                              )
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM set_items si
+                                  WHERE si.set_id = ps.id
+                                    AND si.group_id IS NOT NULL
+                                    AND (
+                                        NOT EXISTS (
+                                            SELECT 1
+                                            FROM question_groups g
+                                            JOIN catalog_visible_items vg
+                                                ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
+                                            WHERE g.id = si.group_id AND g.category = 'TOEIC'
+                                        )
+                                        OR NOT EXISTS (
+                                            SELECT 1 FROM questions q WHERE q.group_id = si.group_id
+                                        )
+                                        OR EXISTS (
+                                            SELECT 1
+                                            FROM questions q
+                                            LEFT JOIN catalog_visible_items vq
+                                                ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                                            WHERE q.group_id = si.group_id
+                                              AND (vq.id IS NULL OR q.category <> ps.category)
+                                        )
+                                    )
+                              )
+                          )
+                      )
                     """,
             nativeQuery = true)
-    Page<CatalogSummaryRow> findCatalogPage(
+    long countCatalog(
             @Param("category") String category,
             @Param("partMode") String partMode,
             @Param("partNumber") Integer partNumber,
             @Param("difficulty") String difficulty,
-            @Param("pattern") String pattern,
-            Pageable pageable);
+            @Param("pattern") String pattern);
+
+    default Page<CatalogSummaryRow> findCatalogPage(
+            String category,
+            String partMode,
+            Integer partNumber,
+            String difficulty,
+            String pattern,
+            Pageable pageable) {
+        Integer limit = pageable.isPaged() ? pageable.getPageSize() : null;
+        long offset = pageable.isPaged() ? pageable.getOffset() : 0L;
+        List<CatalogPageRow> rows =
+                findCatalogRows(category, partMode, partNumber, difficulty, pattern, limit, offset);
+        long total;
+        if (rows.isEmpty()) {
+            total =
+                    pageable.isPaged() && pageable.getPageNumber() > 0
+                            ? countCatalog(category, partMode, partNumber, difficulty, pattern)
+                            : 0L;
+        } else {
+            total = rows.get(0).getTotalCount();
+        }
+        return new PageImpl<>(List.copyOf(rows), pageable, total);
+    }
 
     // Keep all_visible group/question rule in sync with QuestionRepository.findToeicUnits.
     @Query(
@@ -164,17 +237,19 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                         ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
                     LEFT JOIN LATERAL (
                         SELECT count(DISTINCT si.group_id) AS group_count,
-                               count(q.id) AS question_count,
+                               count(COALESCE(qs.id, qg.id)) AS question_count,
                                bool_and(vq.id IS NOT NULL
-                                        AND q.category = ps.category
+                                        AND COALESCE(qs.category, qg.category) = ps.category
                                         AND (si.group_id IS NULL OR (vg.id IS NOT NULL AND g.category = 'TOEIC'))) AS all_visible
                         FROM set_items si
                         LEFT JOIN question_groups g ON g.id = si.group_id
                         LEFT JOIN catalog_visible_items vg
                             ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
-                        LEFT JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
+                        LEFT JOIN questions qs ON qs.id = si.question_id
+                        LEFT JOIN questions qg ON qg.group_id = si.group_id
                         LEFT JOIN catalog_visible_items vq
-                            ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
+                            ON vq.id = COALESCE(qs.id, qg.id)
+                            AND vq.published_revision_id = COALESCE(qs.published_revision_id, qg.published_revision_id)
                         WHERE si.set_id = ps.id
                     ) c ON TRUE
                     WHERE ps.id = :setId

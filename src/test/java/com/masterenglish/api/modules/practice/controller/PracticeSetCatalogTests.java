@@ -16,8 +16,12 @@ import com.masterenglish.api.modules.identity.entity.Role;
 import com.masterenglish.api.modules.identity.entity.User;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import jakarta.persistence.EntityManager;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -93,6 +97,194 @@ class PracticeSetCatalogTests {
 
         assertThat(findById(items, S02)).isNotNull();
         assertThat(findById(items, S03)).isNotNull();
+
+        int totalItems = root.path("totalItems").asInt();
+        assertThat(totalItems).isEqualTo(items.size());
+        assertThat(root.path("page").asInt()).isEqualTo(0);
+        assertThat(root.path("size").asInt()).isEqualTo(20);
+        assertThat(root.path("totalPages").asInt()).isEqualTo(1);
+        assertThat(root.path("hasNext").asBoolean()).isFalse();
+    }
+
+    @Test
+    void paginationAndEmptyPageEdgeCases() throws Exception {
+        String fullBody =
+                mockMvc.perform(
+                                get("/api/v1/practice-sets")
+                                        .param("page", "0")
+                                        .param("size", "100")
+                                        .with(user(learner)))
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        JsonNode fullRoot = objectMapper.readTree(fullBody);
+        long expectedTotal = fullRoot.path("totalItems").asLong();
+        assertThat(expectedTotal).isGreaterThanOrEqualTo(3);
+
+        List<String> expectedIds = new ArrayList<>();
+        for (JsonNode item : fullRoot.path("items")) {
+            expectedIds.add(item.path("id").asText());
+        }
+        assertThat(expectedIds).hasSize((int) expectedTotal);
+
+        // Multi-page traversal with size=2 preserves order, totalItems, totalPages, and hasNext
+        int pageSize = 2;
+        int expectedMultiPages = (int) Math.ceil((double) expectedTotal / pageSize);
+        List<String> pagedIds = new ArrayList<>();
+        for (int page = 0; page < expectedMultiPages; page++) {
+            String pageBody =
+                    mockMvc.perform(
+                                    get("/api/v1/practice-sets")
+                                            .param("page", Integer.toString(page))
+                                            .param("size", Integer.toString(pageSize))
+                                            .with(user(learner)))
+                            .andExpect(status().isOk())
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+            JsonNode pageRoot = objectMapper.readTree(pageBody);
+            assertThat(pageRoot.path("page").asInt()).isEqualTo(page);
+            assertThat(pageRoot.path("size").asInt()).isEqualTo(pageSize);
+            assertThat(pageRoot.path("totalItems").asLong()).isEqualTo(expectedTotal);
+            assertThat(pageRoot.path("totalPages").asInt()).isEqualTo(expectedMultiPages);
+            assertThat(pageRoot.path("hasNext").asBoolean())
+                    .isEqualTo(page < expectedMultiPages - 1);
+            for (JsonNode item : pageRoot.path("items")) {
+                pagedIds.add(item.path("id").asText());
+            }
+        }
+        assertThat(pagedIds).containsExactlyElementsOf(expectedIds);
+
+        // Out-of-bounds empty page (page=99) still reports actual totalItems and totalPages
+        int expectedDefaultPages = (int) Math.ceil((double) expectedTotal / 20);
+        mockMvc.perform(get("/api/v1/practice-sets").param("page", "99").with(user(learner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.page").value(99))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.totalItems").value(expectedTotal))
+                .andExpect(jsonPath("$.totalPages").value(expectedDefaultPages))
+                .andExpect(jsonPath("$.hasNext").value(false));
+
+        // Filtered out-of-bounds page (page=99) reports matching filter total
+        mockMvc.perform(
+                        get("/api/v1/practice-sets")
+                                .param("category", "TOEIC")
+                                .param("partNumber", "0")
+                                .param("page", "99")
+                                .with(user(learner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.page").value(99))
+                .andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.totalPages").value(1))
+                .andExpect(jsonPath("$.hasNext").value(false));
+
+        // Non-matching filter returns 0 totalItems / 0 totalPages on both page=0 and page=99
+        for (int emptyPage : List.of(0, 99)) {
+            mockMvc.perform(
+                            get("/api/v1/practice-sets")
+                                    .param("q", "no-matching-practice-set-xyz")
+                                    .param("page", Integer.toString(emptyPage))
+                                    .with(user(learner)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items").isEmpty())
+                    .andExpect(jsonPath("$.page").value(emptyPage))
+                    .andExpect(jsonPath("$.totalItems").value(0))
+                    .andExpect(jsonPath("$.totalPages").value(0))
+                    .andExpect(jsonPath("$.hasNext").value(false));
+        }
+    }
+
+    @Test
+    void emptyFixedSetIsHiddenAndCatalogUsesSingleQueryOnNormalPages() throws Exception {
+        UUID emptyFixedSetId = UUID.randomUUID();
+        UUID emptyFixedRevId = UUID.randomUUID();
+        jdbc.update(
+                "INSERT INTO content_items (id, content_type, created_by) VALUES (?, 'PRACTICE_SET', ?)",
+                emptyFixedSetId,
+                SEED_USER);
+        jdbc.update(
+                "INSERT INTO content_revisions (id, content_item_id, version_no, schema_version, snapshot, status, created_by, reviewed_by, reviewed_at)"
+                        + " VALUES (?, ?, 1, 1, '{}'::jsonb, 'APPROVED', ?, ?, CURRENT_TIMESTAMP)",
+                emptyFixedRevId,
+                emptyFixedSetId,
+                SEED_USER,
+                SEED_USER);
+        jdbc.update(
+                "UPDATE content_revisions SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP WHERE id = ?",
+                emptyFixedRevId);
+        jdbc.update(
+                "UPDATE content_items SET published_revision_id = ? WHERE id = ?",
+                emptyFixedRevId,
+                emptyFixedSetId);
+        jdbc.update(
+                "INSERT INTO practice_sets (id, published_revision_id, category, title, selection_mode, selection_config)"
+                        + " VALUES (?, ?, 'TOEIC', 'Empty Fixed Set Should Stay Hidden', 'FIXED', '{}'::jsonb)",
+                emptyFixedSetId,
+                emptyFixedRevId);
+
+        Statistics stats =
+                entityManager
+                        .getEntityManagerFactory()
+                        .unwrap(SessionFactory.class)
+                        .getStatistics();
+        boolean prevEnabled = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            String baselineBody =
+                    mockMvc.perform(
+                                    get("/api/v1/practice-sets")
+                                            .param("q", "Empty Fixed Set Should Stay Hidden")
+                                            .with(user(learner)))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.items").isEmpty())
+                            .andExpect(jsonPath("$.totalItems").value(0))
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+            assertThat(objectMapper.readTree(baselineBody).path("items")).isEmpty();
+
+            mockMvc.perform(
+                            get("/api/v1/practice-sets")
+                                    .param("q", "Empty Fixed Set Should Stay Hidden")
+                                    .param("page", "99")
+                                    .with(user(learner)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items").isEmpty())
+                    .andExpect(jsonPath("$.totalItems").value(0));
+
+            stats.clear();
+            mockMvc.perform(
+                            get("/api/v1/practice-sets")
+                                    .param("page", "0")
+                                    .param("size", "2")
+                                    .with(user(learner)))
+                    .andExpect(status().isOk());
+            assertThat(stats.getPrepareStatementCount()).isEqualTo(1L);
+
+            stats.clear();
+            mockMvc.perform(
+                            get("/api/v1/practice-sets")
+                                    .param("q", "no-matching-practice-set-xyz")
+                                    .param("page", "0")
+                                    .with(user(learner)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalItems").value(0));
+            assertThat(stats.getPrepareStatementCount()).isEqualTo(1L);
+
+            stats.clear();
+            mockMvc.perform(get("/api/v1/practice-sets").param("page", "99").with(user(learner)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items").isEmpty());
+            assertThat(stats.getPrepareStatementCount()).isEqualTo(2L);
+        } finally {
+            stats.setStatisticsEnabled(prevEnabled);
+            jdbc.update(
+                    "UPDATE content_items SET is_archived = TRUE, archived_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    emptyFixedSetId);
+        }
     }
 
     @Test

@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,15 +51,21 @@ public class PracticeCatalogServiceImpl implements PracticeCatalogService {
         }
 
         String pattern = toSearchPattern(query.q());
-        return PageResponse.from(
+        Page<CatalogSummaryRow> page =
                 practiceSets.findCatalogPage(
                         query.category(),
                         partMode,
                         partNumber,
                         query.difficulty(),
                         pattern,
-                        pageable),
-                PracticeCatalogServiceImpl::toSummary);
+                        pageable);
+        return new PageResponse<>(
+                page.getContent().stream().map(PracticeCatalogServiceImpl::toSummary).toList(),
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages(),
+                page.hasNext());
     }
 
     @Override
