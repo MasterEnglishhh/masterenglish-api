@@ -67,7 +67,8 @@ class AttemptRateLimiterTests {
         AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-11-28T00:00:00Z"));
         AttemptRateLimitStore failingStore =
                 (scope, userId, instant, window, limit) -> {
-                    throw new IllegalStateException("Redis down");
+                    throw new AttemptRateLimitStore.UnavailableException(
+                            "Redis down", new RuntimeException("connection refused"));
                 };
         AttemptRateLimiter limiter =
                 new AttemptRateLimiter(
@@ -85,6 +86,28 @@ class AttemptRateLimiterTests {
         limiter.checkSaveAnswer(userId);
         assertThatThrownBy(() -> limiter.checkSaveAnswer(userId))
                 .isInstanceOf(RateLimitExceededException.class);
+    }
+
+    @Test
+    void doesNotSwallowUnexpectedProgrammingErrorsFromDistributedStore() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-11-28T00:00:00Z"));
+        AttemptRateLimitStore buggyStore =
+                (scope, userId, instant, window, limit) -> {
+                    throw new IllegalArgumentException("bug in caller");
+                };
+        AttemptRateLimiter limiter =
+                new AttemptRateLimiter(
+                        fixedMutableClock(now),
+                        buggyStore,
+                        20,
+                        60,
+                        30,
+                        2,
+                        Duration.ofSeconds(60),
+                        Duration.ofHours(1));
+
+        assertThatThrownBy(() -> limiter.checkSaveAnswer(UUID.randomUUID()))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static Clock fixedMutableClock(AtomicReference<Instant> now) {

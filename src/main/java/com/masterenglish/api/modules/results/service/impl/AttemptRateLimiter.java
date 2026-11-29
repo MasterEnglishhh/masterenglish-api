@@ -218,13 +218,13 @@ final class AttemptRateLimiter {
                 throw new RateLimitExceededException(retryAfter, message);
             }
             return true;
-        } catch (RateLimitExceededException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
+        } catch (AttemptRateLimitStore.UnavailableException ex) {
             log.warn(
                     "Distributed attempt rate limit unavailable for scope {} ({}); using local fallback",
                     scope,
-                    ex.getClass().getSimpleName());
+                    ex.getCause() != null
+                            ? ex.getCause().getClass().getSimpleName()
+                            : ex.getClass().getSimpleName());
             return false;
         }
     }

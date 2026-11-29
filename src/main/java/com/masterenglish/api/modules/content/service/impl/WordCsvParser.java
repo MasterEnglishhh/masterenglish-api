@@ -75,8 +75,7 @@ public class WordCsvParser {
             CharBuffer decoded = decoder.decode(ByteBuffer.wrap(csvBytes));
             text = decoded.toString();
         } catch (CharacterCodingException e) {
-            throw new BusinessException(
-                    ErrorCode.VALIDATION_ERROR, "CSV file is not valid UTF-8: " + e.getMessage());
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "CSV file is not valid UTF-8.");
         }
         if (text.startsWith("\uFEFF")) {
             text = text.substring(1);

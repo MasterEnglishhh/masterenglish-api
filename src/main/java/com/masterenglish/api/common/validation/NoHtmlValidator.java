@@ -9,7 +9,7 @@ public class NoHtmlValidator implements ConstraintValidator<NoHtml, CharSequence
 
     private static final Pattern HTML_TAG_OR_COMMENT =
             Pattern.compile(
-                    "</?[a-zA-Z][a-zA-Z0-9-]*(?:\\s[^>]*|/)?>|<!--|<!doctype",
+                    "</?[a-zA-Z][a-zA-Z0-9-]*(?:[\\s/][^>]*)?>|<!--|<!doctype",
                     Pattern.CASE_INSENSITIVE);
     private static final Pattern CONTROL_CHARS =
             Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]");

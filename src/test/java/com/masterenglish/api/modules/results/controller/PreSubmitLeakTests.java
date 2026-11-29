@@ -266,4 +266,61 @@ class PreSubmitLeakTests {
                 .doesNotContain("private_snapshot")
                 .doesNotContain("answer_key_snapshot");
     }
+
+    @Test
+    void activeAttemptBlocksAfterSubmitMediaUntilSubmitted() throws Exception {
+        String startJson =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learner))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                        + S01
+                                                        + "\"}}"))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        String attemptId = mapper.readTree(startJson).path("id").asText();
+
+        UUID privateMediaId = UUID.randomUUID();
+        jdbc.update(
+                """
+                INSERT INTO media_assets (
+                    id, media_type, purpose, bucket, object_key, original_filename,
+                    mime_type, file_size_bytes, width, height, checksum_sha256,
+                    uploaded_by, status)
+                VALUES (
+                    ?::uuid, 'IMAGE', 'CONTENT', 'test-bucket', ?, 'private-after-submit.png',
+                    'image/png', 1024, 100, 100, ?, ?::uuid, 'READY')
+                """,
+                privateMediaId.toString(),
+                "content/" + privateMediaId + ".png",
+                "a".repeat(64),
+                learner.getId().toString());
+        jdbc.update(
+                "INSERT INTO attempt_media_refs (attempt_id, media_asset_id)"
+                        + " VALUES (?::uuid, ?::uuid)",
+                attemptId,
+                privateMediaId.toString());
+
+        mockMvc.perform(
+                        get("/api/v1/attempts/{id}/media/{mediaId}", attemptId, privateMediaId)
+                                .with(user(learner)))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(
+                        post("/api/v1/attempts/{id}/submit", attemptId)
+                                .with(user(learner))
+                                .with(csrf()))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(
+                        get("/api/v1/attempts/{id}/media/{mediaId}", attemptId, privateMediaId)
+                                .with(user(learner)))
+                .andExpect(status().isServiceUnavailable());
+    }
 }

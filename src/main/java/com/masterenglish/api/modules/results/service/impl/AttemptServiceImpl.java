@@ -544,7 +544,7 @@ public class AttemptServiceImpl implements AttemptService {
         if (!attempts.existsByIdAndUserId(attemptId, userId)) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Attempt not found.");
         }
-        if (!attempts.hasMediaRef(attemptId, mediaAssetId)) {
+        if (!attempts.hasAccessibleMediaRef(attemptId, userId, mediaAssetId)) {
             throw new BusinessException(
                     ErrorCode.RESOURCE_NOT_FOUND, "Media not found in this attempt.");
         }

@@ -81,10 +81,11 @@ public class JsonRequestSizeFilter extends OncePerRequestFilter {
     }
 
     private static int maxBytesForRequest(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        if (uri == null) {
+        String rawUri = request.getRequestURI();
+        if (rawUri == null) {
             return MAX_JSON_BYTES;
         }
+        String uri = rawUri.replaceAll("/{2,}", "/");
         if (uri.startsWith("/api/v1/auth/")) {
             return AUTH_MAX_JSON_BYTES;
         }

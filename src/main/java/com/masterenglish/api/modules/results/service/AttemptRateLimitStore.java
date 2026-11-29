@@ -15,4 +15,13 @@ public interface AttemptRateLimitStore {
      * @return retry-after seconds (&gt; 0) if throttled, or {@code 0} when permitted.
      */
     long checkAndRecord(String scope, UUID userId, Instant now, Duration window, int limit);
+
+    /**
+     * Signals transient distributed rate-limiter backend failure so callers can fall back cleanly.
+     */
+    class UnavailableException extends RuntimeException {
+        public UnavailableException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
 }
