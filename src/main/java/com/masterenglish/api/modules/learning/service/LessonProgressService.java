@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.learning.service;
 
 import com.masterenglish.api.common.events.LearningEvents.LessonProgressSummaryView;
 import com.masterenglish.api.modules.learning.dto.response.LessonProgressResponse;
+import com.masterenglish.api.modules.learning.dto.response.TopicProgressResponse;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
@@ -20,4 +21,7 @@ public interface LessonProgressService {
     LessonProgressSummaryView getSummary(UUID userId);
 
     Set<LocalDate> findActivityLocalDays(UUID userId, String timezone);
+
+    /** Completed and total visible lessons per visible topic, with the update flag. */
+    List<TopicProgressResponse> getTopicProgress(UUID userId);
 }
