@@ -36,6 +36,7 @@ import com.masterenglish.api.modules.results.repository.AttemptRepository.Result
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultOptionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultQuestionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.SavedAnswerRow;
+import com.masterenglish.api.modules.results.service.AttemptRateLimitStore;
 import com.masterenglish.api.modules.results.service.AttemptService;
 import com.masterenglish.api.modules.results.service.GradingOutcome;
 import com.masterenglish.api.modules.results.service.LockedAttempt;
@@ -58,6 +59,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -108,6 +111,51 @@ public class AttemptServiceImpl implements AttemptService {
             PlatformTransactionManager transactionManager,
             JsonMapper jsonMapper,
             Clock clock) {
+        this(
+                identityEvents,
+                practiceEvents,
+                contentEvents,
+                attempts,
+                gradingEngine,
+                transactionManager,
+                jsonMapper,
+                clock,
+                (AttemptRateLimitStore) null);
+    }
+
+    @Autowired
+    public AttemptServiceImpl(
+            IdentityEvents identityEvents,
+            PracticeEvents practiceEvents,
+            ContentEvents contentEvents,
+            AttemptRepository attempts,
+            AttemptGradingEngine gradingEngine,
+            PlatformTransactionManager transactionManager,
+            JsonMapper jsonMapper,
+            Clock clock,
+            ObjectProvider<AttemptRateLimitStore> attemptRateLimitStore) {
+        this(
+                identityEvents,
+                practiceEvents,
+                contentEvents,
+                attempts,
+                gradingEngine,
+                transactionManager,
+                jsonMapper,
+                clock,
+                attemptRateLimitStore != null ? attemptRateLimitStore.getIfAvailable() : null);
+    }
+
+    private AttemptServiceImpl(
+            IdentityEvents identityEvents,
+            PracticeEvents practiceEvents,
+            ContentEvents contentEvents,
+            AttemptRepository attempts,
+            AttemptGradingEngine gradingEngine,
+            PlatformTransactionManager transactionManager,
+            JsonMapper jsonMapper,
+            Clock clock,
+            AttemptRateLimitStore attemptRateLimitStore) {
         this.identityEvents = identityEvents;
         this.practiceEvents = practiceEvents;
         this.contentEvents = contentEvents;
@@ -118,7 +166,7 @@ public class AttemptServiceImpl implements AttemptService {
         this.readOnlyTx.setReadOnly(true);
         this.jsonMapper = jsonMapper;
         this.clock = clock;
-        this.rateLimiter = new AttemptRateLimiter(clock);
+        this.rateLimiter = new AttemptRateLimiter(clock, attemptRateLimitStore);
     }
 
     @Override
@@ -261,6 +309,7 @@ public class AttemptServiceImpl implements AttemptService {
         if (request == null || request.expectedVersion() == null || request.expectedVersion() < 0) {
             throw validation("expectedVersion must be a non-negative integer.");
         }
+        rateLimiter.checkSaveAnswer(userId);
         SaveAnswerOutcome outcome =
                 tx.execute(
                         status -> doSaveAnswer(userId, attemptId, snapshotId, requestId, request));

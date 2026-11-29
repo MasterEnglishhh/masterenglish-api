@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.content.service.impl;
 
 import com.masterenglish.api.common.events.ContentEvents.AudioUrlRequested;
+import com.masterenglish.api.common.events.ContentEvents.AudioUrlsRequested;
 import com.masterenglish.api.common.events.ContentEvents.ContentItemActiveRequested;
 import com.masterenglish.api.common.events.ContentEvents.ManifestValidationRequested;
 import com.masterenglish.api.common.events.ContentEvents.MediaDescriptionRequested;
@@ -9,7 +10,9 @@ import com.masterenglish.api.common.events.ContentEvents.PronunciationImportRequ
 import com.masterenglish.api.common.events.ContentEvents.PublishedRevisionRequested;
 import com.masterenglish.api.common.events.ContentEvents.SeedPublicationRequested;
 import com.masterenglish.api.common.events.ContentEvents.SenseAudioUrlRequested;
+import com.masterenglish.api.common.events.ContentEvents.SenseAudioUrlsRequested;
 import com.masterenglish.api.common.events.ContentEvents.SnapshotRequested;
+import com.masterenglish.api.common.events.ContentEvents.SnapshotsRequested;
 import com.masterenglish.api.common.events.ContentEvents.SourceCreationRequested;
 import com.masterenglish.api.common.events.ContentEvents.SourceExistsRequested;
 import com.masterenglish.api.modules.content.service.ContentAuthoringService;
@@ -54,8 +57,18 @@ class ContentEventHandler {
     }
 
     @EventListener
+    void on(SnapshotsRequested event) {
+        event.reply().complete(queries.snapshots(event.revisionItems(), event.type()));
+    }
+
+    @EventListener
     void on(AudioUrlRequested event) {
         event.reply().complete(pronunciation.audioUrl(event.wordId(), event.revisionId()));
+    }
+
+    @EventListener
+    void on(AudioUrlsRequested event) {
+        event.reply().complete(pronunciation.audioUrls(event.wordRevisions()));
     }
 
     @EventListener
@@ -74,6 +87,11 @@ class ContentEventHandler {
                 .complete(
                         pronunciation.audioUrl(
                                 event.wordId(), event.revisionId(), event.senseId()));
+    }
+
+    @EventListener
+    void on(SenseAudioUrlsRequested event) {
+        event.reply().complete(pronunciation.senseAudioUrls(event.targets()));
     }
 
     @EventListener

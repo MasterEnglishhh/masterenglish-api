@@ -1,5 +1,8 @@
 package com.masterenglish.api.modules.content.repository.fragment;
 
+import com.masterenglish.api.modules.content.repository.ContentRevisionRepository.RevisionSnapshotRow;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Query;
@@ -28,6 +31,22 @@ public interface PublishedContentOperations {
             @Param("itemId") UUID itemId,
             @Param("revisionId") UUID revisionId,
             @Param("type") String type);
+
+    @Query(
+            value =
+                    """
+                    SELECT r.id AS "revisionId", i.id AS "itemId", cast(r.snapshot AS text) AS snapshot
+                    FROM content_revisions r
+                    JOIN content_items i ON i.id = r.content_item_id
+                    WHERE r.id IN (:revisionIds)
+                      AND i.content_type = :type
+                      AND r.status = 'PUBLISHED'
+                      AND NOT i.is_archived
+                      AND i.access_revoked_at IS NULL
+                    """,
+            nativeQuery = true)
+    List<RevisionSnapshotRow> findPublishedSnapshots(
+            @Param("revisionIds") Collection<UUID> revisionIds, @Param("type") String type);
 
     @Query(value = VISIBLE_SNAPSHOT + " FOR SHARE OF i, r", nativeQuery = true)
     Optional<String> findPublishedSnapshotForShare(

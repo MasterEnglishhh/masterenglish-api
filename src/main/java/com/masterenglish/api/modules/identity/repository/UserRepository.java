@@ -72,8 +72,8 @@ public interface UserRepository
                     SELECT 1 FROM UserRole ur2
                     WHERE ur2.user = u AND ur2.role.code = :roleCode
               ))
-              AND (:searchPattern IS NULL OR LOWER(u.email) LIKE :searchPattern
-                   OR LOWER(CONCAT(COALESCE(u.lastName, ''), ' ', COALESCE(u.firstName, ''))) LIKE :searchPattern)
+              AND (:searchPattern IS NULL OR LOWER(u.email) LIKE :searchPattern ESCAPE '\\'
+                   OR LOWER(CONCAT(COALESCE(u.lastName, ''), ' ', COALESCE(u.firstName, ''))) LIKE :searchPattern ESCAPE '\\')
             """,
             countQuery =
                     """
@@ -83,14 +83,16 @@ public interface UserRepository
                     SELECT 1 FROM UserRole ur2
                     WHERE ur2.user = u AND ur2.role.code = :roleCode
               ))
-              AND (:searchPattern IS NULL OR LOWER(u.email) LIKE :searchPattern
-                   OR LOWER(CONCAT(COALESCE(u.lastName, ''), ' ', COALESCE(u.firstName, ''))) LIKE :searchPattern)
+              AND (:searchPattern IS NULL OR LOWER(u.email) LIKE :searchPattern ESCAPE '\\'
+                   OR LOWER(CONCAT(COALESCE(u.lastName, ''), ' ', COALESCE(u.firstName, ''))) LIKE :searchPattern ESCAPE '\\')
             """)
     org.springframework.data.domain.Page<User> findAdminUsers(
             @Param("searchPattern") String searchPattern,
             @Param("roleCode") com.masterenglish.api.common.security.RoleCode roleCode,
             @Param("status") com.masterenglish.api.modules.identity.entity.UserStatus status,
             org.springframework.data.domain.Pageable pageable);
+
+    long countByStatus(UserStatus status);
 
     record PendingUser(UUID id, String email, String status, Instant createdAt) {}
 

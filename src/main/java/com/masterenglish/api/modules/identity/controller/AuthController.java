@@ -40,7 +40,7 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<UserProfileResponse> login(
             @Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
-        String clientIp = extractClientIp(httpRequest);
+        String clientIp = httpRequest.getRemoteAddr();
         String userAgent = httpRequest.getHeader(HttpHeaders.USER_AGENT);
 
         LoginResult result =
@@ -110,15 +110,5 @@ public class AuthController {
                 .header(HttpHeaders.SET_COOKIE, clearAccessCookie.toString())
                 .header(HttpHeaders.SET_COOKIE, clearRefreshCookie.toString())
                 .build();
-    }
-
-    private String extractClientIp(HttpServletRequest request) {
-        String xForwardedFor = request.getHeader("X-Forwarded-For");
-        if (xForwardedFor != null && !xForwardedFor.isBlank()) {
-            int commaIndex = xForwardedFor.indexOf(',');
-            return (commaIndex != -1 ? xForwardedFor.substring(0, commaIndex) : xForwardedFor)
-                    .strip();
-        }
-        return request.getRemoteAddr();
     }
 }

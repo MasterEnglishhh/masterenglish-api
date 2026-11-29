@@ -196,6 +196,22 @@ public interface PasswordResetOperations extends AccountChallengeOperations {
             nativeQuery = true)
     void invalidateAllOpenOtpChallenges(@Param("userId") UUID userId, @Param("now") Instant now);
 
+    @Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM password_reset_grants
+                    WHERE id IN (
+                        SELECT id FROM password_reset_grants
+                        WHERE expires_at < :cutoff
+                        ORDER BY expires_at ASC
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteExpiredResetGrants(
+            @Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
+
     interface ResetAccountRow {
         UUID getId();
 

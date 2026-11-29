@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.practice.service.impl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.api.BoundedCache;
 import com.masterenglish.api.common.events.ContentEvents.MediaDescriptor;
 import com.masterenglish.api.common.events.PracticeEvents.SealRef;
 import com.masterenglish.api.modules.practice.service.impl.SealModels.RawGroup;
@@ -35,8 +36,8 @@ final class SourceIntegrityValidator {
     private static final Set<Integer> INSERT_POSITIONS = Set.of(1, 2, 3, 4);
 
     private final ObjectMapper objectMapper;
-    private final BoundedContentCache<UnitValidationKey, List<String>> unitValidationCache =
-            new BoundedContentCache<>();
+    private final BoundedCache<UnitValidationKey, List<String>> unitValidationCache =
+            new BoundedCache<>();
 
     SourceIntegrityValidator(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;

@@ -32,6 +32,50 @@ public class ContentEvents {
         return events.request(reply -> new AudioUrlRequested(wordId, revisionId, reply));
     }
 
+    public Map<UUID, String> audioUrls(Map<UUID, UUID> wordRevisions) {
+        if (wordRevisions == null || wordRevisions.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, UUID> nonNull = new java.util.LinkedHashMap<>();
+        wordRevisions.forEach(
+                (wordId, revisionId) -> {
+                    if (wordId != null && revisionId != null) {
+                        nonNull.put(wordId, revisionId);
+                    }
+                });
+        if (nonNull.isEmpty()) {
+            return Map.of();
+        }
+        return events.request(
+                reply ->
+                        new AudioUrlsRequested(
+                                java.util.Collections.unmodifiableMap(nonNull), reply));
+    }
+
+    /**
+     * Bulk read-only lookup of published snapshots keyed by {@code revisionId -> itemId}, returning
+     * {@code revisionId -> snapshot}.
+     */
+    public Map<UUID, String> snapshotsByRevision(Map<UUID, UUID> revisionItems, String type) {
+        if (revisionItems == null || revisionItems.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, UUID> nonNull = new java.util.LinkedHashMap<>();
+        revisionItems.forEach(
+                (revisionId, itemId) -> {
+                    if (revisionId != null && itemId != null) {
+                        nonNull.put(revisionId, itemId);
+                    }
+                });
+        if (nonNull.isEmpty()) {
+            return Map.of();
+        }
+        return events.request(
+                reply ->
+                        new SnapshotsRequested(
+                                java.util.Collections.unmodifiableMap(nonNull), type, reply));
+    }
+
     /** Metadata of CONTENT media; ids not found or not CONTENT purpose are absent from the map. */
     public Map<UUID, MediaDescriptor> describeMedia(Set<UUID> mediaIds) {
         return events.request(reply -> new MediaDescriptionRequested(Set.copyOf(mediaIds), reply));
@@ -45,6 +89,13 @@ public class ContentEvents {
     public String audioUrl(UUID wordId, UUID revisionId, UUID senseId) {
         return events.request(
                 reply -> new SenseAudioUrlRequested(wordId, revisionId, senseId, reply));
+    }
+
+    public Map<UUID, String> senseAudioUrls(List<SenseAudioTarget> targets) {
+        if (targets == null || targets.isEmpty()) {
+            return Map.of();
+        }
+        return events.request(reply -> new SenseAudioUrlsRequested(List.copyOf(targets), reply));
     }
 
     public boolean hasSource(UUID sourceId) {
@@ -178,7 +229,13 @@ public class ContentEvents {
             boolean lock,
             EventReply<Optional<String>> reply) {}
 
+    public record SnapshotsRequested(
+            Map<UUID, UUID> revisionItems, String type, EventReply<Map<UUID, String>> reply) {}
+
     public record AudioUrlRequested(UUID wordId, UUID revisionId, EventReply<String> reply) {}
+
+    public record AudioUrlsRequested(
+            Map<UUID, UUID> wordRevisions, EventReply<Map<UUID, String>> reply) {}
 
     public record MediaDescriptor(
             UUID id,
@@ -195,6 +252,11 @@ public class ContentEvents {
 
     public record SenseAudioUrlRequested(
             UUID wordId, UUID revisionId, UUID senseId, EventReply<String> reply) {}
+
+    public record SenseAudioTarget(UUID wordId, UUID revisionId, UUID senseId) {}
+
+    public record SenseAudioUrlsRequested(
+            List<SenseAudioTarget> targets, EventReply<Map<UUID, String>> reply) {}
 
     public record SourceExistsRequested(UUID sourceId, EventReply<Boolean> reply) {}
 

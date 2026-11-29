@@ -47,8 +47,15 @@ public interface StudySessionRepository extends JpaRepository<StudySession, UUID
             @Param("localDays") Collection<LocalDate> localDays);
 
     @Query(
-            "SELECT DISTINCT s.localDay FROM StudySession s WHERE s.userId = :userId AND s.activeSeconds > 0")
-    List<LocalDate> findDistinctLocalDaysWithActiveStudy(@Param("userId") UUID userId);
+            value =
+                    """
+                    SELECT DISTINCT to_char((started_at AT TIME ZONE :timezone)::date, 'YYYY-MM-DD')
+                    FROM study_sessions
+                    WHERE user_id = :userId AND active_seconds > 0
+                    """,
+            nativeQuery = true)
+    List<String> findDistinctActivityLocalDays(
+            @Param("userId") UUID userId, @Param("timezone") String timezone);
 
     interface DailyUserStudySecondsRow {
         UUID getUserId();

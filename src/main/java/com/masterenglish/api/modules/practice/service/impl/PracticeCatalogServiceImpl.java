@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.api.SearchPatterns;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.modules.practice.dto.request.PracticeSetQuery;
@@ -164,14 +165,6 @@ public class PracticeCatalogServiceImpl implements PracticeCatalogService {
     }
 
     private static String toSearchPattern(String q) {
-        if (q == null) {
-            return null;
-        }
-        String trimmed = q.trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        String escaped = trimmed.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-        return "%" + escaped + "%";
+        return SearchPatterns.containsPattern(q);
     }
 }

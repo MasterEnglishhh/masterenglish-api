@@ -21,5 +21,5 @@ public interface StudySessionService {
 
     long getDailyStudySeconds(UUID userId, LocalDate localDay);
 
-    java.util.Set<LocalDate> findActivityLocalDays(UUID userId);
+    java.util.Set<LocalDate> findActivityLocalDays(UUID userId, String timezone);
 }

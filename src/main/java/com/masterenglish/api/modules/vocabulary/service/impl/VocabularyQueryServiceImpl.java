@@ -3,10 +3,12 @@ package com.masterenglish.api.modules.vocabulary.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.api.SearchPatterns;
 import com.masterenglish.api.common.api.WordSenseCardDto;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
+import com.masterenglish.api.common.events.ContentEvents.SenseAudioTarget;
 import com.masterenglish.api.common.events.VocabularyEvents.DeckSummaryView;
 import com.masterenglish.api.modules.vocabulary.dto.response.DeckDetailDto;
 import com.masterenglish.api.modules.vocabulary.dto.response.DeckDto;
@@ -23,11 +25,17 @@ import com.masterenglish.api.modules.vocabulary.repository.WordSenseExampleRepos
 import com.masterenglish.api.modules.vocabulary.repository.WordSenseRepository;
 import com.masterenglish.api.modules.vocabulary.service.VocabularyQueryService;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -72,14 +80,32 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
         String cleanPos =
                 partOfSpeech != null && !partOfSpeech.isBlank() ? partOfSpeech.trim() : null;
 
-        Page<Word> page = wordRepository.searchWords(cleanQ, cleanCefr, cleanPos, pageable);
+        Page<Word> page =
+                wordRepository.searchWords(
+                        SearchPatterns.lowerPrefixPattern(cleanQ), cleanCefr, cleanPos, pageable);
+
+        List<UUID> wordIds = page.getContent().stream().map(Word::getId).toList();
+        Map<UUID, List<WordSense>> sensesByWord = new HashMap<>();
+        Map<UUID, UUID> wordRevisions = new LinkedHashMap<>();
+        if (!wordIds.isEmpty()) {
+            for (WordSense s :
+                    senseRepository.findByWordIdInAndArchivedFalseOrderByWordIdAscSenseNoAsc(
+                            wordIds)) {
+                sensesByWord.computeIfAbsent(s.getWordId(), ignored -> new ArrayList<>()).add(s);
+            }
+            for (Word word : page.getContent()) {
+                if (word.getPublishedRevisionId() != null) {
+                    wordRevisions.put(word.getId(), word.getPublishedRevisionId());
+                }
+            }
+        }
+        Map<UUID, String> audioByWord =
+                wordRevisions.isEmpty() ? Map.of() : content.audioUrls(wordRevisions);
 
         return PageResponse.from(
                 page,
                 word -> {
-                    List<WordSense> senses =
-                            senseRepository.findByWordIdAndArchivedFalseOrderBySenseNoAsc(
-                                    word.getId());
+                    List<WordSense> senses = sensesByWord.getOrDefault(word.getId(), List.of());
                     List<WordListDto.SenseSummaryDto> senseSummaries =
                             senses.stream()
                                     .filter(
@@ -106,7 +132,7 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
                             word.getLemma(),
                             word.getLanguageCode(),
                             word.getIpa(),
-                            content.audioUrl(word.getId(), word.getPublishedRevisionId()),
+                            audioByWord.get(word.getId()),
                             senseSummaries);
                 });
     }
@@ -126,13 +152,23 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
 
         List<WordSense> senses =
                 senseRepository.findByWordIdAndArchivedFalseOrderBySenseNoAsc(word.getId());
+        List<UUID> senseIds = senses.stream().map(WordSense::getId).toList();
+        Map<UUID, List<WordSenseExample>> examplesBySense = new HashMap<>();
+        if (!senseIds.isEmpty()) {
+            for (WordSenseExample ex :
+                    exampleRepository.findByWordSenseIdInOrderByWordSenseIdAscPositionAsc(
+                            senseIds)) {
+                examplesBySense
+                        .computeIfAbsent(ex.getWordSenseId(), ignored -> new ArrayList<>())
+                        .add(ex);
+            }
+        }
         List<WordDetailDto.SenseDetailDto> senseDetails =
                 senses.stream()
                         .map(
                                 s -> {
                                     List<WordSenseExample> examples =
-                                            exampleRepository.findByWordSenseIdOrderByPositionAsc(
-                                                    s.getId());
+                                            examplesBySense.getOrDefault(s.getId(), List.of());
                                     List<WordDetailDto.ExampleDto> exampleDtos =
                                             examples.stream()
                                                     .map(
@@ -169,30 +205,37 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
     public PageResponse<DeckDto> getDecks(String q, String level, Pageable pageable) {
         String cleanQ = q != null && !q.isBlank() ? q.trim() : null;
         String cleanLevel = level != null && !level.isBlank() ? level.trim() : null;
+        String qPattern = SearchPatterns.lowerContainsPattern(cleanQ);
 
         Page<Deck> page;
-        if (cleanQ != null && cleanLevel != null) {
-            page = deckRepository.searchByTitleAndLevel(cleanQ, cleanLevel, pageable);
-        } else if (cleanQ != null) {
-            page = deckRepository.searchByTitle(cleanQ, pageable);
+        if (qPattern != null && cleanLevel != null) {
+            page = deckRepository.searchByTitleAndLevel(qPattern, cleanLevel, pageable);
+        } else if (qPattern != null) {
+            page = deckRepository.searchByTitle(qPattern, pageable);
         } else if (cleanLevel != null) {
             page = deckRepository.searchByLevel(cleanLevel, pageable);
         } else {
             page = deckRepository.findAllActive(pageable);
         }
 
+        List<UUID> deckIds = page.getContent().stream().map(Deck::getId).toList();
+        Map<UUID, Long> cardCounts = new HashMap<>();
+        if (!deckIds.isEmpty()) {
+            for (Object[] row : deckWordRepository.countByDeckIds(deckIds)) {
+                cardCounts.put((UUID) row[0], ((Number) row[1]).longValue());
+            }
+        }
+
         return PageResponse.from(
                 page,
-                deck -> {
-                    long cardCount = deckWordRepository.countByIdDeckId(deck.getId());
-                    return new DeckDto(
-                            deck.getId(),
-                            deck.getTitle(),
-                            deck.getDescription(),
-                            deck.getLevel(),
-                            cardCount,
-                            deck.getCreatedAt());
-                });
+                deck ->
+                        new DeckDto(
+                                deck.getId(),
+                                deck.getTitle(),
+                                deck.getDescription(),
+                                deck.getLevel(),
+                                cardCounts.getOrDefault(deck.getId(), 0L),
+                                deck.getCreatedAt()));
     }
 
     @Override
@@ -240,16 +283,80 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Deck revision unavailable."));
         var root = data(snapshot);
-        List<WordSenseCardDto> cards = new ArrayList<>();
+        List<DeckMemberRef> members = new ArrayList<>();
+        Set<UUID> senseIds = new HashSet<>();
         for (var member : root.path("members")) {
-            cardFromSnapshot(
+            UUID senseId = uuid(member, "word_sense_id");
+            UUID wordId = uuid(member, "word_id");
+            UUID wordRevisionId = uuid(member, "pinned_word_revision_id");
+            members.add(
+                    new DeckMemberRef(
+                            member.path("position").asInt(), senseId, wordId, wordRevisionId));
+            senseIds.add(senseId);
+        }
+        if (members.isEmpty()) {
+            return List.of();
+        }
+        if (lock) {
+            List<WordSenseCardDto> cards = new ArrayList<>();
+            for (DeckMemberRef member : members) {
+                cardFromSnapshot(
+                                deckId,
+                                revisionId,
+                                member.position(),
+                                member.senseId(),
+                                member.wordId(),
+                                member.wordRevisionId(),
+                                true)
+                        .ifPresent(cards::add);
+            }
+            cards.sort(
+                    Comparator.comparingInt(WordSenseCardDto::position)
+                            .thenComparing(WordSenseCardDto::wordSenseId));
+            return cards;
+        }
+
+        Map<UUID, UUID> activeSenseOwners = new HashMap<>();
+        for (WordSense s : senseRepository.findByIdInAndArchivedFalse(senseIds)) {
+            activeSenseOwners.put(s.getId(), s.getWordId());
+        }
+        Map<UUID, UUID> revisionItems = new LinkedHashMap<>();
+        List<SenseAudioTarget> audioTargets = new ArrayList<>();
+        for (DeckMemberRef member : members) {
+            if (member.wordId().equals(activeSenseOwners.get(member.senseId()))) {
+                revisionItems.put(member.wordRevisionId(), member.wordId());
+                audioTargets.add(
+                        new SenseAudioTarget(
+                                member.wordId(), member.wordRevisionId(), member.senseId()));
+            }
+        }
+        if (revisionItems.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, String> wordSnapshots = content.snapshotsByRevision(revisionItems, "WORD");
+        Map<UUID, String> audioUrls = content.senseAudioUrls(audioTargets);
+        Map<UUID, JsonNode> parsedRoots = new HashMap<>();
+
+        List<WordSenseCardDto> cards = new ArrayList<>();
+        for (DeckMemberRef member : members) {
+            if (!member.wordId().equals(activeSenseOwners.get(member.senseId()))) {
+                continue;
+            }
+            String wordSnapshot = wordSnapshots.get(member.wordRevisionId());
+            if (wordSnapshot == null) {
+                continue;
+            }
+            JsonNode wordRoot =
+                    parsedRoots.computeIfAbsent(member.wordRevisionId(), key -> data(wordSnapshot));
+            buildCardFromRoot(
                             deckId,
                             revisionId,
-                            member.path("position").asInt(),
-                            uuid(member, "word_sense_id"),
-                            uuid(member, "word_id"),
-                            uuid(member, "pinned_word_revision_id"),
-                            lock)
+                            member.position(),
+                            member.senseId(),
+                            member.wordId(),
+                            member.wordRevisionId(),
+                            wordRoot,
+                            audioUrls.get(member.senseId()))
                     .ifPresent(cards::add);
         }
         cards.sort(
@@ -280,6 +387,68 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, WordSenseCardDto> getCardsBySenseIds(Set<UUID> senseIds) {
+        if (senseIds == null || senseIds.isEmpty()) {
+            return Map.of();
+        }
+        List<WordSense> activeSenses = senseRepository.findByIdInAndArchivedFalse(senseIds);
+        if (activeSenses.isEmpty()) {
+            return Map.of();
+        }
+        Set<UUID> wordIds =
+                activeSenses.stream().map(WordSense::getWordId).collect(Collectors.toSet());
+        Map<UUID, Word> activeWords =
+                wordRepository.findAllActiveByIds(wordIds).stream()
+                        .collect(Collectors.toMap(Word::getId, w -> w));
+        if (activeWords.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, UUID> revisionItems = new LinkedHashMap<>();
+        List<SenseAudioTarget> audioTargets = new ArrayList<>();
+        for (WordSense sense : activeSenses) {
+            Word word = activeWords.get(sense.getWordId());
+            if (word != null && word.getPublishedRevisionId() != null) {
+                revisionItems.put(word.getPublishedRevisionId(), word.getId());
+                audioTargets.add(
+                        new SenseAudioTarget(
+                                word.getId(), word.getPublishedRevisionId(), sense.getId()));
+            }
+        }
+        if (revisionItems.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, String> wordSnapshots = content.snapshotsByRevision(revisionItems, "WORD");
+        Map<UUID, String> audioUrls = content.senseAudioUrls(audioTargets);
+        Map<UUID, JsonNode> parsedRoots = new HashMap<>();
+
+        Map<UUID, WordSenseCardDto> cards = new LinkedHashMap<>();
+        for (WordSense sense : activeSenses) {
+            Word word = activeWords.get(sense.getWordId());
+            if (word == null || word.getPublishedRevisionId() == null) {
+                continue;
+            }
+            UUID revisionId = word.getPublishedRevisionId();
+            String wordSnapshot = wordSnapshots.get(revisionId);
+            if (wordSnapshot == null) {
+                continue;
+            }
+            JsonNode wordRoot = parsedRoots.computeIfAbsent(revisionId, key -> data(wordSnapshot));
+            buildCardFromRoot(
+                            null,
+                            null,
+                            0,
+                            sense.getId(),
+                            word.getId(),
+                            revisionId,
+                            wordRoot,
+                            audioUrls.get(sense.getId()))
+                    .ifPresent(card -> cards.put(sense.getId(), card));
+        }
+        return Collections.unmodifiableMap(cards);
+    }
+
+    @Override
     @Transactional
     public WordSenseCardDto resolveReviewCard(
             UUID senseId, UUID wordId, UUID revisionId, UUID deckId, UUID deckRevisionId) {
@@ -288,16 +457,38 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
                     ErrorCode.VALIDATION_ERROR,
                     "Deck and deck revision must be provided together.");
         }
-        Optional<WordSenseCardDto> card;
+        Optional<WordSenseCardDto> card = Optional.empty();
         if (deckId != null) {
-            card =
-                    snapshotCards(deckId, deckRevisionId, true).stream()
-                            .filter(
-                                    c ->
-                                            c.wordSenseId().equals(senseId)
-                                                    && c.wordId().equals(wordId)
-                                                    && c.wordRevisionId().equals(revisionId))
-                            .findFirst();
+            // Lock only the DECK revision and the single requested WORD revision instead of
+            // locking every word inside the deck on each card review.
+            String deckSnapshot =
+                    content.snapshot(deckId, deckRevisionId, "DECK", true)
+                            .orElseThrow(
+                                    () ->
+                                            new BusinessException(
+                                                    ErrorCode.RESOURCE_NOT_FOUND,
+                                                    "Deck revision unavailable."));
+            var root = data(deckSnapshot);
+            Integer matchedPosition = null;
+            for (var member : root.path("members")) {
+                if (senseId.equals(uuid(member, "word_sense_id"))
+                        && wordId.equals(uuid(member, "word_id"))
+                        && revisionId.equals(uuid(member, "pinned_word_revision_id"))) {
+                    matchedPosition = member.path("position").asInt();
+                    break;
+                }
+            }
+            if (matchedPosition != null) {
+                card =
+                        cardFromSnapshot(
+                                deckId,
+                                deckRevisionId,
+                                matchedPosition,
+                                senseId,
+                                wordId,
+                                revisionId,
+                                true);
+            }
         } else {
             card = cardFromSnapshot(null, null, 0, senseId, wordId, revisionId, true);
         }
@@ -333,44 +524,62 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
                 .isEmpty()) return Optional.empty();
         return content.snapshot(wordId, revisionId, "WORD", lock)
                 .flatMap(
-                        snapshot -> {
-                            var root = data(snapshot);
-                            for (var sense : root.path("senses")) {
-                                if (!sense.path("id").asText().equals(senseId.toString())) continue;
-                                List<WordSenseCardDto.ExampleDto> examples = new ArrayList<>();
-                                for (var example : sense.path("examples")) {
-                                    examples.add(
-                                            new WordSenseCardDto.ExampleDto(
-                                                    uuid(example, "id"),
-                                                    (short) example.path("position").asInt(),
-                                                    example.path("example_en").asText(),
-                                                    text(example, "example_vi")));
-                                }
-                                examples.sort(
-                                        Comparator.comparingInt(
-                                                WordSenseCardDto.ExampleDto::position));
-                                return Optional.of(
-                                        new WordSenseCardDto(
-                                                deckId,
-                                                deckRevisionId,
-                                                position,
-                                                senseId,
-                                                wordId,
-                                                revisionId,
-                                                root.path("lemma").asText(),
-                                                text(root, "ipa"),
-                                                sense.path("part_of_speech").asText(),
-                                                sense.path("cefr_level").asText(),
-                                                sense.path("meaning_vi").asText(),
-                                                text(sense, "definition_en"),
-                                                examples,
-                                                content.audioUrl(wordId, revisionId, senseId),
-                                                false,
-                                                null));
-                            }
-                            return Optional.empty();
-                        });
+                        snapshot ->
+                                buildCardFromRoot(
+                                        deckId,
+                                        deckRevisionId,
+                                        position,
+                                        senseId,
+                                        wordId,
+                                        revisionId,
+                                        data(snapshot),
+                                        content.audioUrl(wordId, revisionId, senseId)));
     }
+
+    private Optional<WordSenseCardDto> buildCardFromRoot(
+            UUID deckId,
+            UUID deckRevisionId,
+            int position,
+            UUID senseId,
+            UUID wordId,
+            UUID revisionId,
+            JsonNode root,
+            String audioUrl) {
+        for (var sense : root.path("senses")) {
+            if (!sense.path("id").asText().equals(senseId.toString())) continue;
+            List<WordSenseCardDto.ExampleDto> examples = new ArrayList<>();
+            for (var example : sense.path("examples")) {
+                examples.add(
+                        new WordSenseCardDto.ExampleDto(
+                                uuid(example, "id"),
+                                (short) example.path("position").asInt(),
+                                example.path("example_en").asText(),
+                                text(example, "example_vi")));
+            }
+            examples.sort(Comparator.comparingInt(WordSenseCardDto.ExampleDto::position));
+            return Optional.of(
+                    new WordSenseCardDto(
+                            deckId,
+                            deckRevisionId,
+                            position,
+                            senseId,
+                            wordId,
+                            revisionId,
+                            root.path("lemma").asText(),
+                            text(root, "ipa"),
+                            sense.path("part_of_speech").asText(),
+                            sense.path("cefr_level").asText(),
+                            sense.path("meaning_vi").asText(),
+                            text(sense, "definition_en"),
+                            examples,
+                            audioUrl,
+                            false,
+                            null));
+        }
+        return Optional.empty();
+    }
+
+    private record DeckMemberRef(int position, UUID senseId, UUID wordId, UUID wordRevisionId) {}
 
     private JsonNode data(String snapshot) {
         try {

@@ -1,6 +1,10 @@
 package com.masterenglish.api.modules.content.repository.fragment;
 
 import com.masterenglish.api.modules.content.repository.ContentRevisionRepository.Asset;
+import com.masterenglish.api.modules.content.repository.ContentRevisionRepository.RevisionAsset;
+import com.masterenglish.api.modules.content.repository.ContentRevisionRepository.SenseAsset;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Modifying;
@@ -78,6 +82,68 @@ public interface PronunciationOperations {
                     """,
             nativeQuery = true)
     Optional<Asset> findPlayableAsset(@Param("revisionId") UUID revisionId);
+
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT ON (revision_id) revision_id AS "revisionId", "wordId", bucket, "key"
+                    FROM (
+                        SELECT ref.revision_id, r.content_item_id AS "wordId", m.bucket, m.object_key AS "key", 0 AS priority
+                        FROM revision_media_refs ref
+                        JOIN content_revisions r ON r.id = ref.revision_id
+                        JOIN media_assets m ON m.id = ref.media_id
+                        WHERE ref.revision_id IN (:revisionIds)
+                          AND ref.usage_role = 'STIMULUS'
+                          AND m.status IN ('READY', 'ARCHIVED')
+                          AND m.media_type = 'AUDIO'
+                          AND m.purpose = 'CONTENT'
+                          AND m.deletion_started_at IS NULL
+                        UNION ALL
+                        SELECT p.word_revision_id AS revision_id, p.word_id AS "wordId", m.bucket, m.object_key AS "key", 1 AS priority
+                        FROM word_pronunciations p
+                        JOIN media_assets m ON m.id = p.media_asset_id
+                        WHERE p.word_revision_id IN (:revisionIds)
+                          AND m.status = 'READY'
+                          AND m.media_type = 'AUDIO'
+                          AND m.purpose = 'CONTENT'
+                          AND m.deletion_started_at IS NULL
+                    ) assets
+                    ORDER BY revision_id, priority
+                    """,
+            nativeQuery = true)
+    List<RevisionAsset> findPlayableAssets(@Param("revisionIds") Collection<UUID> revisionIds);
+
+    @Query(
+            value =
+                    """
+                    SELECT r.id AS "revisionId",
+                           s ->> 'id' AS "senseId",
+                           r.content_item_id AS "wordId",
+                           m.bucket AS bucket,
+                           m.object_key AS "key"
+                    FROM content_revisions r
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                             COALESCE(r.snapshot -> 'data', r.snapshot) -> 'senses'
+                         ) s
+                    LEFT JOIN revision_media_refs ref
+                        ON ref.revision_id = r.id
+                        AND ref.media_id = CASE
+                            WHEN s ->> 'audio_media_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                            THEN CAST(s ->> 'audio_media_id' AS uuid)
+                        END
+                    LEFT JOIN media_assets m
+                        ON m.id = ref.media_id
+                        AND m.status IN ('READY', 'ARCHIVED')
+                        AND m.media_type = 'AUDIO'
+                        AND m.purpose = 'CONTENT'
+                        AND m.deletion_started_at IS NULL
+                    WHERE r.id IN (:revisionIds)
+                      AND (s ->> 'id') IN (:senseIds)
+                    """,
+            nativeQuery = true)
+    List<SenseAsset> findRevisionSenseAssets(
+            @Param("revisionIds") Collection<UUID> revisionIds,
+            @Param("senseIds") Collection<String> senseIds);
 
     @Query(
             value =

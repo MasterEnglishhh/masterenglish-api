@@ -17,10 +17,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,13 +56,16 @@ public class LearningProgressServiceImpl implements LearningProgressService {
     @Transactional(readOnly = true)
     public PageResponse<ReviewHistoryItemDto> getReviewHistory(UUID userId, Pageable pageable) {
         Objects.requireNonNull(userId, "userId must not be null");
-        // One lookup per row (page size ≤ 100), same pattern as the due queue and saved words.
+        Page<WordReview> page =
+                reviewRepository.findByUserIdOrderByReviewedAtDescIdDesc(userId, pageable);
+        Set<UUID> senseIds =
+                page.getContent().stream()
+                        .map(WordReview::getWordSenseId)
+                        .collect(Collectors.toSet());
+        Map<UUID, WordSenseCardDto> cardsBySenseId =
+                senseIds.isEmpty() ? Map.of() : vocabulary.getCardsBySenseIds(senseIds);
         return PageResponse.from(
-                reviewRepository.findByUserIdOrderByReviewedAtDescIdDesc(userId, pageable),
-                review ->
-                        historyItem(
-                                review,
-                                vocabulary.getCardBySenseId(review.getWordSenseId()).orElse(null)));
+                page, review -> historyItem(review, cardsBySenseId.get(review.getWordSenseId())));
     }
 
     @Override

@@ -12,6 +12,8 @@ public interface ContentQueryService {
 
     Optional<String> snapshot(UUID itemId, UUID revisionId, String type, boolean lock);
 
+    Map<UUID, String> snapshots(Map<UUID, UUID> itemRevisions, String type);
+
     Map<UUID, ContentEvents.MediaDescriptor> describeMedia(Set<UUID> ids);
 
     Optional<URI> mediaPlaybackLocation(UUID mediaId);

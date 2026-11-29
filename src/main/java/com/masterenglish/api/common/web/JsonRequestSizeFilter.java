@@ -34,6 +34,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class JsonRequestSizeFilter extends OncePerRequestFilter {
 
     private static final int MAX_JSON_BYTES = 1024 * 1024;
+    private static final int AUTH_MAX_JSON_BYTES = 16 * 1024;
+    private static final int LEARNER_MAX_JSON_BYTES = 64 * 1024;
 
     private final JsonMapper jsonMapper;
 
@@ -59,16 +61,18 @@ public class JsonRequestSizeFilter extends OncePerRequestFilter {
             HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
 
-        if (request.getContentLengthLong() > MAX_JSON_BYTES) {
-            reject(request, response);
+        int limit = maxBytesForRequest(request);
+
+        if (request.getContentLengthLong() > limit) {
+            reject(request, response, limit);
             return;
         }
 
         // Check actual bytes, including requests without Content-Length.
-        byte[] body = request.getInputStream().readNBytes(MAX_JSON_BYTES + 1);
+        byte[] body = request.getInputStream().readNBytes(limit + 1);
 
-        if (body.length > MAX_JSON_BYTES) {
-            reject(request, response);
+        if (body.length > limit) {
+            reject(request, response, limit);
             return;
         }
 
@@ -76,11 +80,32 @@ public class JsonRequestSizeFilter extends OncePerRequestFilter {
         filterChain.doFilter(new CachedJsonRequest(request, body), response);
     }
 
-    private void reject(HttpServletRequest request, HttpServletResponse response)
+    private static int maxBytesForRequest(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri == null) {
+            return MAX_JSON_BYTES;
+        }
+        if (uri.startsWith("/api/v1/auth/")) {
+            return AUTH_MAX_JSON_BYTES;
+        }
+        if (uri.startsWith("/api/v1/admin/")) {
+            return MAX_JSON_BYTES;
+        }
+        if (uri.startsWith("/api/v1/")) {
+            return LEARNER_MAX_JSON_BYTES;
+        }
+        return MAX_JSON_BYTES;
+    }
+
+    private void reject(HttpServletRequest request, HttpServletResponse response, int limit)
             throws IOException {
 
         Object existingId = request.getAttribute(RequestIdFilter.ATTRIBUTE);
         String traceId = existingId == null ? UUID.randomUUID().toString() : existingId.toString();
+        String detail =
+                limit == MAX_JSON_BYTES
+                        ? "JSON request body must not exceed 1 MiB."
+                        : "JSON request body must not exceed " + (limit / 1024) + " KiB.";
 
         response.setStatus(ErrorCode.PAYLOAD_TOO_LARGE.getHttpStatus().value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
@@ -97,7 +122,7 @@ public class JsonRequestSizeFilter extends OncePerRequestFilter {
                         "status",
                         413,
                         "detail",
-                        "JSON request body must not exceed 1 MiB.",
+                        detail,
                         "instance",
                         request.getRequestURI(),
                         "code",
