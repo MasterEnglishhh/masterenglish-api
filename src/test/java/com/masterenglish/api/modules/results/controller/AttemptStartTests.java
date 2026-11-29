@@ -21,14 +21,18 @@ import com.masterenglish.api.modules.identity.entity.Role;
 import com.masterenglish.api.modules.identity.entity.User;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import jakarta.persistence.EntityManager;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -412,6 +416,39 @@ class AttemptStartTests {
         assertThat(sourceTopicsCount).isEqualTo(2);
     }
 
+    /**
+     * Attempts stored by the V13 engine kept the V13 hash, which had another form. The same
+     * Idempotency-Key and payload must replay them, for both grammar sources, and a different count
+     * must still conflict.
+     */
+    @Test
+    void v13StoredHashStillReplays() throws Exception {
+        UUID extraTopic = publishExtraGrammarTopicWithQuestions();
+        String topicKey = UUID.randomUUID().toString();
+        String topicBody =
+                "{\"source\":{\"type\":\"GRAMMAR_TOPIC\",\"topicId\":\""
+                        + T01
+                        + "\"},\"questionCount\":2}";
+        String mixedKey = UUID.randomUUID().toString();
+        String mixedBody =
+                "{\"source\":{\"type\":\"MIXED_GRAMMAR\",\"topicIds\":[\""
+                        + T01
+                        + "\",\""
+                        + extraTopic
+                        + "\"]},\"questionCount\":3}";
+        String topicId = startGrammar(topicKey, topicBody, 201);
+        String mixedId = startGrammar(mixedKey, mixedBody, 201);
+
+        setStoredHash(topicId, sha256Hex("GRAMMAR_TOPIC|" + T01 + "|2"));
+        List<UUID> natural = Stream.of(T01, extraTopic).sorted().toList();
+        setStoredHash(mixedId, sha256Hex("MIXED_GRAMMAR|" + natural + "|3"));
+
+        assertThat(startGrammar(topicKey, topicBody, 200)).isEqualTo(topicId);
+        assertThat(startGrammar(mixedKey, mixedBody, 200)).isEqualTo(mixedId);
+        startGrammar(
+                topicKey, topicBody.replace("\"questionCount\":2", "\"questionCount\":1"), 409);
+    }
+
     @Test
     void replayOverdueTimedAttemptAutoSubmitsWithTimeLimit() throws Exception {
         String key = UUID.randomUUID().toString();
@@ -561,6 +598,36 @@ class AttemptStartTests {
 
     private static String practiceSetBody(UUID setId) {
         return "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\"" + setId + "\"}}";
+    }
+
+    private String startGrammar(String key, String body, int expectedStatus) throws Exception {
+        String response =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learner))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", key)
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(body))
+                        .andExpect(status().is(expectedStatus))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        return mapper.readTree(response).path("id").asText();
+    }
+
+    private void setStoredHash(String attemptId, String hash) {
+        jdbc.update(
+                "UPDATE attempts SET request_hash = ? WHERE id = ?",
+                hash,
+                UUID.fromString(attemptId));
+    }
+
+    private static String sha256Hex(String text) throws Exception {
+        return HexFormat.of()
+                .formatHex(
+                        MessageDigest.getInstance("SHA-256")
+                                .digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 
     private static String suffix() {

@@ -147,7 +147,7 @@ public class AttemptServiceImpl implements AttemptService {
             } catch (DataIntegrityViolationException ex) {
                 if (isAttemptsC2Violation(ex)) {
                     LoadedActiveAttempt loaded =
-                            tx.execute(status -> replay(userId, requestId, requestHash));
+                            tx.execute(status -> replay(userId, requestId, request));
                     return StartResult.of(mapActiveAttempt(loaded), false);
                 }
                 throw ex;
@@ -517,7 +517,7 @@ public class AttemptServiceImpl implements AttemptService {
 
         Optional<ReplayRow> existing = attempts.findReplayRow(userId, requestId);
         if (existing.isPresent()) {
-            return new StartTxOutcome(null, replayExisting(userId, requestHash, existing.get()));
+            return new StartTxOutcome(null, replayExisting(userId, request, existing.get()));
         }
 
         rateLimiter.checkStart(userId);
@@ -585,18 +585,19 @@ public class AttemptServiceImpl implements AttemptService {
         return new StartTxOutcome(StartResult.of(built.activeResponse(), true), null);
     }
 
-    private LoadedActiveAttempt replay(UUID userId, UUID requestId, String requestHash) {
+    private LoadedActiveAttempt replay(UUID userId, UUID requestId, StartAttemptRequest request) {
         ReplayRow row =
                 attempts.findReplayRow(userId, requestId)
                         .orElseThrow(
                                 () ->
                                         new IllegalStateException(
                                                 "Attempt missing after unique conflict"));
-        return replayExisting(userId, requestHash, row);
+        return replayExisting(userId, request, row);
     }
 
-    private LoadedActiveAttempt replayExisting(UUID userId, String requestHash, ReplayRow row) {
-        if (!row.getRequestHash().equals(requestHash)) {
+    private LoadedActiveAttempt replayExisting(
+            UUID userId, StartAttemptRequest request, ReplayRow row) {
+        if (!RequestHasher.matches(row.getRequestHash(), request)) {
             throw new BusinessException(
                     ErrorCode.IDEMPOTENCY_CONFLICT,
                     "Idempotency-Key was already used with a different payload.");
