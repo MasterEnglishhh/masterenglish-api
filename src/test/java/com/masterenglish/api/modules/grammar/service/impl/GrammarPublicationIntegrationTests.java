@@ -83,7 +83,11 @@ class GrammarPublicationIntegrationTests {
         UUID topicRevision = publish(topicId, TOPIC, topicSnapshot("articles-b", "Articles"));
 
         UUID lessonId = UUID.randomUUID();
-        publish(lessonId, LESSON, lessonSnapshot(topicId, topicRevision, "Use the before nouns."));
+        publish(
+                lessonId,
+                LESSON,
+                lessonSnapshot(
+                        topicId, topicRevision, "definite-article", "Use the before nouns."));
 
         GrammarLesson lesson = lessons.findById(lessonId).orElseThrow();
         assertThat(lesson.getTopicId()).isEqualTo(topicId);
@@ -98,9 +102,15 @@ class GrammarPublicationIntegrationTests {
         UUID topicRevision = publish(topicId, TOPIC, topicSnapshot("pin-" + suffix, "Pinned"));
         UUID lessonId = UUID.randomUUID();
         UUID first =
-                publish(lessonId, LESSON, lessonSnapshot(topicId, topicRevision, "First pin."));
+                publish(
+                        lessonId,
+                        LESSON,
+                        lessonSnapshot(topicId, topicRevision, "pin-lesson", "First pin."));
         UUID second =
-                publish(lessonId, LESSON, lessonSnapshot(topicId, topicRevision, "Second pin."));
+                publish(
+                        lessonId,
+                        LESSON,
+                        lessonSnapshot(topicId, topicRevision, "pin-lesson", "Second pin."));
 
         assertThat(pinnedTopicRevision(first, topicId)).isEqualTo(topicRevision);
         assertThat(pinnedTopicRevision(second, topicId)).isEqualTo(topicRevision);
@@ -120,6 +130,7 @@ class GrammarPublicationIntegrationTests {
                                         lessonSnapshot(
                                                 topicId,
                                                 topicRevision,
+                                                "unsafe-lesson",
                                                 "<b>Use the</b> before nouns.")))
                 .isInstanceOfSatisfying(
                         BusinessException.class,
@@ -138,7 +149,10 @@ class GrammarPublicationIntegrationTests {
                                         UUID.randomUUID(),
                                         LESSON,
                                         lessonSnapshot(
-                                                missingTopic, UUID.randomUUID(), "Orphan text.")))
+                                                missingTopic,
+                                                UUID.randomUUID(),
+                                                "orphan-lesson",
+                                                "Orphan text.")))
                 .isInstanceOfSatisfying(
                         BusinessException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR))
@@ -155,7 +169,11 @@ class GrammarPublicationIntegrationTests {
                                 publish(
                                         UUID.randomUUID(),
                                         LESSON,
-                                        lessonSnapshot(topicId, UUID.randomUUID(), "Pinned text.")))
+                                        lessonSnapshot(
+                                                topicId,
+                                                UUID.randomUUID(),
+                                                "wrong-pin",
+                                                "Pinned text.")))
                 .isInstanceOfSatisfying(
                         BusinessException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR))
@@ -209,13 +227,13 @@ class GrammarPublicationIntegrationTests {
                 .formatted(slug, name);
     }
 
-    private static String lessonSnapshot(UUID topicId, UUID pinned, String text) {
+    private static String lessonSnapshot(UUID topicId, UUID pinned, String slug, String text) {
         return """
                 {"schema_version": 1, "content_type": "GRAMMAR_LESSON",
                  "topic_id": "%s", "pinned_topic_revision_id": "%s", "title": "Definite article",
-                 "position": 1, "estimated_minutes": 5,
+                 "slug": "%s", "position": 1, "estimated_minutes": 5,
                  "body": {"blocks": [{"type": "paragraph", "text": "%s"}]}}
                 """
-                .formatted(topicId, pinned, text);
+                .formatted(topicId, pinned, slug, text);
     }
 }
