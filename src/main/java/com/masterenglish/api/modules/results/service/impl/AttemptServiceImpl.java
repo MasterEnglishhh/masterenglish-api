@@ -250,6 +250,36 @@ public class AttemptServiceImpl implements AttemptService {
         return mapActiveAttempt(loaded);
     }
 
+    /**
+     * B18: an untimed attempt idle for seven days is abandoned by the first write that finds it.
+     * The check reads the row that write already locked, so a normal write runs no extra SQL.
+     */
+    private boolean abandonIfIdle(LockAttemptRow locked, Instant now) {
+        boolean idle =
+                "IN_PROGRESS".equals(locked.getStatus())
+                        && locked.getDeadlineAt() == null
+                        && !locked.getLastActiveAt()
+                                .isAfter(now.minus(ResultsLimits.ABANDON_AFTER));
+        if (idle) {
+            attempts.abandonAttempt(locked.getId(), now);
+        }
+        return idle;
+    }
+
+    /**
+     * Refusal of an attempt that the idle check just abandoned. The abandonment must commit with
+     * the 409, so submit keeps its transaction on this exception.
+     */
+    static final class AttemptNotOpenException extends BusinessException {
+
+        AttemptNotOpenException(String status) {
+            super(
+                    ErrorCode.ATTEMPT_NOT_OPEN,
+                    "The attempt is no longer open.",
+                    Map.of("attemptStatus", status));
+        }
+    }
+
     @Override
     public SaveAnswerResponse saveAnswer(
             UUID userId,
@@ -287,6 +317,9 @@ public class AttemptServiceImpl implements AttemptService {
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Attempt not found."));
         Instant now = now();
+        if (abandonIfIdle(locked, now)) {
+            return SaveAnswerOutcome.closed("ABANDONED");
+        }
         if ("IN_PROGRESS".equals(locked.getStatus())
                 && locked.getDeadlineAt() != null
                 && !locked.getDeadlineAt().isAfter(now)) {
@@ -359,7 +392,7 @@ public class AttemptServiceImpl implements AttemptService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = AttemptNotOpenException.class)
     public AttemptSubmitResponse submit(UUID userId, UUID attemptId) {
         LockAttemptRow locked =
                 attempts.lockAttemptForUpdate(attemptId, userId)
@@ -368,12 +401,12 @@ public class AttemptServiceImpl implements AttemptService {
                                         new BusinessException(
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Attempt not found."));
+        if (abandonIfIdle(locked, now())) {
+            throw new AttemptNotOpenException("ABANDONED");
+        }
         String status = locked.getStatus();
         if ("ABANDONED".equals(status)) {
-            throw new BusinessException(
-                    ErrorCode.ATTEMPT_NOT_OPEN,
-                    "The attempt is no longer open.",
-                    Map.of("attemptStatus", status));
+            throw new AttemptNotOpenException(status);
         }
         if ("SUBMITTED".equals(status)) {
             ResultHeaderRow header =
