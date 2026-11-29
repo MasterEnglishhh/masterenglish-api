@@ -153,6 +153,8 @@ public interface AttemptRepository
 
         Instant getDeadlineAt();
 
+        Instant getLastActiveAt();
+
         String getStatus();
     }
 
@@ -293,6 +295,18 @@ public interface AttemptRepository
             @Param("userId") UUID userId,
             @Param("cutoff") Instant cutoff,
             @Param("now") Instant now);
+
+    /** B18 for the one attempt a write has locked: idle, untimed and open becomes ABANDONED. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            value =
+                    """
+                    UPDATE attempts
+                    SET status = 'ABANDONED', abandoned_at = :now, updated_at = :now
+                    WHERE id = :attemptId AND status = 'IN_PROGRESS'
+                    """,
+            nativeQuery = true)
+    int abandonAttempt(@Param("attemptId") UUID attemptId, @Param("now") Instant now);
 
     @Query(
             value =
@@ -469,7 +483,8 @@ public interface AttemptRepository
                     """
                     SELECT id, user_id AS userId, category, source_type AS sourceType,
                            scoring_version AS scoringVersion, total_count AS totalCount,
-                           started_at AS startedAt, deadline_at AS deadlineAt, status
+                           started_at AS startedAt, deadline_at AS deadlineAt,
+                           last_active_at AS lastActiveAt, status
                     FROM attempts
                     WHERE id = :attemptId AND user_id = :userId
                     FOR UPDATE

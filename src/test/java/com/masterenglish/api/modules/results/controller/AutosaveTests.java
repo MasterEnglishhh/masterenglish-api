@@ -461,6 +461,93 @@ class AutosaveTests {
         assertThat(applicationEvents.stream(AttemptSubmitted.class).toList()).hasSize(1);
     }
 
+    /**
+     * B18: an untimed attempt idle for seven days is abandoned by the next autosave. The refusal is
+     * a 409, the abandonment is committed with it, and no answer is written.
+     */
+    @Test
+    void autosaveAfterSevenIdleDaysAbandonsAndCommits() throws Exception {
+        JsonNode attempt = startS01();
+        UUID attemptId = UUID.fromString(attempt.path("id").asText());
+        UUID snapshotId =
+                UUID.fromString(attempt.path("questions").get(0).path("snapshotId").asText());
+        UUID opt1 =
+                UUID.fromString(
+                        attempt.path("questions")
+                                .get(0)
+                                .path("options")
+                                .get(0)
+                                .path("optionId")
+                                .asText());
+        idleFor(attemptId, 8);
+
+        putAnswer(attemptId, snapshotId, UUID.randomUUID().toString(), opt1, 0)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ATTEMPT_NOT_OPEN"))
+                .andExpect(jsonPath("$.attemptStatus").value("ABANDONED"));
+
+        assertThat(statusOf(attemptId)).isEqualTo("ABANDONED");
+        assertAllIsCorrectNull(attemptId);
+    }
+
+    /** Six idle days is still inside the window: the autosave is saved as usual. */
+    @Test
+    void autosaveWithinSevenIdleDaysStillSaves() throws Exception {
+        JsonNode attempt = startS01();
+        UUID attemptId = UUID.fromString(attempt.path("id").asText());
+        UUID snapshotId =
+                UUID.fromString(attempt.path("questions").get(0).path("snapshotId").asText());
+        UUID opt1 =
+                UUID.fromString(
+                        attempt.path("questions")
+                                .get(0)
+                                .path("options")
+                                .get(0)
+                                .path("optionId")
+                                .asText());
+        idleFor(attemptId, 6);
+
+        putAnswer(attemptId, snapshotId, UUID.randomUUID().toString(), opt1, 0)
+                .andExpect(status().isOk());
+
+        assertThat(statusOf(attemptId)).isEqualTo("IN_PROGRESS");
+    }
+
+    /** A submit after seven idle days is refused and scores nothing. */
+    @Test
+    void submitAfterSevenIdleDaysAbandonsWithoutScore() throws Exception {
+        JsonNode attempt = startS01();
+        UUID attemptId = UUID.fromString(attempt.path("id").asText());
+        idleFor(attemptId, 8);
+
+        mockMvc.perform(
+                        post("/api/v1/attempts/{a}/submit", attemptId)
+                                .with(user(learner))
+                                .with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ATTEMPT_NOT_OPEN"))
+                .andExpect(jsonPath("$.attemptStatus").value("ABANDONED"));
+
+        assertThat(statusOf(attemptId)).isEqualTo("ABANDONED");
+        assertThat(applicationEvents.stream(AttemptSubmitted.class).toList()).isEmpty();
+    }
+
+    /** Moves an untimed attempt's last activity back by whole days, as if the learner went away. */
+    private void idleFor(UUID attemptId, int days) {
+        Instant idleSince =
+                Instant.now().minus(days, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS);
+        jdbc.update(
+                "UPDATE attempts SET started_at = ?, last_active_at = ? WHERE id = ?",
+                Timestamp.from(idleSince.minus(1, ChronoUnit.HOURS)),
+                Timestamp.from(idleSince),
+                attemptId);
+    }
+
+    private String statusOf(UUID attemptId) {
+        return jdbc.queryForObject(
+                "SELECT status FROM attempts WHERE id = ?", String.class, attemptId);
+    }
+
     private org.springframework.test.web.servlet.ResultActions putAnswer(
             UUID attemptId, UUID snapshotId, String key, UUID optionId, int expectedVersion)
             throws Exception {

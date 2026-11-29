@@ -49,13 +49,48 @@ final class RequestHasher {
         }
 
         try {
-            String canonical = CANONICAL_MAPPER.writeValueAsString(root);
+            return sha256Hex(CANONICAL_MAPPER.writeValueAsString(root));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to hash start attempt request", e);
+        }
+    }
+
+    /**
+     * True when a stored hash belongs to this request. Attempts stored by the V13 engine kept their
+     * own hash form, so the same Idempotency-Key must still replay them.
+     */
+    static boolean matches(String stored, StartAttemptRequest request) {
+        return stored.equals(hash(request)) || stored.equals(legacyHash(request));
+    }
+
+    /**
+     * The V13 form: {@code GRAMMAR_TOPIC|topic|count} or {@code MIXED_GRAMMAR|[sorted
+     * topics]|count}, with the topics in natural UUID order. Null for any other request.
+     */
+    static String legacyHash(StartAttemptRequest request) {
+        SourceRequest src = request.source();
+        Integer count = request.questionCount();
+        if (count == null) {
+            return null;
+        }
+        if ("GRAMMAR_TOPIC".equals(src.type())) {
+            return sha256Hex("GRAMMAR_TOPIC|" + src.topicId() + "|" + count);
+        }
+        if ("MIXED_GRAMMAR".equals(src.type())) {
+            List<UUID> topics = src.topicIds().stream().sorted().toList();
+            return sha256Hex("MIXED_GRAMMAR|" + topics + "|" + count);
+        }
+        return null;
+    }
+
+    private static String sha256Hex(String text) {
+        try {
             byte[] digest =
                     MessageDigest.getInstance("SHA-256")
-                            .digest(canonical.getBytes(StandardCharsets.UTF_8));
+                            .digest(text.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
-        } catch (JsonProcessingException | NoSuchAlgorithmException e) {
-            throw new IllegalStateException("Failed to hash start attempt request", e);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available.", e);
         }
     }
 
