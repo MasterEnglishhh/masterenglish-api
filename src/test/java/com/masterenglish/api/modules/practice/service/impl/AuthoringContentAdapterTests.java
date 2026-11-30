@@ -2,10 +2,14 @@ package com.masterenglish.api.modules.practice.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.error.BusinessException;
+import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.MediaDescriptor;
 import java.util.ArrayList;
 import java.util.List;
@@ -112,5 +116,59 @@ class AuthoringContentAdapterTests {
         assertThat(material.path("material_type").asText()).isEqualTo("AUDIO");
         assertThat(material.path("media_asset_id").asText()).isEqualTo(CLIP.toString());
         assertThat(material.path("body").path("duration_seconds").asInt()).isEqualTo(42);
+    }
+
+    @Test
+    void audioWithoutAnyDurationIsRejectedByTheM05Parser() throws Exception {
+        JsonNode out =
+                convert(
+                        "[{\"position\":1,\"material_type\":\"AUDIO\",\"usage_role\":\"STIMULUS\","
+                                + "\"media_id\":\""
+                                + CLIP
+                                + "\"}]",
+                        Map.of());
+        ContentEvents contentEvents = mock(ContentEvents.class);
+        when(contentEvents.describeMedia(any())).thenReturn(Map.of());
+
+        assertThatThrownBy(
+                        () ->
+                                SnapshotJsonSupport.parseAndValidateMaterials(
+                                        out, contentEvents, "materials"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("duration_seconds");
+    }
+
+    @Test
+    void vocabularyDeckInConfigMustMatchTheSetDeck() throws Exception {
+        UUID setDeck = UUID.fromString("22222222-2222-4222-8222-222222222222");
+        UUID configDeck = UUID.fromString("33333333-3333-4333-8333-333333333333");
+        JsonNode setData =
+                MAPPER.readTree(
+                        "{\"deck_id\":\""
+                                + setDeck
+                                + "\",\"selection_config\":{\"version\":1,\"question_count\":1,\"deck_id\":\""
+                                + configDeck
+                                + "\"}}");
+
+        assertThatThrownBy(() -> AuthoringContentAdapter.dynamicConfig("VOCABULARY", setData))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("phải khớp");
+    }
+
+    @Test
+    void toeicAuthoringConfigBecomesTheSelectionShape() throws Exception {
+        JsonNode setData =
+                MAPPER.readTree(
+                        "{\"part_number\":5,\"selection_config\":{\"version\":1,\"question_count\":20,"
+                                + "\"difficulty\":\"MEDIUM\"}}");
+
+        AuthoringContentAdapter.DynamicConfig dynamic =
+                AuthoringContentAdapter.dynamicConfig("TOEIC", setData);
+
+        assertThat(dynamic.config().path("questionCount").asInt()).isEqualTo(20);
+        assertThat(dynamic.config().path("partNumbers").get(0).asInt()).isEqualTo(5);
+        assertThat(dynamic.config().path("difficulty").asText()).isEqualTo("MEDIUM");
+        assertThat(dynamic.config().has("version")).isFalse();
+        assertThat(dynamic.deckId()).isNull();
     }
 }
