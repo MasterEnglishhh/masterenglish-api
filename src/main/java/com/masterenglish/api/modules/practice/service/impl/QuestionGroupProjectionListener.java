@@ -5,6 +5,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.error.BusinessException;
+import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.RevisionPublished;
 import com.masterenglish.api.modules.practice.entity.GroupMaterial;
@@ -16,6 +18,7 @@ import com.masterenglish.api.modules.practice.repository.QuestionRepository;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -33,6 +36,7 @@ public class QuestionGroupProjectionListener {
     private final QuestionRepository questions;
     private final ObjectMapper mapper;
     private final ContentEvents contentEvents;
+    private final StoredUnitValidator storedUnits;
     private final Clock clock;
 
     public QuestionGroupProjectionListener(
@@ -41,12 +45,14 @@ public class QuestionGroupProjectionListener {
             QuestionRepository questions,
             ObjectMapper mapper,
             ContentEvents contentEvents,
+            StoredUnitValidator storedUnits,
             Clock clock) {
         this.questionGroups = questionGroups;
         this.groupMaterials = groupMaterials;
         this.questions = questions;
         this.mapper = mapper;
         this.contentEvents = contentEvents;
+        this.storedUnits = storedUnits;
         this.clock = clock;
     }
 
@@ -131,10 +137,28 @@ public class QuestionGroupProjectionListener {
                 String blankKey =
                         child.hasNonNull("blank_key") ? child.path("blank_key").asText() : null;
                 Question question = questions.findByIdForUpdate(qId).orElseThrow();
+                if ("TOEIC".equals(category)
+                        && !Objects.equals(question.getPartNumber(), partNumber)) {
+                    // Checked before the flush: a wrong Part would otherwise trip questions_c13 as a 500.
+                    throw new BusinessException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Câu con không cùng Part với nhóm (V-14): " + qId);
+                }
                 question.assignGroup(id, pos, blankKey);
                 questions.save(question);
             }
             questions.flush();
+            if ("TOEIC".equals(category)) {
+                List<String> violations =
+                        storedUnits.violations(
+                                questionGroups.findById(id).orElseThrow(),
+                                questions.findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(id));
+                if (!violations.isEmpty()) {
+                    throw new BusinessException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Nhóm câu hỏi TOEIC không đạt luật tạo đề: " + violations);
+                }
+            }
         }
     }
 

@@ -2060,6 +2060,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
         UUID q1 = createAndPublishQuestion("TOEIC", 3, "Concurrent q1?");
         UUID q2 = createAndPublishQuestion("TOEIC", 3, "Concurrent q2?");
         UUID q3 = createAndPublishQuestion("TOEIC", 3, "Concurrent q3?");
+        UUID p5 = createAndPublishQuestion("TOEIC", 5, "Concurrent part 5");
         UUID q1RevId = latestPublishedRevision(q1);
         MediaAsset audioMedia = createReadyMedia("AUDIO", "audio/mpeg");
 
@@ -2117,7 +2118,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         Map<String, Object> setData = new LinkedHashMap<>();
         setData.put("category", "TOEIC");
-        setData.put("part_number", 3);
+        setData.put("part_number", 5);
         setData.put("title", "Concurrent Set");
         setData.put("selection_mode", "FIXED");
         setData.put(
@@ -2125,8 +2126,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 List.of(
                         Map.of(
                                 "position", 1,
-                                "question_id", q1.toString(),
-                                "pinned_revision_id", q1RevId.toString())));
+                                "question_id", p5.toString(),
+                                "pinned_revision_id", latestPublishedRevision(p5).toString())));
 
         MvcResult setRes =
                 mockMvc.perform(
@@ -2175,7 +2176,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                                                 "SELECT pg_backend_pid()",
                                                                 Integer.class);
                                                 holderPid.set(pid != null ? pid : 0);
-                                                itemRepository.findByIdForUpdate(q1).orElseThrow();
+                                                itemRepository.findByIdForUpdate(p5).orElseThrow();
                                                 lockHeld.countDown();
                                                 try {
                                                     releaseLock.await(
@@ -2705,5 +2706,119 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 Integer.class,
                                 p1Id))
                 .isEqualTo(2);
+    }
+
+    // ---- Task 4: luật publish bằng luật tạo đề ----
+    private UUID draftFixedPracticeSet(List<Map<String, Object>> entries) throws Exception {
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", "TOEIC");
+        set.put("title", "Task4 fixed set");
+        set.put("selection_mode", "FIXED");
+        set.put("entries", entries);
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/practice-sets")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreatePracticeSetDraftRequest(
+                                                                set,
+                                                                List.of(activeSource.getId()),
+                                                                "Task4 fixed set"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        return UUID.fromString(
+                objectMapper
+                        .readTree(res.getResponse().getContentAsString())
+                        .path("latestRevisionId")
+                        .asText());
+    }
+
+    private static Map<String, Object> fixedEntry(int position, UUID questionId, UUID pinnedRevisionId) {
+        return Map.of(
+                "position", position,
+                "question_id", questionId.toString(),
+                "pinned_revision_id", pinnedRevisionId.toString());
+    }
+
+    @Test
+    @DisplayName("Task 4: bộ đề FIXED kiểm tra trùng câu giữa các vị trí entries")
+    void fixedEntriesRejectDuplicates() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 5, "Task4 duplicate");
+        UUID pinned = latestPublishedRevision(q1);
+        UUID revId =
+                draftFixedPracticeSet(List.of(fixedEntry(1, q1, pinned), fixedEntry(2, q1, pinned)));
+
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revId + "/validate")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false))
+                .andExpect(jsonPath("$.errors[0].message").value("question_id bị trùng trong practice set."));
+    }
+
+    @Test
+    @DisplayName("Task 4: bộ đề FIXED từ chối câu không làm được bài (câu lẻ Part 3 không có nhóm)")
+    void fixedEntriesRejectUnpracticableUnit() throws Exception {
+        UUID p3 = createAndPublishQuestion("TOEIC", 3, "Task4 lone part 3");
+        UUID revId = draftFixedPracticeSet(List.of(fixedEntry(1, p3, latestPublishedRevision(p3))));
+
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/revisions/" + revId + "/validate")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.valid").value(false))
+                        .andReturn();
+        assertThat(res.getResponse().getContentAsString()).contains("V-14");
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @DisplayName("Task 4: nhóm TOEIC có câu con sai luật tạo đề bị từ chối khi publish và không ghi thành viên")
+    void toeicGroupFailingSealRulesCannotPublish() throws Exception {
+        UUID part5Child = createAndPublishQuestion("TOEIC", 5, "Task4 part 5 child");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task4 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task4 Q3");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        Map<String, Object> data =
+                imageGroupData(
+                        image.getId(),
+                        List.of(groupChild(part5Child, 1), groupChild(q2, 2), groupChild(q3, 3)));
+        MvcResult created =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/question-groups")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateQuestionGroupDraftRequest(
+                                                                data,
+                                                                List.of(activeSource.getId()),
+                                                                "Task4 group"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        UUID revId =
+                UUID.fromString(
+                        objectMapper
+                                .readTree(created.getResponse().getContentAsString())
+                                .path("latestRevisionId")
+                                .asText());
+        submitAndApprove(revId);
+
+        MvcResult published =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/revisions/" + revId + "/publish")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf()))
+                        .andReturn();
+        assertThat(published.getResponse().getStatus()).isEqualTo(400);
+        assertThat(published.getResponse().getContentAsString()).contains("V-14");
+        assertThat(questionRepository.findById(part5Child).orElseThrow().getGroupId()).isNull();
     }
 }
