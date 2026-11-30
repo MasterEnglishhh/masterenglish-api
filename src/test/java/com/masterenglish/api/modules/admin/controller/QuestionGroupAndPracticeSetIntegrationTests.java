@@ -2574,6 +2574,126 @@ class QuestionGroupAndPracticeSetIntegrationTests {
         assertGroupMembership(q1, groupId, 1);
     }
 
+    @Test
+    @DisplayName(
+            "Task 2: publish lại câu con Part 6 không có khóa group vẫn giữ blank_key và làm được bài")
+    void republishingPartSixChildKeepsBlankKey() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 6, "Task2 blank Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 6, "Task2 blank Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 6, "Task2 blank Q3");
+        UUID q4 = createAndPublishQuestion("TOEIC", 6, "Task2 blank Q4");
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("category", "TOEIC");
+        data.put("part_number", 6);
+        data.put("group_type", "TEXT_COMPLETION");
+        data.put("title", "Task2 text completion");
+        data.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position",
+                                1,
+                                "material_type",
+                                "TEXT",
+                                "usage_role",
+                                "STIMULUS",
+                                "body",
+                                "The board will {{blank:b1}} the report. Please {{blank:b2}} "
+                                        + "before Friday. Our {{blank:b3}} meeting is set. "
+                                        + "Register {{blank:b4}} today.")));
+        data.put(
+                "children",
+                List.of(
+                        Map.of("question_id", q1.toString(), "position", 1, "blank_key", "b1"),
+                        Map.of("question_id", q2.toString(), "position", 2, "blank_key", "b2"),
+                        Map.of("question_id", q3.toString(), "position", 3, "blank_key", "b3"),
+                        Map.of("question_id", q4.toString(), "position", 4, "blank_key", "b4")));
+        UUID groupId = publishGroupDraft(data);
+
+        publishRevisionOk(reviseQuestion(q2, edit -> edit.putNull("group")));
+        assertGroupMembership(q2, groupId, 2);
+        assertThat(questionRepository.findById(q2).orElseThrow().getBlankKey()).isEqualTo("b2");
+
+        UUID setId = publishFixedSetWithGroup(groupId);
+        assertThat(startPracticeSetAttempt(setId).path("totalCount").asInt()).isEqualTo(4);
+    }
+
+    private void assertQuestionPublishRejected(Map<String, Object> data, String detail)
+            throws Exception {
+        MvcResult created =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/questions")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateQuestionDraftRequest(
+                                                                data,
+                                                                List.of(activeSource.getId()),
+                                                                "Task3 rejected question"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        UUID revisionId =
+                UUID.fromString(
+                        objectMapper
+                                .readTree(created.getResponse().getContentAsString())
+                                .path("latestRevisionId")
+                                .asText());
+        submitAndApprove(revisionId);
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revisionId + "/publish")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(detail));
+    }
+
+    @Test
+    @DisplayName("Task 3: học liệu AUDIO soạn theo M08 thiếu thời lượng bị từ chối khi publish, không phải 500")
+    void audioMaterialWithoutDurationIsRejectedAtPublish() throws Exception {
+        // A READY audio asset always carries a duration (media_assets_c9), so the case is a
+        // PENDING asset: its duration is unknown and the author gave none.
+        MediaAsset pending =
+                mediaAssetRepository.saveAndFlush(
+                        new MediaAsset(
+                                UUID.randomUUID(),
+                                "AUDIO",
+                                "CONTENT",
+                                "pending-clip.mp3",
+                                "audio/mpeg",
+                                activeSource.getId(),
+                                contentAdminUser.getId(),
+                                "PENDING"));
+        List<Map<String, Object>> options = makeOptions(4);
+        Map<String, Object> vocab = new LinkedHashMap<>();
+        vocab.put("category", "VOCABULARY");
+        vocab.put("question_type_code", "SINGLE_CHOICE");
+        vocab.put("practice_mode", "LISTEN_AND_CHOOSE");
+        vocab.put("difficulty", "MEDIUM");
+        vocab.put("explanation", "Task3 listening without duration");
+        vocab.put("options", options);
+        vocab.put("answer_key", Map.of("correctOptionId", options.get(0).get("id")));
+        vocab.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position",
+                                1,
+                                "document_key",
+                                "listen_clip",
+                                "material_type",
+                                "AUDIO",
+                                "usage_role",
+                                "STIMULUS",
+                                "media_id",
+                                pending.getId().toString())));
+        vocab.put("topic_ids", List.of());
+        vocab.put("word_sense_ids", List.of());
+        assertQuestionPublishRejected(
+                vocab, "AudioBody phải có duration_seconds là số nguyên từ 1 đến 3600.");
+    }
+
     private static Map<String, Object> p3Transcript(int position) {
         return Map.of(
                 "position",

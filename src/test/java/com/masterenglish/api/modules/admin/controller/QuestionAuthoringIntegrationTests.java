@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.TestcontainersConfiguration;
+import com.masterenglish.api.common.events.VocabularyEvents;
 import com.masterenglish.api.common.security.RoleCode;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
 import com.masterenglish.api.modules.admin.dto.request.ArchiveItemRequest;
@@ -39,6 +40,8 @@ import com.masterenglish.api.modules.practice.entity.Question;
 import com.masterenglish.api.modules.practice.repository.QuestionOptionRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionTopicRepository;
+import com.masterenglish.api.modules.vocabulary.service.VocabularySeedService;
+import com.masterenglish.api.modules.vocabulary.service.impl.VocabularySeedServiceImpl;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -92,6 +95,8 @@ class QuestionAuthoringIntegrationTests {
     @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private TransactionTemplate transactionTemplate;
+    @Autowired private VocabularySeedService seedService;
+    @Autowired private VocabularyEvents vocabularyEvents;
 
     private MockMvc mockMvc;
     private User contentAdminUser;
@@ -1918,10 +1923,19 @@ class QuestionAuthoringIntegrationTests {
 
     private void assertDynamicSetRejected(
             String category, Map<String, Object> config, String message) throws Exception {
+        assertDynamicSetRejected(category, null, config, message);
+    }
+
+    private void assertDynamicSetRejected(
+            String category, UUID setDeckId, Map<String, Object> config, String message)
+            throws Exception {
         Map<String, Object> set = new LinkedHashMap<>();
         set.put("category", category);
-        set.put("title", "Task5 " + category + " without source");
+        set.put("title", "Task5 " + category + " rejected");
         set.put("selection_mode", "DYNAMIC");
+        if (setDeckId != null) {
+            set.put("deck_id", setDeckId.toString());
+        }
         set.put("selection_config", config);
         MvcResult res =
                 mockMvc.perform(
@@ -2001,5 +2015,62 @@ class QuestionAuthoringIntegrationTests {
                 "GRAMMAR",
                 Map.of("version", 1, "question_count", 1),
                 "DYNAMIC GRAMMAR phải khai báo đúng một trong topic_id hoặc grammarTopicIds.");
+    }
+
+    @Test
+    @DisplayName("Task 5: bộ đề DYNAMIC từ vựng soạn theo M08 mở được bài theo bộ thẻ đã chọn")
+    void m08VocabularyDynamicSetStartsAttempt() throws Exception {
+        seedService.seedVocabularyData(contentAdminUser.getId());
+        var cards = vocabularyEvents.getDeckCards(VocabularySeedServiceImpl.DECK_1_ID);
+        for (int i = 0; i < 3; i++) {
+            createAndPublishQuestion(vocabularyQuestion(cards.get(i).wordSenseId(), i));
+        }
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", "VOCABULARY");
+        set.put("title", "Task5 vocabulary set");
+        set.put("selection_mode", "DYNAMIC");
+        set.put("deck_id", VocabularySeedServiceImpl.DECK_1_ID.toString());
+        set.put("selection_config", Map.of("version", 1, "question_count", 3));
+        UUID setId = draftAndPublishPracticeSet(set);
+
+        JsonNode attempt = startPracticeSetAttempt(setId);
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(3);
+    }
+
+    private Map<String, Object> vocabularyQuestion(UUID wordSenseId, int n) {
+        List<Map<String, Object>> options = makeOptions(4);
+        Map<String, Object> question = new LinkedHashMap<>();
+        question.put("category", "VOCABULARY");
+        question.put("question_type_code", "SINGLE_CHOICE");
+        question.put("practice_mode", "STANDARD");
+        question.put("difficulty", "MEDIUM");
+        question.put("prompt", "Task5 vocabulary " + n);
+        question.put("explanation", "Task5 vocabulary explanation");
+        question.put("topic_ids", List.of());
+        question.put("word_sense_ids", List.of(wordSenseId.toString()));
+        question.put("options", options);
+        question.put("answer_key", Map.of("correctOptionId", options.get(0).get("id")));
+        return question;
+    }
+
+    @Test
+    @DisplayName("Task 5: deck_id ở bộ đề và trong selection_config khác nhau bị từ chối")
+    void m08VocabularyDynamicSetWithConflictingDeckIsRejected() throws Exception {
+        seedService.seedVocabularyData(contentAdminUser.getId());
+        assertDynamicSetRejected(
+                "VOCABULARY",
+                VocabularySeedServiceImpl.DECK_1_ID,
+                Map.of("version", 1, "question_count", 1, "deck_id", UUID.randomUUID().toString()),
+                "deck_id của bộ đề và selection_config phải khớp.");
+    }
+
+    @Test
+    @DisplayName("Task 5: bộ đề DYNAMIC từ vựng trỏ tới bộ thẻ không hoạt động bị từ chối")
+    void m08VocabularyDynamicSetWithInactiveDeckIsRejected() throws Exception {
+        assertDynamicSetRejected(
+                "VOCABULARY",
+                UUID.randomUUID(),
+                Map.of("version", 1, "question_count", 1),
+                "deck_id phải tham chiếu bộ từ vựng đang hoạt động.");
     }
 }
