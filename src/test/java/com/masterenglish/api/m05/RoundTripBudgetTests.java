@@ -263,7 +263,9 @@ class RoundTripBudgetTests {
                 listenerSqls);
         assertThat((long) listenerSqls.size())
                 .as("submitListenerAsync SQLs: %s", listenerSqls)
-                .isLessThanOrEqualTo(3L);
+                // M06 adds user locking and a bulk historical fold; includes publication
+                // bookkeeping.
+                .isLessThanOrEqualTo(7L);
 
         // 5. submitAgain <= 3
         ThreadSqlRecorder.start();

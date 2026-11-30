@@ -192,7 +192,7 @@ class SubmitConcurrencyAndListenerTests {
                             return rows;
                         })
                 .when(mistakes)
-                .recordSubmittedAttempt(any(), any(), any(), any(), any());
+                .claim(any(), any(), any());
 
         AttemptSubmitted deserialized =
                 deserialize((String) pubs.get(0).get("serialized_event"), AttemptSubmitted.class);

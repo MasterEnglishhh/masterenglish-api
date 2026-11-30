@@ -3,6 +3,8 @@
 Backend Java 21, Spring Boot 4.1.2, Gradle và PostgreSQL 17.
 Database baseline hiện hành: [APPROVED_BASELINE.md](docs/database/APPROVED_BASELINE.md).
 
+Backend M06 (kết quả, thống kê, sổ lỗi và luyện lại lỗi): [spec](docs/m06/00-spec.md), [hợp đồng API cho frontend](docs/m06/01-api-contract.md), [bằng chứng nghiệm thu và lưu ý nâng cấp](docs/m06/02-acceptance-evidence.md).
+
 ## Chạy local trên Windows
 
 Working directory là thư mục `masterenglish-api`. Backend đọc cấu hình local từ

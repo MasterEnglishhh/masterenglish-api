@@ -27,13 +27,16 @@ public class AttemptStatisticsServiceImpl implements AttemptStatisticsService {
     private static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
 
     private final AttemptRepository attempts;
+    private final com.masterenglish.api.modules.results.service.ResultsReportService reports;
 
-    public AttemptStatisticsServiceImpl(AttemptRepository attempts) {
+    public AttemptStatisticsServiceImpl(
+            AttemptRepository attempts,
+            com.masterenglish.api.modules.results.service.ResultsReportService reports) {
         this.attempts = attempts;
+        this.reports = reports;
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<TopicStatisticsResponse> topics(UUID userId, String category, String view) {
         if (!SUPPORTED_CATEGORY.equals(category)) {
             throw new BusinessException(
@@ -43,21 +46,11 @@ public class AttemptStatisticsServiceImpl implements AttemptStatisticsService {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR, "Only allocation view is supported.");
         }
-        return attempts.topicStatistics(userId).stream()
-                .map(
-                        row ->
-                                new TopicStatisticsResponse(
-                                        row.getTopicId(),
-                                        row.getAttemptCount(),
-                                        row.getQuestionCount(),
-                                        row.getCorrectCount(),
-                                        row.getQuestionCount() == 0
-                                                ? null
-                                                : AttemptGradingEngine.percent(
-                                                        row.getCorrectCount(),
-                                                        row.getQuestionCount()),
-                                        SUPPORTED_VIEW))
-                .toList();
+        return reports.topics(
+                userId,
+                new com.masterenglish.api.modules.results.dto.request.ResultsReportQuery(
+                        category, null, null, null, null, null, null),
+                view);
     }
 
     @Override

@@ -107,6 +107,183 @@ class AttemptHistoryTests {
     }
 
     @Test
+    void m06TopicViewsUseFrozenLabelsAndVocabularyHasAnUnclassifiedBucket() throws Exception {
+        UUID a = publishTopic(), b = publishTopic();
+        UUID question = publishQuestion(List.of(a, b));
+        JsonNode started = startGrammarTopic(learner, a, 1);
+        UUID id = UUID.fromString(started.path("id").asText());
+        submit(learner, id);
+        JsonNode overview =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts/statistics/overview")
+                                                .param("category", "GRAMMAR")
+                                                .param("topicId", b.toString())
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(overview.path("totals").path("questionCount").asInt()).isZero();
+        JsonNode multi =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts/statistics/topics")
+                                                .param("category", "GRAMMAR")
+                                                .param("view", "multi_label")
+                                                .param("topicId", b.toString())
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(multi).hasSize(1);
+        assertThat(multi.get(0).path("questionCount").asInt()).isEqualTo(1);
+        JsonNode membershipHistory =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts")
+                                                .param("topicId", b.toString())
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(membershipHistory.path("totalItems").asInt()).isEqualTo(1);
+        org.awaitility.Awaitility.await()
+                .atMost(java.time.Duration.ofSeconds(15))
+                .until(
+                        () ->
+                                jdbc.queryForObject(
+                                                "SELECT count(*) FROM mistake_processed_attempts WHERE attempt_id=?",
+                                                Integer.class,
+                                                id)
+                                        == 1);
+        JsonNode membershipMistakes =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/learning/mistakes")
+                                                .param("topicId", b.toString())
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(membershipMistakes.path("totalItems").asInt()).isEqualTo(1);
+        jdbc.update("DELETE FROM question_topics WHERE question_id=? AND topic_id=?", question, b);
+        JsonNode unchanged =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts/statistics/topics")
+                                                .param("category", "GRAMMAR")
+                                                .param("view", "multi_label")
+                                                .param("topicId", b.toString())
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(unchanged).isEqualTo(multi);
+        JsonNode vocabulary = startPracticeSet(learner, S02);
+        submit(learner, UUID.fromString(vocabulary.path("id").asText()));
+        JsonNode unclassified =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts/statistics/topics")
+                                                .param("category", "VOCABULARY")
+                                                .param("view", "allocation")
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(unclassified).hasSize(1);
+        assertThat(unclassified.get(0).path("topicId").isNull()).isTrue();
+        assertThat(unclassified.get(0).path("unclassified").asBoolean()).isTrue();
+    }
+
+    @Test
+    void m06LateTimeLimitUsesDeadlineForHistoryAndReports() throws Exception {
+        JsonNode started = startPracticeSet(learner, S01);
+        UUID id = UUID.fromString(started.path("id").asText());
+        java.time.LocalDate day = java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(4);
+        Instant deadline = day.atTime(12, 0).toInstant(java.time.ZoneOffset.UTC);
+        jdbc.update(
+                "UPDATE attempts SET started_at=?,deadline_at=?,time_limit_seconds=60 WHERE id=?",
+                Timestamp.from(deadline.minusSeconds(60)),
+                Timestamp.from(deadline),
+                id);
+        mockMvc.perform(get("/api/v1/attempts/" + id).with(user(learner)))
+                .andExpect(status().isOk());
+        JsonNode report =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts/statistics/overview")
+                                                .param("from", day.toString())
+                                                .param("to", day.toString())
+                                                .param("timezone", "UTC")
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(report.path("totals").path("questionCount").asInt())
+                .isEqualTo(started.path("totalCount").asInt());
+        JsonNode history =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts")
+                                                .param("from", day.toString())
+                                                .param("to", day.toString())
+                                                .param("timezone", "UTC")
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(history.path("totalItems").asInt()).isEqualTo(1);
+        assertThat(history.path("items").get(0).path("effectiveFinishedAt").asText())
+                .isEqualTo(deadline.toString());
+    }
+
+    @Test
+    void m06RejectsIncompleteDateRangeAndFiltersWholeAttemptsByPart() throws Exception {
+        mockMvc.perform(get("/api/v1/attempts").param("from", "2026-11-01").with(user(learner)))
+                .andExpect(status().isBadRequest());
+        JsonNode started = startPracticeSet(learner, S01);
+        UUID id = UUID.fromString(started.path("id").asText());
+        submit(learner, id);
+        JsonNode result =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts")
+                                                .param("partNumber", "5")
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(result.path("totalItems").asInt()).isEqualTo(1);
+        assertThat(result.path("items").get(0).path("partNumbers").toString()).contains("5");
+        JsonNode empty =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts")
+                                                .param("topicId", UUID.randomUUID().toString())
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(empty.path("totalItems").asInt()).isZero();
+    }
+
+    @Test
+    void m06ReportsOnlyCommittedSubmittedSnapshots() throws Exception {
+        JsonNode started = startPracticeSet(learner, S01);
+        UUID id = UUID.fromString(started.path("id").asText());
+        answerCorrect(learner, id, started.path("questions").get(0));
+        submit(learner, id);
+        JsonNode report =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts/statistics/overview")
+                                                .param("timezone", "UTC")
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(report.path("totals").path("questionCount").asInt())
+                .isEqualTo(started.path("totalCount").asInt());
+        assertThat(report.path("totals").path("correctCount").asInt()).isEqualTo(1);
+        assertThat(report.path("totals").path("wrongCount").asInt()).isZero();
+        assertThat(report.path("totals").path("unansweredCount").asInt())
+                .isEqualTo(started.path("totalCount").asInt() - 1);
+        JsonNode parts =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts/statistics/parts")
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(parts.path("items")).hasSize(7);
+        JsonNode trend =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts/statistics/trends")
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(trend.path("points")).hasSize(30);
+    }
+
+    @Test
     void attemptHistorySupportsFilteringPaginationAndOwnershipIsolation() throws Exception {
         UUID topicB = publishTopic();
         publishQuestion(topicB);
@@ -217,8 +394,9 @@ class AttemptHistoryTests {
                 Timestamp.from(now.minusSeconds(300)),
                 oldestOpen);
         jdbc.update(
-                "UPDATE attempts SET started_at = ?, submitted_at = ? WHERE id = ?",
+                "UPDATE attempts SET started_at = ?, submitted_at = ?, effective_finished_at = ? WHERE id = ?",
                 Timestamp.from(now.minusSeconds(400)),
+                Timestamp.from(now.minusSeconds(200)),
                 Timestamp.from(now.minusSeconds(200)),
                 middleSubmitted);
         jdbc.update(
@@ -384,7 +562,11 @@ class AttemptHistoryTests {
         return item;
     }
 
-    private void publishQuestion(UUID topicId) throws Exception {
+    private UUID publishQuestion(UUID topicId) throws Exception {
+        return publishQuestion(List.of(topicId));
+    }
+
+    private UUID publishQuestion(List<UUID> topicIds) throws Exception {
         UUID item = UUID.randomUUID();
         UUID right = UUID.randomUUID();
         UUID wrong = UUID.randomUUID();
@@ -404,7 +586,7 @@ class AttemptHistoryTests {
         data.put("answer_key", Map.of("correctOptionId", right.toString()));
         data.put("explanation", "Explanation.");
         data.put("materials", List.of());
-        data.put("topic_ids", List.of(topicId.toString()));
+        data.put("topic_ids", topicIds.stream().map(UUID::toString).toList());
         data.put("word_sense_ids", List.of());
         authoring.createItemWithDraft(
                 item,
@@ -419,6 +601,7 @@ class AttemptHistoryTests {
         authoring.submitForReview(revId, authorId);
         authoring.approve(revId, authorId, "ok");
         authoring.publish(revId, authorId);
+        return item;
     }
 
     private JsonNode read(ResultActions actions) throws Exception {

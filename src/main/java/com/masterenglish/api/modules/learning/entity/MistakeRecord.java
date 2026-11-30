@@ -49,4 +49,32 @@ public class MistakeRecord {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Column(name = "source_snapshot_id", nullable = false)
+    private UUID sourceSnapshotId;
+
+    @Column(name = "last_evaluated_at", nullable = false)
+    private Instant lastEvaluatedAt;
+
+    @Column(name = "last_evaluated_attempt_id", nullable = false)
+    private UUID lastEvaluatedAttemptId;
+
+    @Column(name = "resolved_at")
+    private Instant resolvedAt;
+
+    @Column(nullable = false, length = 16)
+    private String category;
+
+    @Column(name = "part_number")
+    private Short partNumber;
+
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.ARRAY)
+    @Column(name = "topic_ids", nullable = false, columnDefinition = "uuid[]")
+    private UUID[] topicIds;
+
+    @Column(name = "question_prompt", length = 500)
+    private String questionPrompt;
+
+    @Column(name = "display_number", nullable = false)
+    private int displayNumber;
 }

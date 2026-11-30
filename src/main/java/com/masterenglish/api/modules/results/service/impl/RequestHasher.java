@@ -31,6 +31,13 @@ final class RequestHasher {
         Map<String, Object> sourceMap = new TreeMap<>();
         sourceMap.put("type", src.type());
         switch (src.type()) {
+            case "MISTAKES" ->
+                    sourceMap.put(
+                            "mistakeIds",
+                            src.mistakeIds().stream()
+                                    .map(RequestHasher::uuidLower)
+                                    .sorted()
+                                    .toList());
             case "PRACTICE_SET" -> sourceMap.put("practiceSetId", uuidLower(src.practiceSetId()));
             case "GRAMMAR_TOPIC" -> sourceMap.put("topicId", uuidLower(src.topicId()));
             case "MIXED_GRAMMAR" -> {

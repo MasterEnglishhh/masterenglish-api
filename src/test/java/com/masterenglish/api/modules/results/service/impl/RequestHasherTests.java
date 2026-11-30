@@ -15,6 +15,66 @@ class RequestHasherTests {
     private static final UUID TOPIC_B = UUID.fromString("e5000000-0050-4000-8000-000000000002");
 
     @Test
+    void m05CanonicalHashesRemainUnchanged() {
+        assertThat(
+                        RequestHasher.hash(
+                                new StartAttemptRequest(
+                                        new SourceRequest("PRACTICE_SET", SET_ID, null, null),
+                                        null,
+                                        null)))
+                .isEqualTo("a2cb8c6368f2d3a97f9dd23a26aa07a3c3cc7698a55095f3835a1852a7a0906c");
+        assertThat(
+                        RequestHasher.hash(
+                                new StartAttemptRequest(
+                                        new SourceRequest("GRAMMAR_TOPIC", null, TOPIC_A, null),
+                                        10,
+                                        null)))
+                .isEqualTo("024f5e23b17e7940a7ebb286de9dd76f8269e84d96083cffc6ec0e8f3047956e");
+        assertThat(
+                        RequestHasher.hash(
+                                new StartAttemptRequest(
+                                        new SourceRequest(
+                                                "MIXED_GRAMMAR",
+                                                null,
+                                                null,
+                                                List.of(TOPIC_A, TOPIC_B)),
+                                        10,
+                                        null)))
+                .isEqualTo("4ba118573a04c59411f9a5aa2185b89d7c5d3a807168fcd71e8fb985ac263b54");
+    }
+
+    @Test
+    void mistakeOrderIsCanonicalButDifferentSelectionChangesHash() {
+        String hash =
+                RequestHasher.hash(
+                        new StartAttemptRequest(
+                                new SourceRequest(
+                                        "MISTAKES", null, null, null, List.of(TOPIC_A, TOPIC_B)),
+                                null,
+                                null));
+        assertThat(
+                        RequestHasher.hash(
+                                new StartAttemptRequest(
+                                        new SourceRequest(
+                                                "MISTAKES",
+                                                null,
+                                                null,
+                                                null,
+                                                List.of(TOPIC_B, TOPIC_A)),
+                                        null,
+                                        null)))
+                .isEqualTo(hash);
+        assertThat(
+                        RequestHasher.hash(
+                                new StartAttemptRequest(
+                                        new SourceRequest(
+                                                "MISTAKES", null, null, null, List.of(TOPIC_A)),
+                                        null,
+                                        null)))
+                .isNotEqualTo(hash);
+    }
+
+    @Test
     void modeDefaultHashesEqual() {
         StartAttemptRequest omittedMode =
                 new StartAttemptRequest(

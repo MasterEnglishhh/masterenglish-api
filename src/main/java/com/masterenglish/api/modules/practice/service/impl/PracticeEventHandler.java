@@ -18,4 +18,17 @@ class PracticeEventHandler {
     void on(SealRequested event) {
         event.reply().complete(selectionService.prepareSeal(event.requestId(), event.request()));
     }
+
+    @EventListener
+    void on(com.masterenglish.api.common.events.PracticeEvents.MistakeAvailabilityRequested event) {
+        event.reply().complete(selectionService.assessMistakeSources(event.questions()));
+    }
+
+    @EventListener
+    void on(com.masterenglish.api.common.events.PracticeEvents.MistakeSealRequested event) {
+        event.reply()
+                .complete(
+                        selectionService.prepareMistakeSeal(
+                                event.requestId(), event.category(), event.questionIds()));
+    }
 }

@@ -102,7 +102,12 @@ final class AttemptResultMapper {
                 ActiveAttemptMapper.resolveSourceTopics(
                         header.getSourceType(), header.getSourceTopicId(), header.getTopicIds());
         SourceResponse source =
-                new SourceResponse(header.getSourceType(), header.getSourceSetId(), topicIds);
+                new SourceResponse(
+                        header.getSourceType(),
+                        header.getSourceSetId(),
+                        topicIds,
+                        ActiveAttemptMapper.sourceMistakeIds(
+                                header.getSourceType(), header.getSourceConfigJson(), jsonMapper));
 
         List<GroupResultResponse> groups = new ArrayList<>(groupRows.size());
         for (ResultGroupRow row : groupRows) {
