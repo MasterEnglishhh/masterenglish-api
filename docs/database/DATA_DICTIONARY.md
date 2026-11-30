@@ -5,6 +5,8 @@ Có **61 bảng nghiệp vụ/hỗ trợ + 1 bảng native event_publication**; 
 Đây là thiết kế/reference SQL, chưa đồng bộ entity hoặc áp dụng migration vào DB dự án.
 PRIMARY KEY ngầm NOT NULL. DEFAULT không thay cho validation/API. Các điều kiện liên bảng bổ sung ở SCHEMA_CONTRACTS.md.
 
+**Bổ sung runtime M06 (V31/V32):** `mistake_records` giữ source snapshot, category/Part/topics/preview đã chốt, tuple đánh giá cuối, `resolved_at` và lifecycle OPEN/IMPROVING/RESOLVED. `attempt_source_mistakes(attempt_id,user_id,mistake_id)` có khóa chính `(attempt_id,mistake_id)` và hai FK ownership; source IDs đồng thời được giữ trong `attempts.source_config`. `mistake_processed_attempts` được backfill cho mọi bài SUBMITTED. Xem [spec M06 §7–9](../m06/00-spec.md) để biết invariant và cutover. Số bảng thiết kế ở trên không phải tổng bảng Flyway runtime sau M06.
+
 ## Danh mục bảng
 
 | Module | Bảng | Mục đích |

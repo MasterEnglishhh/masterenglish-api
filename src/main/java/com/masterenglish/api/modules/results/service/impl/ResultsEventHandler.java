@@ -12,10 +12,23 @@ class ResultsEventHandler {
 
     private final AttemptService attempts;
     private final AttemptStatisticsService statistics;
+    private final com.masterenglish.api.modules.results.service.GradedQuestionHistoryService
+            history;
 
-    ResultsEventHandler(AttemptService attempts, AttemptStatisticsService statistics) {
+    ResultsEventHandler(
+            AttemptService attempts,
+            AttemptStatisticsService statistics,
+            com.masterenglish.api.modules.results.service.GradedQuestionHistoryService history) {
         this.attempts = attempts;
         this.statistics = statistics;
+        this.history = history;
+    }
+
+    @EventListener
+    void on(
+            com.masterenglish.api.common.events.ResultsEvents.GradedQuestionHistoryRequested
+                    event) {
+        event.reply().complete(history.find(event.userId(), event.questionIds()));
     }
 
     @EventListener

@@ -21,7 +21,17 @@ public record ActiveAttemptResponse(
         List<QuestionResponse> questions,
         Map<UUID, SavedAnswerResponse> savedAnswers) {
 
-    public record SourceResponse(String type, UUID practiceSetId, List<UUID> topicIds) {}
+    public record SourceResponse(
+            String type, UUID practiceSetId, List<UUID> topicIds, List<UUID> mistakeIds) {
+        public SourceResponse(String type, UUID practiceSetId, List<UUID> topicIds) {
+            this(type, practiceSetId, topicIds, List.of());
+        }
+
+        public SourceResponse {
+            topicIds = List.copyOf(topicIds);
+            mistakeIds = List.copyOf(mistakeIds);
+        }
+    }
 
     public record GroupResponse(
             UUID groupSnapshotId,

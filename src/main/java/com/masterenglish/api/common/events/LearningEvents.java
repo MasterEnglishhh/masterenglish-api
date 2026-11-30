@@ -16,6 +16,24 @@ public class LearningEvents {
         this.events = events;
     }
 
+    public List<OwnedMistakeSource> findOwnedMistakeSources(UUID userId, List<UUID> ids) {
+        return events.request(
+                reply -> new OwnedMistakeSourcesRequested(userId, List.copyOf(ids), reply));
+    }
+
+    public void recordMistakeAttempt(UUID userId, UUID attemptId, List<UUID> ids) {
+        events.<Void>request(
+                reply -> new MistakeAttemptRequested(userId, attemptId, List.copyOf(ids), reply));
+    }
+
+    public record OwnedMistakeSource(UUID mistakeId, UUID questionId, String category) {}
+
+    public record OwnedMistakeSourcesRequested(
+            UUID userId, List<UUID> mistakeIds, EventReply<List<OwnedMistakeSource>> reply) {}
+
+    public record MistakeAttemptRequested(
+            UUID userId, UUID attemptId, List<UUID> mistakeIds, EventReply<Void> reply) {}
+
     /** Due flashcard counts per learner; learners without due cards are absent from the map. */
     public Map<UUID, Long> countDueCards(Set<UUID> userIds, Instant asOf) {
         return events.request(

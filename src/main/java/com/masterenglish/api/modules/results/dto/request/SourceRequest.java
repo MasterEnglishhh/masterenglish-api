@@ -5,4 +5,12 @@ import java.util.List;
 import java.util.UUID;
 
 public record SourceRequest(
-        @NotNull String type, UUID practiceSetId, UUID topicId, List<UUID> topicIds) {}
+        @NotNull String type,
+        UUID practiceSetId,
+        UUID topicId,
+        List<UUID> topicIds,
+        List<UUID> mistakeIds) {
+    public SourceRequest(String type, UUID practiceSetId, UUID topicId, List<UUID> topicIds) {
+        this(type, practiceSetId, topicId, topicIds, null);
+    }
+}

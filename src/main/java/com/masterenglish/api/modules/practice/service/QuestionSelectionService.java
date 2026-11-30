@@ -5,6 +5,17 @@ import com.masterenglish.api.common.events.PracticeEvents.SealSource;
 import java.util.UUID;
 
 public interface QuestionSelectionService {
+    java.util.Map<
+                    java.util.UUID,
+                    com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability>
+            assessMistakeSources(
+                    java.util.List<
+                                    com.masterenglish.api.common.events.PracticeEvents
+                                            .MistakeQuestionRef>
+                            questions);
+
+    com.masterenglish.api.common.events.PracticeEvents.MistakeSealResult prepareMistakeSeal(
+            java.util.UUID requestId, String category, java.util.List<java.util.UUID> questionIds);
 
     SealSource prepareSeal(UUID requestId, SealRequest request);
 }

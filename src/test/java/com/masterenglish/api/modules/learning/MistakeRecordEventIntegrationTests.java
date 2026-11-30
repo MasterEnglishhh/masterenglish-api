@@ -71,6 +71,10 @@ class MistakeRecordEventIntegrationTests {
     @Autowired private FailedEventPublications failedPublications;
     @Autowired private ApplicationContext context;
     @Autowired private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private com.masterenglish.api.modules.learning.service.impl.MistakeProjectionService projection;
+
     @MockitoSpyBean private MistakeRecordRepository mistakes;
 
     private UUID userId;
@@ -90,6 +94,26 @@ class MistakeRecordEventIntegrationTests {
                                                 "SELECT count(*) FROM event_publication WHERE completion_date"
                                                         + " IS NULL AND status <> 'FAILED'")
                                         == 0);
+    }
+
+    @Test
+    void correctAttemptsFromAnySourceResolveAnExistingMistake() {
+        ActiveAttemptResponse wrong = startS01();
+        attempts.submit(userId, wrong.id());
+        awaitStatus(wrong.id(), "COMPLETED");
+        for (int correct = 1; correct <= 2; correct++) {
+            ActiveAttemptResponse retry = startS01();
+            answerAllExceptWrong(retry, 0, -1);
+            attempts.submit(userId, retry.id());
+            awaitStatus(retry.id(), "COMPLETED");
+            assertThat(
+                            jdbc.queryForList(
+                                    "SELECT status FROM mistake_records WHERE user_id = ?",
+                                    String.class,
+                                    userId))
+                    .isNotEmpty()
+                    .containsOnly(correct == 1 ? "IMPROVING" : "RESOLVED");
+        }
     }
 
     @Test
@@ -143,8 +167,7 @@ class MistakeRecordEventIntegrationTests {
         listener.on(event);
         listener.on(event);
 
-        verify(mistakes, timeout(10_000).times(3))
-                .recordSubmittedAttempt(any(), any(), any(), any(), any());
+        verify(mistakes, timeout(10_000).times(3)).claim(any(), any(), any());
         await().during(Duration.ofMillis(500))
                 .atMost(Duration.ofSeconds(5))
                 .untilAsserted(() -> assertWrongCounts(1, event.outcomes().size()));
@@ -231,7 +254,7 @@ class MistakeRecordEventIntegrationTests {
         ActiveAttemptResponse attempt = startS01();
         doThrow(new DataAccessResourceFailureException("simulated outage"))
                 .when(mistakes)
-                .recordSubmittedAttempt(any(), any(), any(), any(), any());
+                .claim(any(), any(), any());
 
         assertThat(attempts.submit(userId, attempt.id()).status()).isEqualTo("SUBMITTED");
         awaitStatus(attempt.id(), "FAILED");
@@ -259,7 +282,7 @@ class MistakeRecordEventIntegrationTests {
                             return delegate(invocation);
                         })
                 .when(mistakes)
-                .recordSubmittedAttempt(any(), any(), any(), any(), any());
+                .claim(any(), any(), any());
         ActiveAttemptResponse attempt = startS01();
 
         attempts.submit(userId, attempt.id());
@@ -404,11 +427,67 @@ class MistakeRecordEventIntegrationTests {
     }
 
     private int record(UUID attemptId, Instant finishedAt, UUID[] wrong) {
-        return new TransactionTemplate(transactionManager)
-                .execute(
-                        status ->
-                                mistakes.recordSubmittedAttempt(
-                                        attemptId, userId, finishedAt, wrong, Instant.now()));
+        new TransactionTemplate(transactionManager)
+                .executeWithoutResult(
+                        status -> {
+                            if ("IN_PROGRESS"
+                                    .equals(
+                                            jdbc.queryForObject(
+                                                    "SELECT status FROM attempts WHERE id=?",
+                                                    String.class,
+                                                    attemptId))) {
+                                jdbc.update(
+                                        """
+                    UPDATE attempt_answers aa SET selected_option_id = CASE WHEN s.question_id=ANY(CAST(? AS uuid[]))
+                      THEN (SELECT o.id FROM attempt_snapshot_options o WHERE o.snapshot_id=s.id
+                            AND o.id<>(s.answer_key_snapshot->>'correct_option_snapshot_id')::uuid ORDER BY o.id LIMIT 1)
+                      ELSE (s.answer_key_snapshot->>'correct_option_snapshot_id')::uuid END,
+                      is_correct=NOT(s.question_id=ANY(CAST(? AS uuid[]))),answered_at=now()
+                    FROM attempt_question_snapshots s WHERE s.attempt_id=aa.attempt_id
+                      AND s.position=aa.question_position AND aa.attempt_id=?
+                    """,
+                                        wrong,
+                                        wrong,
+                                        attemptId);
+                                jdbc.update(
+                                        """
+                    UPDATE attempts SET status='SUBMITTED',started_at=LEAST(started_at,?::timestamptz-interval '1 minute'),
+                      submitted_at=now(),effective_finished_at=?,submit_reason='MANUAL',duration_seconds=60,
+                      answered_count=total_count,correct_count=(SELECT count(*) FROM attempt_answers WHERE attempt_id=? AND is_correct),
+                      score=(SELECT count(*) FROM attempt_answers WHERE attempt_id=? AND is_correct),
+                      listening_correct=(SELECT count(*) FROM attempt_answers aa JOIN attempt_question_snapshots s
+                        ON s.attempt_id=aa.attempt_id AND s.position=aa.question_position WHERE aa.attempt_id=? AND aa.is_correct AND s.part_number BETWEEN 1 AND 4),
+                      reading_correct=(SELECT count(*) FROM attempt_answers aa JOIN attempt_question_snapshots s
+                        ON s.attempt_id=aa.attempt_id AND s.position=aa.question_position WHERE aa.attempt_id=? AND aa.is_correct AND s.part_number BETWEEN 5 AND 7) WHERE id=?
+                    """,
+                                        Timestamp.from(finishedAt),
+                                        Timestamp.from(finishedAt),
+                                        attemptId,
+                                        attemptId,
+                                        attemptId,
+                                        attemptId,
+                                        attemptId);
+                            }
+                        });
+        return projection.apply(
+                new AttemptSubmitted(
+                        UUID.randomUUID(),
+                        attemptId,
+                        userId,
+                        "TOEIC",
+                        "PRACTICE_SET",
+                        "MANUAL",
+                        finishedAt,
+                        finishedAt,
+                        java.util.Arrays.stream(questionIds(attemptId))
+                                .map(
+                                        q ->
+                                                new QuestionOutcome(
+                                                        q,
+                                                        5,
+                                                        !java.util.Arrays.asList(wrong).contains(q),
+                                                        false))
+                                .toList()));
     }
 
     private static Object delegate(InvocationOnMock invocation) throws Throwable {

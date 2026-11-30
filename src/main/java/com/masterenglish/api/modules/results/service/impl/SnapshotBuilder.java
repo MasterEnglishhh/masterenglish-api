@@ -82,6 +82,34 @@ final class SnapshotBuilder {
             List<UUID> requestedTopicIds,
             SealSource seal,
             JsonMapper jsonMapper) {
+        return build(
+                attemptId,
+                requestId,
+                userId,
+                now,
+                attemptMode,
+                requestHash,
+                sourceType,
+                singleTopicId,
+                requestedTopicIds,
+                seal,
+                jsonMapper,
+                List.of());
+    }
+
+    static BuiltSnapshot build(
+            UUID attemptId,
+            UUID requestId,
+            UUID userId,
+            Instant now,
+            String attemptMode,
+            String requestHash,
+            String sourceType,
+            UUID singleTopicId,
+            List<UUID> requestedTopicIds,
+            SealSource seal,
+            JsonMapper jsonMapper,
+            List<UUID> mistakeIds) {
         List<UUID> sortedMixedTopics =
                 "MIXED_GRAMMAR".equals(sourceType) && requestedTopicIds != null
                         ? requestedTopicIds.stream()
@@ -103,7 +131,8 @@ final class SnapshotBuilder {
                         seal.questions().size(),
                         seal.practiceSetId(),
                         responseTopics,
-                        jsonMapper);
+                        jsonMapper,
+                        mistakeIds);
 
         NewAttemptRow attemptRow =
                 new NewAttemptRow(
@@ -298,7 +327,8 @@ final class SnapshotBuilder {
                         seal.category(),
                         attemptMode,
                         "IN_PROGRESS",
-                        new SourceResponse(sourceType, seal.practiceSetId(), responseTopics),
+                        new SourceResponse(
+                                sourceType, seal.practiceSetId(), responseTopics, mistakeIds),
                         seal.questions().size(),
                         now,
                         now,
@@ -425,7 +455,8 @@ final class SnapshotBuilder {
             int questionCount,
             UUID practiceSetId,
             List<UUID> topicIds,
-            JsonMapper mapper) {
+            JsonMapper mapper,
+            List<UUID> mistakeIds) {
         ObjectNode node = mapper.createObjectNode();
         node.put("category", category);
         node.put("mode", mode);
@@ -436,6 +467,10 @@ final class SnapshotBuilder {
         if (!topicIds.isEmpty()) {
             ArrayNode arr = node.putArray("topicIds");
             topicIds.forEach(id -> arr.add(id.toString()));
+        }
+        if (!mistakeIds.isEmpty()) {
+            ArrayNode selected = node.putArray("mistakeIds");
+            mistakeIds.forEach(id -> selected.add(id.toString()));
         }
         return writeJson(mapper, node);
     }
