@@ -1855,4 +1855,143 @@ class QuestionAuthoringIntegrationTests {
         }
         return list;
     }
+
+    // ---- Task 5: cấu hình DYNAMIC soạn theo M08 được chuyển sang dạng chọn câu ----
+    private UUID draftAndPublishPracticeSet(Map<String, Object> setData) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/practice-sets")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new com.masterenglish.api.modules.admin.dto.request
+                                                                .CreatePracticeSetDraftRequest(
+                                                                setData,
+                                                                List.of(activeSource.getId()),
+                                                                "Task5 dynamic set")))
+                                        )
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revisionId + "/submit")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isOk());
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revisionId + "/approve")
+                                .with(user(adminPrincipal()))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new com.masterenglish.api.modules.admin.dto.request.ReviewDecisionRequest("Task5 approve"))))
+                .andExpect(status().isOk());
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revisionId + "/publish")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isOk());
+        return UUID.fromString(json.path("id").asText());
+    }
+
+    private JsonNode startPracticeSetAttempt(UUID setId) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learnerPrincipal()))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                        + setId
+                                                        + "\"}}"))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString());
+    }
+
+    private void assertDynamicSetRejected(String category, Map<String, Object> config, String message)
+            throws Exception {
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", category);
+        set.put("title", "Task5 " + category + " without source");
+        set.put("selection_mode", "DYNAMIC");
+        set.put("selection_config", config);
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/practice-sets")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new com.masterenglish.api.modules.admin.dto.request
+                                                                .CreatePracticeSetDraftRequest(
+                                                                set,
+                                                                List.of(activeSource.getId()),
+                                                                "Task5 rejection"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        UUID revisionId =
+                UUID.fromString(
+                        objectMapper
+                                .readTree(res.getResponse().getContentAsString())
+                                .path("latestRevisionId")
+                                .asText());
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revisionId + "/validate")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false))
+                .andExpect(jsonPath("$.errors[0].message").value(message));
+    }
+
+    @Test
+    @DisplayName("Task 5: bộ đề DYNAMIC ngữ pháp soạn theo M08 làm được bài theo chủ điểm")
+    void m08GrammarDynamicSetStartsAttempt() throws Exception {
+        UUID topicId = createAndPublishTopic("Task5 Tenses", "task5-tenses");
+        var opts = makeOptions(2);
+        Map<String, Object> question = new LinkedHashMap<>();
+        question.put("category", "GRAMMAR");
+        question.put("question_type_code", "SINGLE_CHOICE");
+        question.put("practice_mode", "STANDARD");
+        question.put("difficulty", "MEDIUM");
+        question.put("prompt", "She ____ to school every day.");
+        question.put("explanation", "Task5 grammar explanation");
+        question.put("topic_ids", List.of(topicId.toString()));
+        question.put("options", opts);
+        question.put("answer_key", Map.of("correctOptionId", opts.get(0).get("id")));
+        createAndPublishQuestion(question);
+
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", "GRAMMAR");
+        set.put("title", "Task5 grammar set");
+        set.put("selection_mode", "DYNAMIC");
+        set.put(
+                "selection_config",
+                Map.of("version", 1, "question_count", 1, "topic_ids", List.of(topicId.toString())));
+        UUID setId = draftAndPublishPracticeSet(set);
+
+        JsonNode attempt = startPracticeSetAttempt(setId);
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Task 5: bộ đề DYNAMIC thiếu nguồn câu bị từ chối khi kiểm tra")
+    void m08DynamicSetWithoutSourceIsRejected() throws Exception {
+        assertDynamicSetRejected(
+                "VOCABULARY",
+                Map.of("version", 1, "question_count", 1),
+                "DYNAMIC VOCABULARY phải khai báo đúng một trong deck_id hoặc wordSenseIds.");
+        assertDynamicSetRejected(
+                "GRAMMAR",
+                Map.of("version", 1, "question_count", 1),
+                "DYNAMIC GRAMMAR phải khai báo đúng một trong topic_id hoặc grammarTopicIds.");
+    }
 }

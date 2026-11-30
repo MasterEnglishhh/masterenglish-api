@@ -4,11 +4,14 @@ import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSu
 import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.rejectUnknown;
 import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.uuid;
 
+import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.DIFFICULTIES;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.events.ContentEvents.MediaDescriptor;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -165,5 +168,119 @@ final class AuthoringContentAdapter {
         if (!text.isEmpty()) {
             inlines.add(NODES.objectNode().put("type", "text").put("text", text));
         }
+    }
+
+    /** A practice set's selection config in the shape the selection runs with, with its deck and topic. */
+    record DynamicConfig(ObjectNode config, UUID deckId, UUID topicId) {}
+
+    private static final Set<String> DYNAMIC_FIELDS =
+            Set.of("version", "deck_id", "mode", "topic_ids", "part_number", "difficulty", "question_count");
+    private static final Set<String> VOCABULARY_MODES = Set.of("FLASHCARD", "MULTIPLE_CHOICE", "MIXED");
+
+    /**
+     * Reads a DYNAMIC set's selection config. Authoring configs (with version) become the shape the
+     * selection runs with: questionCount, partNumbers, grammarTopicIds, and the deck in its own field.
+     * Other configs pass through unchanged.
+     */
+    static DynamicConfig dynamicConfig(String category, JsonNode setData) {
+        UUID setDeck = optionalUuid(setData.get("deck_id"), "deck_id phải là UUID.");
+        UUID setTopic = optionalUuid(setData.get("topic_id"), "topic_id phải là UUID.");
+        JsonNode raw = setData.get("selection_config");
+        if (raw == null || !raw.isObject() || !raw.hasNonNull("version")) {
+            ObjectNode passThrough = raw != null && raw.isObject() ? ((ObjectNode) raw).deepCopy() : null;
+            return new DynamicConfig(passThrough, setDeck, setTopic);
+        }
+        return authoringDynamicConfig(category, setData, (ObjectNode) raw, setDeck, setTopic);
+    }
+
+    private static DynamicConfig authoringDynamicConfig(
+            String category, JsonNode setData, ObjectNode raw, UUID setDeck, UUID setTopic) {
+        rejectUnknown(raw, DYNAMIC_FIELDS, "selection_config field");
+        if (!raw.path("version").isInt() || raw.path("version").asInt() != 1) {
+            throw fail("selection_config version không được hỗ trợ cho category.");
+        }
+        JsonNode count = raw.path("question_count");
+        if (!count.isInt() || count.asInt() < 1 || count.asInt() > 100) {
+            throw fail("selection_config.question_count phải từ 1 đến 100.");
+        }
+        ObjectNode out = NODES.objectNode();
+        out.put("questionCount", count.asInt());
+        if (raw.hasNonNull("difficulty")) {
+            String difficulty = raw.path("difficulty").asText();
+            if (!raw.path("difficulty").isTextual() || !DIFFICULTIES.contains(difficulty)) {
+                throw fail("selection_config.difficulty không hợp lệ.");
+            }
+            out.put("difficulty", difficulty);
+        }
+        UUID deck = setDeck;
+        JsonNode setPart = setData.path("part_number");
+        switch (category) {
+            case "TOEIC" -> {
+                if (!setPart.isInt() || raw.hasNonNull("deck_id") || raw.hasNonNull("topic_ids")) {
+                    throw fail("TOEIC DYNAMIC yêu cầu Part trên set, không nhận deck/topics.");
+                }
+                if (raw.hasNonNull("mode")) {
+                    throw fail("TOEIC DYNAMIC không nhận mode.");
+                }
+                if (raw.hasNonNull("part_number")
+                        && (!raw.path("part_number").isInt()
+                                || raw.path("part_number").asInt() != setPart.asInt())) {
+                    throw fail("selection_config.part_number phải khớp part_number của set.");
+                }
+                out.putArray("partNumbers").add(setPart.asInt());
+            }
+            case "VOCABULARY" -> {
+                if (raw.hasNonNull("topic_ids") || raw.hasNonNull("part_number")) {
+                    throw fail("Vocabulary DYNAMIC không nhận topic/Part.");
+                }
+                if (raw.hasNonNull("mode")
+                        && (!raw.path("mode").isTextual()
+                                || !VOCABULARY_MODES.contains(raw.path("mode").asText()))) {
+                    throw fail("selection_config.mode không hợp lệ.");
+                }
+                // shortcut: the selection ignores mode; persist it when a mode-aware renderer exists
+                UUID configDeck =
+                        optionalUuid(raw.get("deck_id"), "selection_config.deck_id phải là UUID.");
+                if (configDeck != null && setDeck != null && !configDeck.equals(setDeck)) {
+                    throw fail("deck_id của bộ đề và selection_config phải khớp.");
+                }
+                deck = configDeck != null ? configDeck : setDeck;
+            }
+            case "GRAMMAR" -> {
+                if (raw.hasNonNull("deck_id") || raw.hasNonNull("part_number")) {
+                    throw fail("Grammar DYNAMIC không nhận deck/Part.");
+                }
+                if (raw.hasNonNull("mode")) {
+                    throw fail("Grammar DYNAMIC không nhận mode.");
+                }
+                if (raw.hasNonNull("topic_ids")) {
+                    out.set(
+                            "grammarTopicIds",
+                            uuidArray(raw.get("topic_ids"), "selection_config.topic_ids"));
+                }
+            }
+            default -> throw fail("category không hỗ trợ cho DYNAMIC Practice Set.");
+        }
+        return new DynamicConfig(out, deck, setTopic);
+    }
+
+    private static UUID optionalUuid(JsonNode node, String message) {
+        return node == null || node.isNull() ? null : uuid(node, message);
+    }
+
+    private static ArrayNode uuidArray(JsonNode values, String field) {
+        if (!values.isArray() || values.isEmpty()) {
+            throw fail(field + " phải là mảng UUID không rỗng.");
+        }
+        Set<UUID> seen = new HashSet<>();
+        ArrayNode out = NODES.arrayNode();
+        for (JsonNode value : values) {
+            UUID id = uuid(value, field + " phải chứa UUID hợp lệ.");
+            if (!seen.add(id)) {
+                throw fail(field + " không được trùng UUID.");
+            }
+            out.add(id.toString());
+        }
+        return out;
     }
 }

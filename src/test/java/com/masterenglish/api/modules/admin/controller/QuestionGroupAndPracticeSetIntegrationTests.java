@@ -1370,7 +1370,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         PracticeSet pSet = practiceSetRepository.findById(setId).orElseThrow();
         assertThat(pSet.getSelectionMode()).isEqualTo("DYNAMIC");
-        assertThat(pSet.getSelectionConfig()).contains("question_count");
+        assertThat(pSet.getSelectionConfig()).contains("questionCount");
 
         var items = setItemRepository.findBySetIdOrderByPositionAsc(setId);
         assertThat(items).isEmpty();
@@ -2820,5 +2820,40 @@ class QuestionGroupAndPracticeSetIntegrationTests {
         assertThat(published.getResponse().getStatus()).isEqualTo(400);
         assertThat(published.getResponse().getContentAsString()).contains("V-14");
         assertThat(questionRepository.findById(part5Child).orElseThrow().getGroupId()).isNull();
+    }
+
+    // ---- Task 5: cấu hình DYNAMIC TOEIC soạn theo M08 ----
+    @Test
+    @DisplayName("Task 5: bộ đề DYNAMIC TOEIC soạn theo M08 có questionCount và làm bài được")
+    void m08ToeicDynamicSetStartsAttempt() throws Exception {
+        createAndPublishQuestion("TOEIC", 5, "Task5 part 5");
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", "TOEIC");
+        set.put("part_number", 5);
+        set.put("title", "Task5 daily part 5");
+        set.put("selection_mode", "DYNAMIC");
+        set.put("selection_config", Map.of("version", 1, "question_count", 1));
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/practice-sets")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreatePracticeSetDraftRequest(
+                                                                set,
+                                                                List.of(activeSource.getId()),
+                                                                "Task5 TOEIC dynamic"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID setId = UUID.fromString(json.path("id").asText());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+
+        assertThat(catalogQuestionCount(setId)).isEqualTo(1);
+        assertThat(startPracticeSetAttempt(setId).path("totalCount").asInt()).isEqualTo(1);
     }
 }

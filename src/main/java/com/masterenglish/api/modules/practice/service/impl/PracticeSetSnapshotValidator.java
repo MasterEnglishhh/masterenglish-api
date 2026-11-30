@@ -58,17 +58,6 @@ public class PracticeSetSnapshotValidator {
     private static final Set<String> ITEM_FIELDS = Set.of("position", "question_id", "group_id");
     private static final Set<String> ENTRY_FIELDS =
             Set.of("position", "question_id", "group_id", "pinned_revision_id");
-    private static final Set<String> DYNAMIC_FIELDS =
-            Set.of(
-                    "version",
-                    "deck_id",
-                    "mode",
-                    "topic_ids",
-                    "part_number",
-                    "difficulty",
-                    "question_count");
-    private static final Set<String> VOCABULARY_MODES =
-            Set.of("FLASHCARD", "MULTIPLE_CHOICE", "MIXED");
     private static final Set<String> CATEGORIES = Set.of("TOEIC", "VOCABULARY", "GRAMMAR");
     private static final Set<String> SELECTION_MODES = Set.of("FIXED", "DYNAMIC");
 
@@ -154,11 +143,10 @@ public class PracticeSetSnapshotValidator {
             requireAbsentOrEmptyArray(data, "items", "DYNAMIC practice set phải có items rỗng.");
             requireAbsentOrEmptyArray(
                     data, "entries", "selection_mode DYNAMIC không nhận entries.");
-            if (config != null && config.hasNonNull("version")) {
-                validateM08DynamicFilters(category, data, config);
-            } else {
-                validateDynamicConfig(config, category, partNumber, deckId, topicId);
-            }
+            AuthoringContentAdapter.DynamicConfig dynamic =
+                    AuthoringContentAdapter.dynamicConfig(category, data);
+            validateDynamicConfig(
+                    dynamic.config(), category, partNumber, dynamic.deckId(), dynamic.topicId());
         }
     }
 
@@ -362,6 +350,9 @@ public class PracticeSetSnapshotValidator {
                     throw fail(
                             "DYNAMIC VOCABULARY phải khai báo đúng một trong deck_id hoặc wordSenseIds.");
                 }
+                if (hasDeck && vocabularyEvents.findActiveDecksByIds(Set.of(deckId)).size() != 1) {
+                    throw fail("deck_id phải tham chiếu bộ từ vựng đang hoạt động.");
+                }
                 if (hasSenses) {
                     for (JsonNode s : senses) {
                         UUID id = uuid(s, "wordSenseIds phải là UUID.");
@@ -389,83 +380,6 @@ public class PracticeSetSnapshotValidator {
                 }
             }
             default -> throw fail("Unsupported category: " + category);
-        }
-    }
-
-    private void validateM08DynamicFilters(String category, JsonNode setData, JsonNode config) {
-        rejectUnknown(config, DYNAMIC_FIELDS, "selection_config field");
-        int supportedVersion = 1;
-        if (!config.hasNonNull("version")
-                || !config.path("version").isInt()
-                || config.path("version").asInt() != supportedVersion) {
-            throw fail("selection_config version không được hỗ trợ cho category.");
-        }
-        JsonNode setPartNumber = setData.path("part_number");
-        if (!config.hasNonNull("question_count")
-                || !config.path("question_count").isInt()
-                || config.path("question_count").asInt() < 1
-                || config.path("question_count").asInt() > 100) {
-            throw fail("selection_config.question_count phải từ 1 đến 100.");
-        }
-        if (config.hasNonNull("difficulty")
-                && (!config.path("difficulty").isTextual()
-                        || !DIFFICULTIES.contains(config.path("difficulty").asText()))) {
-            throw fail("selection_config.difficulty không hợp lệ.");
-        }
-        switch (category) {
-            case "VOCABULARY" -> {
-                if (config.hasNonNull("topic_ids") || config.hasNonNull("part_number")) {
-                    throw fail("Vocabulary DYNAMIC không nhận topic/Part.");
-                }
-                if (config.hasNonNull("deck_id")) {
-                    uuid(config.path("deck_id"), "selection_config.deck_id phải là UUID.");
-                }
-                if (config.hasNonNull("mode")
-                        && (!config.path("mode").isTextual()
-                                || !VOCABULARY_MODES.contains(config.path("mode").asText()))) {
-                    throw fail("selection_config.mode không hợp lệ.");
-                }
-            }
-            case "GRAMMAR" -> {
-                if (config.hasNonNull("deck_id") || config.hasNonNull("part_number")) {
-                    throw fail("Grammar DYNAMIC không nhận deck/Part.");
-                }
-                if (config.hasNonNull("mode")) {
-                    throw fail("Grammar DYNAMIC không nhận mode.");
-                }
-                if (config.hasNonNull("topic_ids")) {
-                    validateUuidArray(config.path("topic_ids"), "selection_config.topic_ids");
-                }
-            }
-            case "TOEIC" -> {
-                if (!setPartNumber.isInt()
-                        || config.hasNonNull("deck_id")
-                        || config.hasNonNull("topic_ids")) {
-                    throw fail("TOEIC DYNAMIC yêu cầu Part trên set, không nhận deck/topics.");
-                }
-                if (config.hasNonNull("mode")) {
-                    throw fail("TOEIC DYNAMIC không nhận mode.");
-                }
-                if (config.hasNonNull("part_number")
-                        && (!config.path("part_number").isInt()
-                                || config.path("part_number").asInt() != setPartNumber.asInt())) {
-                    throw fail("selection_config.part_number phải khớp part_number của set.");
-                }
-            }
-            default -> throw fail("category không hỗ trợ cho DYNAMIC Practice Set.");
-        }
-    }
-
-    private static void validateUuidArray(JsonNode values, String field) {
-        if (!values.isArray() || values.isEmpty()) {
-            throw fail(field + " phải là mảng UUID không rỗng.");
-        }
-        Set<UUID> ids = new HashSet<>();
-        for (JsonNode value : values) {
-            UUID id = uuid(value, field + " phải chứa UUID hợp lệ.");
-            if (!ids.add(id)) {
-                throw fail(field + " không được trùng UUID.");
-            }
         }
     }
 
