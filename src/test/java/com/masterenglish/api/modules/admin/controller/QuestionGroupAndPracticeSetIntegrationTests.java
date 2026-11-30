@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -2233,5 +2234,217 @@ class QuestionGroupAndPracticeSetIntegrationTests {
             releaseLock.countDown();
             pool.shutdownNow();
         }
+    }
+
+    // ---- Task 1: thành viên nhóm = group_id khớp và in_current_group ----
+    private Map<String, Object> imageGroupData(UUID mediaId, List<Map<String, Object>> children) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("category", "TOEIC");
+        data.put("part_number", 7);
+        data.put("group_type", "PASSAGE");
+        data.put("title", "Task1 image passage");
+        data.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position", 1,
+                                "document_key", "doc1",
+                                "material_type", "IMAGE",
+                                "usage_role", "STIMULUS",
+                                "media_id", mediaId.toString())));
+        data.put("children", children);
+        return data;
+    }
+
+    private static Map<String, Object> groupChild(UUID questionId, int position) {
+        return Map.of("question_id", questionId.toString(), "position", position);
+    }
+
+    private void publishRevisionOk(UUID revisionId) throws Exception {
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revisionId + "/publish")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    private UUID publishGroupDraft(Map<String, Object> data) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/question-groups")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateQuestionGroupDraftRequest(
+                                                                data,
+                                                                List.of(activeSource.getId()),
+                                                                "Task1 group"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+        return UUID.fromString(json.path("id").asText());
+    }
+
+    private void republishGroup(UUID groupId, Map<String, Object> data) throws Exception {
+        MvcResult created =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/items/" + groupId + "/revisions")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateRevisionFromPublishedRequest(
+                                                                latestPublishedRevision(groupId),
+                                                                null,
+                                                                "Task1 republish"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(created.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("revisionId").asText());
+        mockMvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                .put("/api/v1/admin/content/revisions/" + revisionId)
+                                .with(user(adminPrincipal()))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new com.masterenglish.api.modules.admin.dto.request
+                                                        .UpdateRevisionDraftRequest(
+                                                        json.path("version").asLong(0),
+                                                        data,
+                                                        List.of(activeSource.getId()),
+                                                        "Task1 republish"))))
+                .andExpect(status().isOk());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+    }
+
+    private UUID publishFixedSetWithGroup(UUID groupId) throws Exception {
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", "TOEIC");
+        set.put("title", "Task1 fixed set");
+        set.put("selection_mode", "FIXED");
+        set.put(
+                "entries",
+                List.of(
+                        Map.of(
+                                "position", 1,
+                                "group_id", groupId.toString(),
+                                "pinned_revision_id",
+                                latestPublishedRevision(groupId).toString())));
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/practice-sets")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreatePracticeSetDraftRequest(
+                                                                set,
+                                                                List.of(activeSource.getId()),
+                                                                "Task1 fixed set"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+        return UUID.fromString(json.path("id").asText());
+    }
+
+    private int catalogQuestionCount(UUID setId) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                        .get("/api/v1/practice-sets/" + setId)
+                                        .with(user(learnerPrincipal())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString())
+                .path("questionCount")
+                .asInt();
+    }
+
+    private JsonNode startPracticeSetAttempt(UUID setId) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learnerPrincipal()))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                        + setId
+                                                        + "\"}}"))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString());
+    }
+
+    @Test
+    @DisplayName("Task 1: câu đã bỏ khỏi nhóm không còn xuất hiện trong danh mục và lượt làm mới")
+    void removedGroupChildIsNotServed() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task1 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task1 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task1 Q3");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        UUID groupId =
+                publishGroupDraft(
+                        imageGroupData(
+                                image.getId(),
+                                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3))));
+        UUID setId = publishFixedSetWithGroup(groupId);
+
+        republishGroup(
+                groupId,
+                imageGroupData(image.getId(), List.of(groupChild(q1, 1), groupChild(q2, 2))));
+
+        assertThat(questionRepository.findById(q3).orElseThrow().isInCurrentGroup()).isFalse();
+        assertThat(catalogQuestionCount(setId)).isEqualTo(2);
+        JsonNode attempt = startPracticeSetAttempt(setId);
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(2);
+        assertThat(attempt.path("questions").findValuesAsText("prompt"))
+                .containsExactly("Task1 Q1", "Task1 Q2");
+    }
+
+    @Test
+    @DisplayName("Task 1: thay câu con cùng vị trí và đổi thứ tự câu con đều publish được")
+    void groupChildCanBeReplacedAndReordered() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task1 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task1 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task1 Q3");
+        UUID q4 = createAndPublishQuestion("TOEIC", 7, "Task1 Q4");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        UUID groupId =
+                publishGroupDraft(
+                        imageGroupData(
+                                image.getId(),
+                                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3))));
+        UUID setId = publishFixedSetWithGroup(groupId);
+
+        republishGroup(
+                groupId,
+                imageGroupData(
+                        image.getId(),
+                        List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q4, 3))));
+        republishGroup(
+                groupId,
+                imageGroupData(
+                        image.getId(),
+                        List.of(groupChild(q2, 1), groupChild(q1, 2), groupChild(q4, 3))));
+
+        JsonNode attempt = startPracticeSetAttempt(setId);
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(3);
+        assertThat(attempt.path("questions").findValuesAsText("prompt"))
+                .containsExactly("Task1 Q2", "Task1 Q1", "Task1 Q4");
     }
 }

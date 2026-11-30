@@ -274,7 +274,7 @@ public class PracticeSetSnapshotValidator {
                 if (!category.equals(q.getCategory())) {
                     throw fail("Câu hỏi trong bộ đề phải cùng category: " + qId);
                 }
-                if (q.getGroupId() != null) {
+                if (q.isGrouped()) {
                     throw fail("Không thể thêm lẻ câu hỏi đã thuộc question group: " + qId);
                 }
                 if (setPartNumber != null && !Objects.equals(setPartNumber, q.getPartNumber())) {
@@ -301,7 +301,7 @@ public class PracticeSetSnapshotValidator {
                         && !Objects.equals(setPartNumber, group.getPartNumber())) {
                     throw fail("part_number của nhóm không khớp với bộ đề: " + gId);
                 }
-                List<Question> groupQs = questions.findByGroupIdOrderByGroupPositionAsc(gId);
+                List<Question> groupQs = questions.findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(gId);
                 if (groupQs.isEmpty()) {
                     throw fail("Nhóm câu hỏi chưa có câu hỏi nào được xuất bản: " + gId);
                 }

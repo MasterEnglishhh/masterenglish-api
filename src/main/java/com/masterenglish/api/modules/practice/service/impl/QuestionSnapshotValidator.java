@@ -429,11 +429,11 @@ public class QuestionSnapshotValidator {
                 || !Objects.equals(partNumber, group.getPartNumber())) {
             throw fail("group không khớp category hoặc part_number với câu hỏi.");
         }
-        if (questions.existsByGroupIdAndGroupPositionAndIdNot(groupId, groupPos, questionId)) {
+        if (questions.existsByGroupIdAndInCurrentGroupTrueAndGroupPositionAndIdNot(groupId, groupPos, questionId)) {
             throw fail("group_position đã được sử dụng bởi câu hỏi khác trong nhóm.");
         }
         if (blankKey != null
-                && questions.existsByGroupIdAndBlankKeyAndIdNot(groupId, blankKey, questionId)) {
+                && questions.existsByGroupIdAndInCurrentGroupTrueAndBlankKeyAndIdNot(groupId, blankKey, questionId)) {
             throw fail("blank_key đã được sử dụng bởi câu hỏi khác trong nhóm.");
         }
 

@@ -14,9 +14,7 @@ import com.masterenglish.api.modules.practice.repository.QuestionGroupRepository
 import com.masterenglish.api.modules.practice.repository.QuestionRepository;
 import java.time.Clock;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -144,24 +142,21 @@ public class QuestionGroupProjectionListener {
         }
 
         if (data.hasNonNull("children") && data.path("children").isArray()) {
-            Set<UUID> currentChildIds = new HashSet<>();
+            // Free every current position and blank_key before children claim them again, so the
+            // partial unique indexes on current members never see a stale slot.
+            for (Question current :
+                    questions.findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(id)) {
+                current.retireFromGroup();
+            }
+            questions.flush();
             for (JsonNode child : data.path("children")) {
                 UUID qId = UUID.fromString(child.path("question_id").asText());
-                currentChildIds.add(qId);
                 int pos = child.path("position").asInt();
                 String blankKey =
                         child.hasNonNull("blank_key") ? child.path("blank_key").asText() : null;
                 Question question = questions.findByIdForUpdate(qId).orElseThrow();
                 question.assignGroup(id, pos, blankKey);
                 questions.save(question);
-            }
-
-            List<Question> existingGroupQuestions = questions.findByGroupId(id);
-            for (Question q : existingGroupQuestions) {
-                if (!currentChildIds.contains(q.getId())) {
-                    q.retireFromGroup();
-                    questions.save(q);
-                }
             }
             questions.flush();
         }

@@ -132,7 +132,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                         LEFT JOIN catalog_visible_items vg
                             ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
                         LEFT JOIN questions qs ON qs.id = si.question_id
-                        LEFT JOIN questions qg ON qg.group_id = si.group_id
+                        LEFT JOIN questions qg ON qg.group_id = si.group_id AND qg.in_current_group
                         LEFT JOIN catalog_visible_items vq
                             ON vq.id = COALESCE(qs.id, qg.id)
                             AND vq.published_revision_id = COALESCE(qs.published_revision_id, qg.published_revision_id)
@@ -202,7 +202,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                                             WHERE g.id = si.group_id AND g.category = 'TOEIC'
                                         )
                                         OR NOT EXISTS (
-                                            SELECT 1 FROM questions q WHERE q.group_id = si.group_id
+                                            SELECT 1 FROM questions q WHERE q.group_id = si.group_id AND q.in_current_group
                                         )
                                         OR EXISTS (
                                             SELECT 1
@@ -210,7 +210,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                                             LEFT JOIN catalog_visible_items vq
                                                 ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
                                             WHERE q.group_id = si.group_id
-                                              AND (vq.id IS NULL OR q.category <> ps.category)
+                                              AND q.in_current_group AND (vq.id IS NULL OR q.category <> ps.category)
                                         )
                                     )
                               )
@@ -274,7 +274,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                         LEFT JOIN catalog_visible_items vg
                             ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
                         LEFT JOIN questions qs ON qs.id = si.question_id
-                        LEFT JOIN questions qg ON qg.group_id = si.group_id
+                        LEFT JOIN questions qg ON qg.group_id = si.group_id AND qg.in_current_group
                         LEFT JOIN catalog_visible_items vq
                             ON vq.id = COALESCE(qs.id, qg.id)
                             AND vq.published_revision_id = COALESCE(qs.published_revision_id, qg.published_revision_id)
@@ -293,7 +293,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                            count(*) AS questionCount,
                            count(DISTINCT q.group_id) AS groupCount
                     FROM set_items si
-                    JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
+                    JOIN questions q ON q.id = si.question_id OR (q.group_id = si.group_id AND q.in_current_group)
                     WHERE si.set_id = :setId AND q.part_number IS NOT NULL
                     GROUP BY q.part_number
                     ORDER BY q.part_number
@@ -388,7 +388,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                             JOIN question_groups g ON g.id = si.group_id
                             LEFT JOIN catalog_visible_items vg
                                 ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
-                            JOIN questions q ON q.group_id = g.id
+                            JOIN questions q ON q.group_id = g.id AND q.in_current_group
                             LEFT JOIN catalog_visible_items vq
                                 ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
                             WHERE si.set_id = ps.id AND si.group_id IS NOT NULL

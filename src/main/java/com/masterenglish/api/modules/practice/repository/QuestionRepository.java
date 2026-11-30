@@ -14,36 +14,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface QuestionRepository extends JpaRepository<Question, UUID> {
 
-    interface PickedQuestion {
-        UUID getQuestionId();
-
-        UUID getTopicId();
-    }
-
-    /**
-     * Picks distinct published, non-archived questions for the topics. Each question appears once,
-     * under one of its requested topics. The projection must match the current published revision.
-     */
-    @Query(
-            value =
-                    """
-                    SELECT picked.question_id AS questionId, picked.topic_id AS topicId FROM (
-                        SELECT DISTINCT ON (q.id) q.id AS question_id, qt.topic_id AS topic_id
-                        FROM questions q
-                        JOIN catalog_visible_items ci ON ci.id = q.id
-                            AND ci.published_revision_id = q.published_revision_id
-                        JOIN question_topics qt ON qt.question_id = q.id
-                        WHERE q.category = 'GRAMMAR' AND qt.topic_id IN (:topicIds)
-                            AND (q.group_id IS NULL OR NOT q.in_current_group)
-                        ORDER BY q.id, random()
-                    ) picked
-                    ORDER BY random()
-                    LIMIT :limit
-                    """,
-            nativeQuery = true)
-    List<PickedQuestion> pickQuestions(
-            @Param("topicIds") Collection<UUID> topicIds, @Param("limit") int limit);
-
     @Query(
             value =
                     """
@@ -197,10 +167,12 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     """
                     SELECT q.id AS questionId, q.published_revision_id AS revisionId,
                            q.category AS category, q.part_number AS partNumber,
-                           q.group_id AS groupId, q.group_position AS groupPosition,
+                           CASE WHEN q.in_current_group THEN q.group_id END AS groupId,
+                           CASE WHEN q.in_current_group THEN q.group_position END AS groupPosition,
                            q.question_type_code AS questionTypeCode, q.practice_mode AS practiceMode,
                            q.difficulty AS difficulty, q.question_kind AS questionKind,
-                           q.option_order AS optionOrder, q.blank_key AS blankKey,
+                           q.option_order AS optionOrder,
+                           CASE WHEN q.in_current_group THEN q.blank_key END AS blankKey,
                            q.prompt AS prompt, q.insert_sentence AS insertSentence,
                            q.prompt_speaker AS promptSpeaker, q.prompt_transcript AS promptTranscript,
                            q.explanation AS explanation, q.refs::text AS refsJson,
@@ -216,7 +188,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     FROM questions q
                     LEFT JOIN catalog_visible_items vq
                         ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
-                    WHERE q.id IN (:questionIds) OR q.group_id IN (:groupIds)
+                    WHERE q.id IN (:questionIds) OR (q.group_id IN (:groupIds) AND q.in_current_group)
                     ORDER BY q.id
                     FOR SHARE OF q
                     """,
@@ -230,10 +202,12 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     """
                     SELECT q.id AS questionId, q.published_revision_id AS revisionId,
                            q.category AS category, q.part_number AS partNumber,
-                           q.group_id AS groupId, q.group_position AS groupPosition,
+                           CASE WHEN q.in_current_group THEN q.group_id END AS groupId,
+                           CASE WHEN q.in_current_group THEN q.group_position END AS groupPosition,
                            q.question_type_code AS questionTypeCode, q.practice_mode AS practiceMode,
                            q.difficulty AS difficulty, q.question_kind AS questionKind,
-                           q.option_order AS optionOrder, q.blank_key AS blankKey,
+                           q.option_order AS optionOrder,
+                           CASE WHEN q.in_current_group THEN q.blank_key END AS blankKey,
                            q.prompt AS prompt, q.insert_sentence AS insertSentence,
                            q.prompt_speaker AS promptSpeaker, q.prompt_transcript AS promptTranscript,
                            q.explanation AS explanation, q.refs::text AS refsJson,
@@ -249,7 +223,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     FROM questions q
                     LEFT JOIN catalog_visible_items vq
                         ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
-                    WHERE q.id IN (:questionIds) OR q.group_id IN (:groupIds)
+                    WHERE q.id IN (:questionIds) OR (q.group_id IN (:groupIds) AND q.in_current_group)
                     ORDER BY q.id
                     """,
             nativeQuery = true)
@@ -295,6 +269,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     LEFT JOIN catalog_visible_items vq
                         ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
                     WHERE q.category = 'TOEIC' AND q.part_number IN (:parts)
+                      AND (q.group_id IS NULL OR q.in_current_group)
                     GROUP BY COALESCE(q.group_id, q.id), (q.group_id IS NOT NULL)
                     """,
             nativeQuery = true)
@@ -312,7 +287,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     JOIN question_words qw ON qw.question_id = q.id
                     JOIN catalog_visible_senses s ON s.word_sense_id = qw.word_sense_id
                     WHERE q.category = 'VOCABULARY'
-                      AND q.group_id IS NULL
+                      AND (q.group_id IS NULL OR NOT q.in_current_group)
                       AND ((CAST(:deckId AS uuid) IS NOT NULL
                             AND qw.word_sense_id IN (
                                 SELECT ds.word_sense_id FROM catalog_visible_deck_senses ds
@@ -334,7 +309,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
                     JOIN catalog_visible_items vq
                         ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
                     WHERE q.category = 'GRAMMAR'
-                      AND q.group_id IS NULL
+                      AND (q.group_id IS NULL OR NOT q.in_current_group)
                       AND EXISTS (SELECT 1 FROM question_topics qt
                                   WHERE qt.question_id = q.id AND qt.topic_id IN (:topicIds))
                     """,
@@ -347,11 +322,11 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
             nativeQuery = true)
     boolean isEnabledQuestionType(@Param("code") String code);
 
-    List<Question> findByGroupIdOrderByGroupPositionAsc(UUID groupId);
+    List<Question> findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(UUID groupId);
 
-    boolean existsByGroupIdAndGroupPositionAndIdNot(UUID groupId, Integer groupPosition, UUID id);
+    boolean existsByGroupIdAndInCurrentGroupTrueAndGroupPositionAndIdNot(UUID groupId, Integer groupPosition, UUID id);
 
-    boolean existsByGroupIdAndBlankKeyAndIdNot(UUID groupId, String blankKey, UUID id);
+    boolean existsByGroupIdAndInCurrentGroupTrueAndBlankKeyAndIdNot(UUID groupId, String blankKey, UUID id);
 
     List<Question> findByGroupId(UUID groupId);
 

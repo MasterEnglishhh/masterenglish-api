@@ -1781,7 +1781,7 @@ class QuestionAuthoringIntegrationTests {
 
     @Test
     @DisplayName(
-            "Bộ chọn câu hỏi ngữ pháp (pickQuestions/countVisibleByTopicId) lọc chính xác category='GRAMMAR', không lọt VOCABULARY hoặc TOEIC")
+            "Bộ chọn câu hỏi ngữ pháp (findGrammarCandidates/countVisibleByTopicId) lọc chính xác category='GRAMMAR', không lọt VOCABULARY hoặc TOEIC")
     void practiceGrammarFilterDoesNotPickVocabOrToeic() throws Exception {
         UUID topicId = createAndPublishTopic("Tenses Topic", "tenses-topic");
         UUID senseId = createAndPublishWord("learn" + UUID.randomUUID().toString().substring(0, 5));
@@ -1830,12 +1830,12 @@ class QuestionAuthoringIntegrationTests {
         toeicData.put("answer_key", Map.of("correctOptionId", toeicOpts.get(0).get("id")));
         createAndPublishQuestion(toeicData);
 
-        // Verify pickQuestions and countVisibleByTopicId
-        List<QuestionRepository.PickedQuestion> picked =
-                questionRepository.pickQuestions(List.of(topicId), 10);
-        assertThat(picked).hasSize(1);
-        assertThat(picked.get(0).getQuestionId()).isEqualTo(grammarQId);
-        assertThat(picked.get(0).getTopicId()).isEqualTo(topicId);
+        // Verify grammar candidates (không lọt VOCABULARY/TOEIC) and countVisibleByTopicId
+        List<QuestionRepository.GrammarCandidateRow> candidates =
+                questionRepository.findGrammarCandidates(List.of(topicId));
+        assertThat(candidates).hasSize(1);
+        assertThat(candidates.get(0).getQuestionId()).isEqualTo(grammarQId);
+        assertThat(candidates.get(0).getTopicIds()).contains(topicId);
 
         long count = questionRepository.countVisibleByTopicId(topicId);
         assertThat(count).isEqualTo(1L);
