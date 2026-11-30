@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.GroupedQuestionCheckRequested;
 import com.masterenglish.api.common.events.ContentEvents.RevisionPublished;
 import com.masterenglish.api.modules.practice.entity.Question;
@@ -39,6 +40,7 @@ public class QuestionProjectionListener {
     private final QuestionTopicRepository questionTopics;
     private final QuestionWordRepository questionWords;
     private final ObjectMapper mapper;
+    private final ContentEvents contentEvents;
     private final Clock clock;
 
     public QuestionProjectionListener(
@@ -48,6 +50,7 @@ public class QuestionProjectionListener {
             QuestionTopicRepository questionTopics,
             QuestionWordRepository questionWords,
             ObjectMapper mapper,
+            ContentEvents contentEvents,
             Clock clock) {
         this.questions = questions;
         this.questionOptions = questionOptions;
@@ -55,6 +58,7 @@ public class QuestionProjectionListener {
         this.questionTopics = questionTopics;
         this.questionWords = questionWords;
         this.mapper = mapper;
+        this.contentEvents = contentEvents;
         this.clock = clock;
     }
 
@@ -184,7 +188,8 @@ public class QuestionProjectionListener {
         questionMaterials.deleteByQuestionId(id);
         questionMaterials.flush();
         List<QuestionMaterial> mats = new ArrayList<>();
-        for (JsonNode m : data.path("materials")) {
+        for (JsonNode m :
+                AuthoringContentAdapter.materials(data.path("materials"), contentEvents::describeMedia)) {
             String key = m.path("material_key").asText();
             String matType = m.path("material_type").asText();
             String visibility = m.path("visibility").asText();

@@ -80,18 +80,6 @@ public class QuestionSnapshotValidator {
                     "SENTENCE_INSERTION",
                     "INSERTION_POSITION",
                     "NOT_EXCEPT");
-    private static final Set<String> M08_MATERIAL_FIELDS =
-            Set.of(
-                    "id",
-                    "position",
-                    "material_type",
-                    "usage_role",
-                    "media_id",
-                    "body",
-                    "document_key");
-    private static final Set<String> M08_MATERIAL_TYPES = Set.of("TEXT", "IMAGE", "AUDIO");
-    private static final Set<String> M08_USAGE_ROLES =
-            Set.of("STIMULUS", "TRANSCRIPT", "EXPLANATION");
     private static final int MAX_PROMPT = 10_000;
     private static final int MAX_EXPLANATION = 20_000;
     private static final int MAX_OPTION_BODY = 2_000;
@@ -554,77 +542,15 @@ public class QuestionSnapshotValidator {
                     "TOEIC Part " + partNumber + " không được có material cấp câu.");
             return new ParsedMaterials(List.of(), Map.of());
         }
-        if (materialsNode.isArray() && isM08Materials(materialsNode)) {
-            validateM08Materials(materialsNode);
-            return new ParsedMaterials(List.of(), Map.of());
-        }
         ParsedMaterials parsed =
-                parseAndValidateMaterials(materialsNode, contentEvents, "materials");
+                parseAndValidateMaterials(
+                        AuthoringContentAdapter.materials(materialsNode, contentEvents::describeMedia),
+                        contentEvents,
+                        "materials");
         if ("VOCABULARY".equals(category) && parsed.materials().size() > 2) {
             throw fail("VOCABULARY chỉ hỗ trợ tối đa 2 materials.");
         }
         return parsed;
-    }
-
-    private static boolean isM08Materials(JsonNode materials) {
-        for (JsonNode mat : materials) {
-            if (mat.isObject()
-                    && (mat.has("media_id")
-                            || mat.has("usage_role")
-                            || mat.has("document_key")
-                            || mat.has("id"))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void validateM08Materials(JsonNode materials) {
-        if (!materials.isArray() || materials.size() > 10) {
-            throw fail("materials phải là mảng tối đa 10 phần tử.");
-        }
-        Set<Integer> positions = new HashSet<>();
-        for (JsonNode mat : materials) {
-            if (!mat.isObject()) {
-                throw fail("Mỗi material phải là object.");
-            }
-            rejectUnknown(mat, M08_MATERIAL_FIELDS, "material field");
-            if (mat.hasNonNull("id")) {
-                uuid(mat.path("id"), "material.id phải là UUID.");
-            }
-            JsonNode posNode = mat.path("position");
-            if (!posNode.isInt() || posNode.asInt() < 1 || !positions.add(posNode.asInt())) {
-                throw fail("material.position phải là số nguyên dương duy nhất.");
-            }
-            requireText(mat, "material_type", "material_type là bắt buộc.");
-            String type = text(mat, "material_type");
-            if (!M08_MATERIAL_TYPES.contains(type)) {
-                throw fail("material_type chỉ nhận TEXT, IMAGE hoặc AUDIO.");
-            }
-            if (mat.hasNonNull("usage_role")) {
-                String role = text(mat, "usage_role");
-                if (!M08_USAGE_ROLES.contains(role)) {
-                    throw fail("usage_role chỉ nhận STIMULUS, TRANSCRIPT hoặc EXPLANATION.");
-                }
-            }
-            if ("TEXT".equals(type)) {
-                if (mat.hasNonNull("media_id")) {
-                    throw fail("material TEXT không được chứa media_id.");
-                }
-                plainText(mat, "body", MAX_MATERIAL_BODY);
-            } else {
-                if (mat.hasNonNull("body")) {
-                    throw fail("material IMAGE/AUDIO không được chứa body.");
-                }
-                uuid(mat.path("media_id"), "material.media_id phải là UUID.");
-            }
-            if (mat.hasNonNull("document_key")) {
-                String docKey = text(mat, "document_key");
-                if (docKey == null || docKey.length() > 80) {
-                    throw fail("document_key không được vượt quá 80 ký tự.");
-                }
-            }
-        }
     }
 
     /**

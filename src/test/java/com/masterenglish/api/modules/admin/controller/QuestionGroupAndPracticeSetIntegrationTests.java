@@ -301,7 +301,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()), p3Transcript(2)));
         data.put(
                 "children",
                 List.of(
@@ -386,8 +386,9 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         // Verify Group Materials
         var materials = groupMaterialRepository.findByGroupIdOrderByPositionAsc(groupId);
-        assertThat(materials).hasSize(1);
+        assertThat(materials).hasSize(2);
         assertThat(materials.get(0).getMaterialType()).isEqualTo("AUDIO");
+        assertThat(materials.get(1).getMaterialType()).isEqualTo("TRANSCRIPT");
         assertThat(materials.get(0).getUsageRole()).isEqualTo("STIMULUS");
         assertThat(materials.get(0).getMediaId()).isEqualTo(audioMedia.getId());
 
@@ -487,7 +488,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString())));
+                                audio.getId().toString()), p3Transcript(2)));
         List<Map<String, Object>> children = new ArrayList<>();
         children.add(
                 Map.of(
@@ -588,7 +589,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString())));
+                                audio.getId().toString()), p3Transcript(2)));
         List<Map<String, Object>> children = new ArrayList<>();
         children.add(
                 Map.of(
@@ -930,7 +931,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                UUID.randomUUID().toString())));
+                                createReadyMedia("AUDIO", "audio/mpeg").getId().toString()),
+                        p3Transcript(2)));
         invalidPart3.put(
                 "children",
                 List.of(
@@ -987,9 +989,9 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         assertGroupValidationFails(
                 invalidPart6,
-                "Tập vị trí trống {{blank:<key>}} phải khớp chính xác với blank_key của các câu hỏi con.");
+                "Nhóm câu hỏi vi phạm quy tắc toàn vẹn: [V-03]");
 
-        // 3. Part 7 without document_key
+        // 3. Part 7 with more than five children (the document_key rule was M08-only and is gone)
         Map<String, Object> invalidPart7 = new LinkedHashMap<>();
         invalidPart7.put("category", "TOEIC");
         invalidPart7.put("part_number", 7);
@@ -1002,15 +1004,18 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "position", 1,
                                 "material_type", "TEXT",
                                 "usage_role", "STIMULUS",
-                                "body", "Passage text without document key")));
+                                "body", "Passage text for part 7")));
         invalidPart7.put(
                 "children",
                 List.of(
                         Map.of("question_id", UUID.randomUUID().toString(), "position", 1),
-                        Map.of("question_id", UUID.randomUUID().toString(), "position", 2)));
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 2),
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 3),
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 4),
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 5),
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 6)));
 
-        assertGroupValidationFails(
-                invalidPart7, "TOEIC Part 7 yêu cầu từ 1 đến 3 document_key phân biệt.");
+        assertGroupValidationFails(invalidPart7, "TOEIC Part 7 yêu cầu từ 2 đến 5 câu hỏi.");
 
         // 4. Non-TOEIC with part_number (fails at draft creation)
         Map<String, Object> nonToeicWithPart = new LinkedHashMap<>();
@@ -1127,7 +1132,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString())));
+                                audio.getId().toString()), p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -1572,7 +1577,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()), p3Transcript(2)));
         data.put(
                 "children",
                 List.of(
@@ -1756,7 +1761,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()), p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -1871,7 +1876,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()), p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -2074,7 +2079,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()), p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -2251,7 +2256,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "document_key", "doc1",
                                 "material_type", "IMAGE",
                                 "usage_role", "STIMULUS",
-                                "media_id", mediaId.toString())));
+                                "media_id", mediaId.toString(), "body", Map.of("alt_text", "Task image"))));
         data.put("children", children);
         return data;
     }
@@ -2549,5 +2554,156 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         publishRevisionOk(reviseQuestion(q1, data -> data.put("question_kind", "STANDARD")));
         assertGroupMembership(q1, groupId, 1);
+    }
+
+    private static Map<String, Object> p3Transcript(int position) {
+        return Map.of(
+                "position", position,
+                "material_type", "TRANSCRIPT",
+                "usage_role", "TRANSCRIPT",
+                "body",
+                Map.of(
+                        "segments",
+                        List.of(
+                                Map.of(
+                                        "type", "speech",
+                                        "speaker", "W-Am",
+                                        "text", "Could you check the schedule for Thursday?"),
+                                Map.of(
+                                        "type", "speech",
+                                        "speaker", "M-Cn",
+                                        "text", "Yes, the workshop has moved to two thirty."))));
+    }
+
+    // ---- Task 3: học liệu soạn theo dạng M08 được chuyển sang dạng M05 ----
+    private UUID publishQuestionDraft(Map<String, Object> data) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/questions")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateQuestionDraftRequest(
+                                                                data,
+                                                                List.of(activeSource.getId()),
+                                                                "Task3 question"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+        return UUID.fromString(json.path("id").asText());
+    }
+
+    @Test
+    @DisplayName("Task 3: nhóm TOEIC có học liệu TEXT soạn thảo vẫn làm được bài")
+    void textMaterialGroupIsPracticable() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task3 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task3 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task3 Q3");
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("category", "TOEIC");
+        data.put("part_number", 7);
+        data.put("group_type", "PASSAGE");
+        data.put("title", "Task3 text passage");
+        data.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position", 1,
+                                "document_key", "doc1_letter",
+                                "material_type", "TEXT",
+                                "usage_role", "STIMULUS",
+                                "body", "Dear customer,\n\nWe are pleased to offer new services.")));
+        data.put(
+                "children",
+                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3)));
+        UUID groupId = publishGroupDraft(data);
+        UUID setId = publishFixedSetWithGroup(groupId);
+
+        JsonNode attempt = startPracticeSetAttempt(setId);
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(3);
+        assertThat(attempt.path("questions").findValuesAsText("prompt"))
+                .containsExactly("Task3 Q1", "Task3 Q2", "Task3 Q3");
+    }
+
+    @Test
+    @DisplayName("Task 3: học liệu cấp câu soạn theo dạng M08 được lưu vào question_materials")
+    void authoringQuestionMaterialsAreProjected() throws Exception {
+        MediaAsset clip = createReadyMedia("AUDIO", "audio/mpeg");
+        List<Map<String, Object>> vocabOptions = makeOptions(4);
+        Map<String, Object> vocab = new LinkedHashMap<>();
+        vocab.put("category", "VOCABULARY");
+        vocab.put("question_type_code", "SINGLE_CHOICE");
+        vocab.put("practice_mode", "LISTEN_AND_CHOOSE");
+        vocab.put("difficulty", "MEDIUM");
+        vocab.put("explanation", "Task3 listening");
+        vocab.put("options", vocabOptions);
+        vocab.put("answer_key", Map.of("correctOptionId", vocabOptions.get(0).get("id")));
+        vocab.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position", 1,
+                                "document_key", "listen_clip",
+                                "material_type", "AUDIO",
+                                "usage_role", "STIMULUS",
+                                "media_id", clip.getId().toString())));
+        vocab.put("topic_ids", List.of());
+        vocab.put("word_sense_ids", List.of());
+        UUID vocabId = publishQuestionDraft(vocab);
+
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT media_id FROM question_materials WHERE question_id = ?",
+                                UUID.class,
+                                vocabId))
+                .isEqualTo(clip.getId());
+
+        MediaAsset photo = createReadyMedia("IMAGE", "image/jpeg");
+        List<Map<String, Object>> p1Options = new ArrayList<>();
+        for (Map<String, Object> option : makeOptions(4)) {
+            Map<String, Object> withSpeaker = new LinkedHashMap<>(option);
+            withSpeaker.put("speaker", "N");
+            p1Options.add(withSpeaker);
+        }
+        Map<String, Object> p1 = new LinkedHashMap<>();
+        p1.put("category", "TOEIC");
+        p1.put("part_number", 1);
+        p1.put("question_type_code", "SINGLE_CHOICE");
+        p1.put("practice_mode", "STANDARD");
+        p1.put("difficulty", "MEDIUM");
+        p1.put("explanation", "Task3 part 1");
+        p1.put("options", p1Options);
+        p1.put("answer_key", Map.of("correctOptionId", p1Options.get(0).get("id")));
+        p1.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position", 1,
+                                "document_key", "clip",
+                                "material_type", "AUDIO",
+                                "usage_role", "STIMULUS",
+                                "media_id", clip.getId().toString()),
+                        Map.of(
+                                "position", 2,
+                                "document_key", "photo",
+                                "material_type", "IMAGE",
+                                "usage_role", "STIMULUS",
+                                "media_id", photo.getId().toString(),
+                                "body", Map.of("alt_text", "Two workers carry a table."))));
+        p1.put("topic_ids", List.of());
+        p1.put("word_sense_ids", List.of());
+        UUID p1Id = publishQuestionDraft(p1);
+
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT count(*) FROM question_materials WHERE question_id = ?",
+                                Integer.class,
+                                p1Id))
+                .isEqualTo(2);
     }
 }
