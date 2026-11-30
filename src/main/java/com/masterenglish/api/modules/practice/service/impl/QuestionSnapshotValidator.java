@@ -10,6 +10,7 @@ import com.masterenglish.api.common.events.GrammarEvents;
 import com.masterenglish.api.common.events.PracticeEvents.SealRef;
 import com.masterenglish.api.common.events.VocabularyEvents;
 import com.masterenglish.api.modules.practice.entity.GroupMaterial;
+import com.masterenglish.api.modules.practice.entity.Question;
 import com.masterenglish.api.modules.practice.entity.QuestionGroup;
 import com.masterenglish.api.modules.practice.repository.GroupMaterialRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionGroupRepository;
@@ -167,12 +168,20 @@ public class QuestionSnapshotValidator {
         String optionOrder = validateOptionOrder(data, category);
         String questionKind = validateQuestionKind(data, category, partNumber);
         String insertSentence = validateInsertSentence(data, questionKind);
-        String blankKey = validateBlankKey(data, category, partNumber);
+        // Membership a question keeps when its revision names no group (group publication owns it).
+        Question member =
+                questions
+                        .findById(questionId)
+                        .filter(Question::isGrouped)
+                        .filter(q -> !data.path("group").isObject())
+                        .orElse(null);
+        String blankKey = validateBlankKey(data, category, partNumber, member);
         String prompt = validatePrompt(data, category, partNumber, practiceMode);
         PromptTranscript promptTranscript = validatePromptTranscript(data, category, partNumber);
         plainText(data, "explanation", MAX_EXPLANATION);
 
-        GroupContext groupCtx = validateGroup(questionId, data, category, partNumber, blankKey);
+        GroupContext groupCtx =
+                validateGroup(questionId, data, category, partNumber, blankKey, member);
         Set<UUID> topicIds = validateTopics(data.path("topic_ids"), "GRAMMAR".equals(category));
         Set<UUID> wordSenseIds = validateWordSenses(data, category);
 
@@ -310,7 +319,7 @@ public class QuestionSnapshotValidator {
                     && !data.has("insert_sentence")
                     && !data.has("refs")
                     && !data.has("evidence")
-                    && !data.has("group")) {
+                    && !data.hasNonNull("group")) {
                 return "STANDARD";
             }
             throw fail("question_kind cho TOEIC không hợp lệ.");
@@ -338,12 +347,14 @@ public class QuestionSnapshotValidator {
         return null;
     }
 
-    private static String validateBlankKey(JsonNode data, String category, Integer partNumber) {
+    private static String validateBlankKey(
+            JsonNode data, String category, Integer partNumber, Question member) {
         if ("TOEIC".equals(category) && Integer.valueOf(6).equals(partNumber)) {
+            String stored = member != null ? member.getBlankKey() : null;
             if (!data.has("question_kind") && !data.has("blank_key")) {
-                return null;
+                return stored;
             }
-            String key = text(data, "blank_key");
+            String key = data.hasNonNull("blank_key") ? text(data, "blank_key") : stored;
             if (key == null || !BLANK_KEY_PATTERN.matcher(key).matches()) {
                 throw fail("blank_key phải có dạng b1..b4 cho TOEIC Part 6.");
             }
@@ -395,7 +406,12 @@ public class QuestionSnapshotValidator {
     private record GroupContext(RawGroup group, int groupPosition, Set<UUID> mediaIds) {}
 
     private GroupContext validateGroup(
-            UUID questionId, JsonNode data, String category, Integer partNumber, String blankKey) {
+            UUID questionId,
+            JsonNode data,
+            String category,
+            Integer partNumber,
+            String blankKey,
+            Question member) {
         boolean requiresGroup =
                 "TOEIC".equals(category)
                         && (partNumber == 3
@@ -407,19 +423,25 @@ public class QuestionSnapshotValidator {
             return null;
         }
         JsonNode groupNode = data.path("group");
-        if (!groupNode.isObject()) {
+        UUID groupId;
+        int groupPos;
+        if (groupNode.isObject()) {
+            rejectUnknown(groupNode, GROUP_REF_FIELDS, "group field");
+            groupId = uuid(groupNode.path("group_id"), "group.group_id phải là UUID.");
+            JsonNode posNode = groupNode.path("group_position");
+            if (!posNode.isInt() || posNode.asInt() < 1 || posNode.asInt() > 10) {
+                throw fail("group.group_position phải là số nguyên từ 1 đến 10.");
+            }
+            groupPos = posNode.asInt();
+        } else if (member != null) {
+            groupId = member.getGroupId();
+            groupPos = member.getGroupPosition();
+        } else {
             if ((groupNode.isMissingNode() || groupNode.isNull()) && !data.has("question_kind")) {
                 return null;
             }
             throw fail("TOEIC Part " + partNumber + " phải thuộc một question group.");
         }
-        rejectUnknown(groupNode, GROUP_REF_FIELDS, "group field");
-        UUID groupId = uuid(groupNode.path("group_id"), "group.group_id phải là UUID.");
-        JsonNode posNode = groupNode.path("group_position");
-        if (!posNode.isInt() || posNode.asInt() < 1 || posNode.asInt() > 10) {
-            throw fail("group.group_position phải là số nguyên từ 1 đến 10.");
-        }
-        int groupPos = posNode.asInt();
 
         QuestionGroup group =
                 questionGroups

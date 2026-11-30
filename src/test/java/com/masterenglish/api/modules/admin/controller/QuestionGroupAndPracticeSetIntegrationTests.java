@@ -2447,4 +2447,107 @@ class QuestionGroupAndPracticeSetIntegrationTests {
         assertThat(attempt.path("questions").findValuesAsText("prompt"))
                 .containsExactly("Task1 Q2", "Task1 Q1", "Task1 Q4");
     }
+
+    // ---- Task 2: publish lại câu con không ghi group vẫn giữ thành viên nhóm ----
+    private UUID reviseQuestion(
+            UUID questionId,
+            java.util.function.Consumer<com.fasterxml.jackson.databind.node.ObjectNode> edit)
+            throws Exception {
+        MvcResult created =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/items/" + questionId + "/revisions")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateRevisionFromPublishedRequest(
+                                                                itemRepository
+                                                                        .findById(questionId)
+                                                                        .orElseThrow()
+                                                                        .getPublishedRevisionId(),
+                                                                null,
+                                                                "Task2 revise"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(created.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("revisionId").asText());
+        com.fasterxml.jackson.databind.node.ObjectNode data =
+                (com.fasterxml.jackson.databind.node.ObjectNode)
+                        objectMapper
+                                .readTree(
+                                        revisionRepository
+                                                .findById(revisionId)
+                                                .orElseThrow()
+                                                .getSnapshot())
+                                .path("data")
+                                .deepCopy();
+        edit.accept(data);
+        Map<String, Object> payload =
+                objectMapper.convertValue(
+                        data,
+                        new com.fasterxml.jackson.core.type.TypeReference<
+                                Map<String, Object>>() {});
+        mockMvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                .put("/api/v1/admin/content/revisions/" + revisionId)
+                                .with(user(adminPrincipal()))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new com.masterenglish.api.modules.admin.dto.request
+                                                        .UpdateRevisionDraftRequest(
+                                                        json.path("version").asLong(0),
+                                                        payload,
+                                                        List.of(activeSource.getId()),
+                                                        "Task2 revise"))))
+                .andExpect(status().isOk());
+        submitAndApprove(revisionId);
+        return revisionId;
+    }
+
+    private void assertGroupMembership(UUID questionId, UUID groupId, int position) {
+        var question = questionRepository.findById(questionId).orElseThrow();
+        assertThat(question.getGroupId()).isEqualTo(groupId);
+        assertThat(question.getGroupPosition()).isEqualTo(position);
+        assertThat(question.isGrouped()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Task 2: publish lại câu con không có khóa group hoặc group null vẫn giữ thành viên nhóm")
+    void republishingGroupChildKeepsMembership() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task2 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task2 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task2 Q3");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        UUID groupId =
+                publishGroupDraft(
+                        imageGroupData(
+                                image.getId(),
+                                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3))));
+
+        publishRevisionOk(approveQuestionRevision(q1));
+        assertGroupMembership(q1, groupId, 1);
+
+        publishRevisionOk(reviseQuestion(q1, data -> data.putNull("group")));
+        assertGroupMembership(q1, groupId, 1);
+    }
+
+    @Test
+    @DisplayName("Task 2: câu con có question_kind và không có khóa group vẫn publish được khi còn trong nhóm")
+    void groupChildWithQuestionKindIsAccepted() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task2 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task2 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task2 Q3");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        UUID groupId =
+                publishGroupDraft(
+                        imageGroupData(
+                                image.getId(),
+                                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3))));
+
+        publishRevisionOk(reviseQuestion(q1, data -> data.put("question_kind", "STANDARD")));
+        assertGroupMembership(q1, groupId, 1);
+    }
 }

@@ -20,6 +20,7 @@ import com.masterenglish.api.modules.practice.repository.QuestionWordRepository;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -81,16 +82,11 @@ public class QuestionProjectionListener {
         String category = data.hasNonNull("category") ? data.path("category").asText() : "GRAMMAR";
         Integer partNumber =
                 data.hasNonNull("part_number") ? data.path("part_number").asInt() : null;
-        JsonNode groupNode = data.get("group");
-        UUID groupId =
-                groupNode != null && groupNode.isObject() && groupNode.hasNonNull("group_id")
-                        ? UUID.fromString(groupNode.path("group_id").asText())
-                        : null;
-        Integer groupPosition =
-                groupNode != null && groupNode.isObject() && groupNode.hasNonNull("group_position")
-                        ? groupNode.path("group_position").asInt()
-                        : null;
-        String blankKey = nullableText(data, "blank_key");
+        Optional<Question> existing = questions.findById(id);
+        GroupRef ref = groupRef(data, existing);
+        UUID groupId = ref.groupId();
+        Integer groupPosition = ref.groupPosition();
+        String blankKey = ref.blankKey();
         String optionOrder =
                 data.hasNonNull("option_order") ? data.path("option_order").asText() : "FIXED";
         String rawQuestionKind = nullableText(data, "question_kind");
@@ -121,8 +117,7 @@ public class QuestionProjectionListener {
                 UUID.fromString(data.path("answer_key").path("correctOptionId").asText());
         var now = clock.instant();
 
-        questions
-                .findById(id)
+        existing
                 .ifPresentOrElse(
                         q ->
                                 q.replaceWith(
@@ -236,6 +231,33 @@ public class QuestionProjectionListener {
             questionWords.flush();
         }
     }
+
+    /**
+     * Group membership of a revision. A revision that names no group keeps the membership a group
+     * publication already gave the question; only the group's own children list assigns it.
+     */
+    private static GroupRef groupRef(JsonNode data, Optional<Question> existing) {
+        JsonNode groupNode = data.get("group");
+        boolean namesGroup = groupNode != null && groupNode.isObject();
+        String blankKey = nullableText(data, "blank_key");
+        if (!namesGroup && existing.map(Question::isGrouped).orElse(false)) {
+            Question member = existing.get();
+            return new GroupRef(
+                    member.getGroupId(),
+                    member.getGroupPosition(),
+                    blankKey != null ? blankKey : member.getBlankKey());
+        }
+        return new GroupRef(
+                namesGroup && groupNode.hasNonNull("group_id")
+                        ? UUID.fromString(groupNode.path("group_id").asText())
+                        : null,
+                namesGroup && groupNode.hasNonNull("group_position")
+                        ? groupNode.path("group_position").asInt()
+                        : null,
+                blankKey);
+    }
+
+    private record GroupRef(UUID groupId, Integer groupPosition, String blankKey) {}
 
     private static String nullableText(JsonNode node, String field) {
         JsonNode value = node.get(field);
