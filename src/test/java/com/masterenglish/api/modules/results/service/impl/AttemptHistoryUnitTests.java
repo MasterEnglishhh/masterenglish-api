@@ -48,7 +48,8 @@ class AttemptHistoryUnitTests {
                         mock(AttemptGradingEngine.class),
                         mock(PlatformTransactionManager.class),
                         JsonMapper.builder().build(),
-                        Clock.fixed(NOW, ZoneOffset.UTC));
+                        Clock.fixed(NOW, ZoneOffset.UTC),
+                        null);
         statsService = new AttemptStatisticsServiceImpl(attempts);
     }
 

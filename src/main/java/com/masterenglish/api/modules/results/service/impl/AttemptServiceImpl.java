@@ -102,27 +102,6 @@ public class AttemptServiceImpl implements AttemptService {
     private final Clock clock;
     private final AttemptRateLimiter rateLimiter;
 
-    public AttemptServiceImpl(
-            IdentityEvents identityEvents,
-            PracticeEvents practiceEvents,
-            ContentEvents contentEvents,
-            AttemptRepository attempts,
-            AttemptGradingEngine gradingEngine,
-            PlatformTransactionManager transactionManager,
-            JsonMapper jsonMapper,
-            Clock clock) {
-        this(
-                identityEvents,
-                practiceEvents,
-                contentEvents,
-                attempts,
-                gradingEngine,
-                transactionManager,
-                jsonMapper,
-                clock,
-                (AttemptRateLimitStore) null);
-    }
-
     @Autowired
     public AttemptServiceImpl(
             IdentityEvents identityEvents,
@@ -134,28 +113,6 @@ public class AttemptServiceImpl implements AttemptService {
             JsonMapper jsonMapper,
             Clock clock,
             ObjectProvider<AttemptRateLimitStore> attemptRateLimitStore) {
-        this(
-                identityEvents,
-                practiceEvents,
-                contentEvents,
-                attempts,
-                gradingEngine,
-                transactionManager,
-                jsonMapper,
-                clock,
-                attemptRateLimitStore != null ? attemptRateLimitStore.getIfAvailable() : null);
-    }
-
-    private AttemptServiceImpl(
-            IdentityEvents identityEvents,
-            PracticeEvents practiceEvents,
-            ContentEvents contentEvents,
-            AttemptRepository attempts,
-            AttemptGradingEngine gradingEngine,
-            PlatformTransactionManager transactionManager,
-            JsonMapper jsonMapper,
-            Clock clock,
-            AttemptRateLimitStore attemptRateLimitStore) {
         this.identityEvents = identityEvents;
         this.practiceEvents = practiceEvents;
         this.contentEvents = contentEvents;
@@ -166,7 +123,10 @@ public class AttemptServiceImpl implements AttemptService {
         this.readOnlyTx.setReadOnly(true);
         this.jsonMapper = jsonMapper;
         this.clock = clock;
-        this.rateLimiter = new AttemptRateLimiter(clock, attemptRateLimitStore);
+        this.rateLimiter =
+                new AttemptRateLimiter(
+                        clock,
+                        attemptRateLimitStore != null ? attemptRateLimitStore.getIfAvailable() : null);
     }
 
     @Override
@@ -179,9 +139,18 @@ public class AttemptServiceImpl implements AttemptService {
 
         for (int attempt = 0; ; attempt++) {
             try {
+                // Only the first attempt is charged; stale-seal retries reuse the same request.
+                boolean chargeRateLimit = attempt == 0;
                 StartTxOutcome outcome =
                         tx.execute(
-                                status -> doStart(userId, requestId, requestHash, mode, request));
+                                status ->
+                                        doStart(
+                                                userId,
+                                                requestId,
+                                                requestHash,
+                                                mode,
+                                                request,
+                                                chargeRateLimit));
                 if (outcome.createdResult() != null) {
                     return outcome.createdResult();
                 }
@@ -561,7 +530,8 @@ public class AttemptServiceImpl implements AttemptService {
             UUID requestId,
             String requestHash,
             String mode,
-            StartAttemptRequest request) {
+            StartAttemptRequest request,
+            boolean chargeRateLimit) {
         identityEvents.verifyAndLockUser(userId);
 
         Optional<ReplayRow> existing = attempts.findReplayRow(userId, requestId);
@@ -569,7 +539,9 @@ public class AttemptServiceImpl implements AttemptService {
             return new StartTxOutcome(null, replayExisting(userId, requestHash, existing.get()));
         }
 
-        rateLimiter.checkStart(userId);
+        if (chargeRateLimit) {
+            rateLimiter.checkStart(userId);
+        }
 
         Instant now = now();
         attempts.abandonIdleAttempts(userId, now.minus(ResultsLimits.ABANDON_AFTER), now);
