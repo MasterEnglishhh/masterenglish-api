@@ -1,10 +1,9 @@
 package com.masterenglish.api.modules.practice.service.impl;
 
+import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.DIFFICULTIES;
 import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.fail;
 import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.rejectUnknown;
 import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.uuid;
-
-import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.DIFFICULTIES;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -28,9 +27,18 @@ final class AuthoringContentAdapter {
 
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
     private static final Set<String> AUTHORING_FIELDS =
-            Set.of("id", "position", "document_key", "material_type", "usage_role", "media_id", "body");
-    private static final Set<String> AUTHORING_TYPES = Set.of("TEXT", "IMAGE", "AUDIO", "TRANSCRIPT");
-    private static final Set<String> AUTHORING_ROLES = Set.of("STIMULUS", "TRANSCRIPT", "EXPLANATION");
+            Set.of(
+                    "id",
+                    "position",
+                    "document_key",
+                    "material_type",
+                    "usage_role",
+                    "media_id",
+                    "body");
+    private static final Set<String> AUTHORING_TYPES =
+            Set.of("TEXT", "IMAGE", "AUDIO", "TRANSCRIPT");
+    private static final Set<String> AUTHORING_ROLES =
+            Set.of("STIMULUS", "TRANSCRIPT", "EXPLANATION");
     private static final Pattern BLANK = Pattern.compile("\\{\\{blank:([^}]+)\\}\\}");
 
     private AuthoringContentAdapter() {}
@@ -74,7 +82,10 @@ final class AuthoringContentAdapter {
         if (!AUTHORING_TYPES.contains(type)) {
             throw fail("material_type chỉ nhận TEXT, IMAGE, AUDIO hoặc TRANSCRIPT.");
         }
-        String role = material.hasNonNull("usage_role") ? material.path("usage_role").asText("") : "STIMULUS";
+        String role =
+                material.hasNonNull("usage_role")
+                        ? material.path("usage_role").asText("")
+                        : "STIMULUS";
         if (!AUTHORING_ROLES.contains(role)) {
             throw fail("usage_role chỉ nhận STIMULUS, TRANSCRIPT hoặc EXPLANATION.");
         }
@@ -115,7 +126,9 @@ final class AuthoringContentAdapter {
         }
         ObjectNode body =
                 raw != null && raw.isObject() ? ((ObjectNode) raw).deepCopy() : NODES.objectNode();
-        if ("AUDIO".equals(type) && !body.has("duration_seconds") && material.hasNonNull("media_id")) {
+        if ("AUDIO".equals(type)
+                && !body.has("duration_seconds")
+                && material.hasNonNull("media_id")) {
             UUID mediaId = uuid(material.get("media_id"), "media_id phải là UUID.");
             MediaDescriptor media = describeMedia.apply(Set.of(mediaId)).get(mediaId);
             if (media != null && media.durationMs() != null) {
@@ -125,7 +138,9 @@ final class AuthoringContentAdapter {
         return body;
     }
 
-    /** Blank line starts a paragraph, a single line break becomes a break, {{blank:key}} a blank. */
+    /**
+     * Blank line starts a paragraph, a single line break becomes a break, {{blank:key}} a blank.
+     */
     private static ObjectNode richText(String raw, String role) {
         ObjectNode body = NODES.objectNode();
         body.put("document_kind", "EXPLANATION".equals(role) ? "EXPLANATION" : "OTHER");
@@ -170,24 +185,36 @@ final class AuthoringContentAdapter {
         }
     }
 
-    /** A practice set's selection config in the shape the selection runs with, with its deck and topic. */
+    /**
+     * A practice set's selection config in the shape the selection runs with, with its deck and
+     * topic.
+     */
     record DynamicConfig(ObjectNode config, UUID deckId, UUID topicId) {}
 
     private static final Set<String> DYNAMIC_FIELDS =
-            Set.of("version", "deck_id", "mode", "topic_ids", "part_number", "difficulty", "question_count");
-    private static final Set<String> VOCABULARY_MODES = Set.of("FLASHCARD", "MULTIPLE_CHOICE", "MIXED");
+            Set.of(
+                    "version",
+                    "deck_id",
+                    "mode",
+                    "topic_ids",
+                    "part_number",
+                    "difficulty",
+                    "question_count");
+    private static final Set<String> VOCABULARY_MODES =
+            Set.of("FLASHCARD", "MULTIPLE_CHOICE", "MIXED");
 
     /**
      * Reads a DYNAMIC set's selection config. Authoring configs (with version) become the shape the
-     * selection runs with: questionCount, partNumbers, grammarTopicIds, and the deck in its own field.
-     * Other configs pass through unchanged.
+     * selection runs with: questionCount, partNumbers, grammarTopicIds, and the deck in its own
+     * field. Other configs pass through unchanged.
      */
     static DynamicConfig dynamicConfig(String category, JsonNode setData) {
         UUID setDeck = optionalUuid(setData.get("deck_id"), "deck_id phải là UUID.");
         UUID setTopic = optionalUuid(setData.get("topic_id"), "topic_id phải là UUID.");
         JsonNode raw = setData.get("selection_config");
         if (raw == null || !raw.isObject() || !raw.hasNonNull("version")) {
-            ObjectNode passThrough = raw != null && raw.isObject() ? ((ObjectNode) raw).deepCopy() : null;
+            ObjectNode passThrough =
+                    raw != null && raw.isObject() ? ((ObjectNode) raw).deepCopy() : null;
             return new DynamicConfig(passThrough, setDeck, setTopic);
         }
         return authoringDynamicConfig(category, setData, (ObjectNode) raw, setDeck, setTopic);
@@ -238,7 +265,8 @@ final class AuthoringContentAdapter {
                                 || !VOCABULARY_MODES.contains(raw.path("mode").asText()))) {
                     throw fail("selection_config.mode không hợp lệ.");
                 }
-                // shortcut: the selection ignores mode; persist it when a mode-aware renderer exists
+                // shortcut: the selection ignores mode; persist it when a mode-aware renderer
+                // exists
                 UUID configDeck =
                         optionalUuid(raw.get("deck_id"), "selection_config.deck_id phải là UUID.");
                 if (configDeck != null && setDeck != null && !configDeck.equals(setDeck)) {

@@ -3,32 +3,15 @@ package com.masterenglish.api.modules.practice.service.impl;
 import static com.masterenglish.api.modules.practice.service.impl.SnapshotJsonSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.masterenglish.api.common.events.ContentEvents;
-import com.masterenglish.api.common.events.ContentEvents.MediaDescriptor;
 import com.masterenglish.api.common.events.ContentEvents.SnapshotValidationRequested;
 import com.masterenglish.api.common.events.GrammarEvents;
-import com.masterenglish.api.common.events.PracticeEvents.SealRef;
 import com.masterenglish.api.common.events.VocabularyEvents;
-import com.masterenglish.api.modules.practice.entity.GroupMaterial;
 import com.masterenglish.api.modules.practice.entity.Question;
 import com.masterenglish.api.modules.practice.entity.QuestionGroup;
-import com.masterenglish.api.modules.practice.entity.QuestionMaterial;
-import com.masterenglish.api.modules.practice.entity.QuestionOption;
-import com.masterenglish.api.modules.practice.repository.GroupMaterialRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionGroupRepository;
-import com.masterenglish.api.modules.practice.repository.QuestionMaterialRepository;
-import com.masterenglish.api.modules.practice.repository.QuestionOptionRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionRepository;
-import com.masterenglish.api.modules.practice.service.impl.SealModels.RawGroup;
-import com.masterenglish.api.modules.practice.service.impl.SealModels.RawMaterial;
-import com.masterenglish.api.modules.practice.service.impl.SealModels.RawOption;
-import com.masterenglish.api.modules.practice.service.impl.SealModels.RawQuestion;
-import com.masterenglish.api.modules.practice.service.impl.SealModels.RawUnit;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -87,10 +70,6 @@ public class PracticeSetSnapshotValidator {
         }
         validate(event.data());
         event.reply().complete(null);
-    }
-
-    public void validate(UUID setId, JsonNode data) {
-        validate(data);
     }
 
     private void validate(JsonNode data) {
@@ -205,17 +184,18 @@ public class PracticeSetSnapshotValidator {
     }
 
     /**
-     * FIXED units: items (question_id or group_id) or pinned entries (also pinned_revision_id). Both
-     * get the same checks: duplicates, category, part, grouping and the seal rules.
+     * FIXED units: items (question_id or group_id) or pinned entries (also pinned_revision_id).
+     * Both get the same checks: duplicates, category, part, grouping and the seal rules.
      */
     private void validateFixedUnits(
             JsonNode units, boolean pinned, String category, Integer setPartNumber) {
         String label = pinned ? "entries" : "items";
         int maxUnits = pinned ? 100 : SourceIntegrityValidator.MAX_SEAL_QUESTIONS;
         if (!units.isArray() || units.isEmpty() || (!pinned && units.size() > maxUnits)) {
-            throw fail(pinned
-                    ? "entries phải là mảng không rỗng."
-                    : "FIXED practice set phải có từ 1 đến 200 items.");
+            throw fail(
+                    pinned
+                            ? "entries phải là mảng không rỗng."
+                            : "FIXED practice set phải có từ 1 đến 200 items.");
         }
         Set<Integer> positions = new HashSet<>();
         Set<UUID> seenQuestions = new HashSet<>();
@@ -234,16 +214,18 @@ public class PracticeSetSnapshotValidator {
                     || posNode.asInt() < 1
                     || posNode.asInt() > maxUnits
                     || !positions.add(posNode.asInt())) {
-                throw fail(label + ".position phải là số nguyên duy nhất từ 1 đến " + maxUnits + ".");
+                throw fail(
+                        label + ".position phải là số nguyên duy nhất từ 1 đến " + maxUnits + ".");
             }
             JsonNode qNode = unit.get("question_id");
             JsonNode gNode = unit.get("group_id");
             boolean hasQ = qNode != null && !qNode.isNull();
             boolean hasG = gNode != null && !gNode.isNull();
             if (hasQ == hasG) {
-                throw fail(pinned
-                        ? "Mỗi entry phải chứa đúng một trong question_id hoặc group_id (XOR)."
-                        : "Mỗi set item phải chỉ định đúng một trong question_id hoặc group_id.");
+                throw fail(
+                        pinned
+                                ? "Mỗi entry phải chứa đúng một trong question_id hoặc group_id (XOR)."
+                                : "Mỗi set item phải chỉ định đúng một trong question_id hoặc group_id.");
             }
             if (pinned) {
                 uuid(unit.path("pinned_revision_id"), "entry.pinned_revision_id phải là UUID.");
@@ -261,9 +243,11 @@ public class PracticeSetSnapshotValidator {
                     throw fail("Câu hỏi trong bộ đề phải cùng category: " + qId);
                 }
                 if (q.isGrouped()) {
-                    throw fail(pinned
-                            ? "FIXED entry cannot reference a grouped child question: " + qId
-                            : "Không thể thêm lẻ câu hỏi đã thuộc question group: " + qId);
+                    throw fail(
+                            pinned
+                                    ? "FIXED entry cannot reference a grouped child question: "
+                                            + qId
+                                    : "Không thể thêm lẻ câu hỏi đã thuộc question group: " + qId);
                 }
                 if (setPartNumber != null && !Objects.equals(setPartNumber, q.getPartNumber())) {
                     throw fail("part_number của câu hỏi không khớp với bộ đề: " + qId);
@@ -285,7 +269,8 @@ public class PracticeSetSnapshotValidator {
                 if (!category.equals(group.getCategory())) {
                     throw fail("Nhóm câu hỏi trong bộ đề phải cùng category: " + gId);
                 }
-                if (setPartNumber != null && !Objects.equals(setPartNumber, group.getPartNumber())) {
+                if (setPartNumber != null
+                        && !Objects.equals(setPartNumber, group.getPartNumber())) {
                     throw fail("part_number của nhóm không khớp với bộ đề: " + gId);
                 }
                 List<Question> groupQs =
@@ -308,7 +293,8 @@ public class PracticeSetSnapshotValidator {
     private void requireStoredUnit(QuestionGroup group, List<Question> unitQuestions) {
         List<String> violations = storedUnits.violations(group, unitQuestions);
         if (!violations.isEmpty()) {
-            throw fail("Đơn vị câu hỏi trong bộ đề chưa hoàn chỉnh hoặc không hợp lệ: " + violations);
+            throw fail(
+                    "Đơn vị câu hỏi trong bộ đề chưa hoàn chỉnh hoặc không hợp lệ: " + violations);
         }
     }
 
@@ -382,5 +368,4 @@ public class PracticeSetSnapshotValidator {
             default -> throw fail("Unsupported category: " + category);
         }
     }
-
 }

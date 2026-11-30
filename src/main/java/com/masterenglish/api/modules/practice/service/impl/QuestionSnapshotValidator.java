@@ -439,11 +439,13 @@ public class QuestionSnapshotValidator {
                 || !Objects.equals(partNumber, group.getPartNumber())) {
             throw fail("group không khớp category hoặc part_number với câu hỏi.");
         }
-        if (questions.existsByGroupIdAndInCurrentGroupTrueAndGroupPositionAndIdNot(groupId, groupPos, questionId)) {
+        if (questions.existsByGroupIdAndInCurrentGroupTrueAndGroupPositionAndIdNot(
+                groupId, groupPos, questionId)) {
             throw fail("group_position đã được sử dụng bởi câu hỏi khác trong nhóm.");
         }
         if (blankKey != null
-                && questions.existsByGroupIdAndInCurrentGroupTrueAndBlankKeyAndIdNot(groupId, blankKey, questionId)) {
+                && questions.existsByGroupIdAndInCurrentGroupTrueAndBlankKeyAndIdNot(
+                        groupId, blankKey, questionId)) {
             throw fail("blank_key đã được sử dụng bởi câu hỏi khác trong nhóm.");
         }
 
@@ -544,7 +546,8 @@ public class QuestionSnapshotValidator {
         }
         ParsedMaterials parsed =
                 parseAndValidateMaterials(
-                        AuthoringContentAdapter.materials(materialsNode, contentEvents::describeMedia),
+                        AuthoringContentAdapter.materials(
+                                materialsNode, contentEvents::describeMedia),
                         contentEvents,
                         "materials");
         if ("VOCABULARY".equals(category) && parsed.materials().size() > 2) {

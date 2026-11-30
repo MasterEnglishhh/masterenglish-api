@@ -1866,12 +1866,12 @@ class QuestionAuthoringIntegrationTests {
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(
                                                 objectMapper.writeValueAsString(
-                                                        new com.masterenglish.api.modules.admin.dto.request
+                                                        new com.masterenglish.api.modules.admin.dto
+                                                                .request
                                                                 .CreatePracticeSetDraftRequest(
                                                                 setData,
                                                                 List.of(activeSource.getId()),
-                                                                "Task5 dynamic set")))
-                                        )
+                                                                "Task5 dynamic set"))))
                         .andExpect(status().isCreated())
                         .andReturn();
         JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
@@ -1888,7 +1888,8 @@ class QuestionAuthoringIntegrationTests {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
                                         objectMapper.writeValueAsString(
-                                                new com.masterenglish.api.modules.admin.dto.request.ReviewDecisionRequest("Task5 approve"))))
+                                                new com.masterenglish.api.modules.admin.dto.request
+                                                        .ReviewDecisionRequest("Task5 approve"))))
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revisionId + "/publish")
@@ -1915,8 +1916,8 @@ class QuestionAuthoringIntegrationTests {
         return objectMapper.readTree(res.getResponse().getContentAsString());
     }
 
-    private void assertDynamicSetRejected(String category, Map<String, Object> config, String message)
-            throws Exception {
+    private void assertDynamicSetRejected(
+            String category, Map<String, Object> config, String message) throws Exception {
         Map<String, Object> set = new LinkedHashMap<>();
         set.put("category", category);
         set.put("title", "Task5 " + category + " without source");
@@ -1930,7 +1931,8 @@ class QuestionAuthoringIntegrationTests {
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(
                                                 objectMapper.writeValueAsString(
-                                                        new com.masterenglish.api.modules.admin.dto.request
+                                                        new com.masterenglish.api.modules.admin.dto
+                                                                .request
                                                                 .CreatePracticeSetDraftRequest(
                                                                 set,
                                                                 List.of(activeSource.getId()),
@@ -1975,7 +1977,13 @@ class QuestionAuthoringIntegrationTests {
         set.put("selection_mode", "DYNAMIC");
         set.put(
                 "selection_config",
-                Map.of("version", 1, "question_count", 1, "topic_ids", List.of(topicId.toString())));
+                Map.of(
+                        "version",
+                        1,
+                        "question_count",
+                        1,
+                        "topic_ids",
+                        List.of(topicId.toString())));
         UUID setId = draftAndPublishPracticeSet(set);
 
         JsonNode attempt = startPracticeSetAttempt(setId);

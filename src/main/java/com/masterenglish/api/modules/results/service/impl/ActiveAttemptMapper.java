@@ -255,26 +255,6 @@ final class ActiveAttemptMapper {
         return out;
     }
 
-    static List<MaterialResponse> mapMaterials(
-            String mediaUrlPrefix, JsonNode matsNode, JsonMapper mapper) {
-        if (!matsNode.isArray() || matsNode.isEmpty()) {
-            return List.of();
-        }
-        List<MaterialResponse> out = new ArrayList<>(matsNode.size());
-        for (JsonNode m : matsNode) {
-            String key = textOrNull(m, "material_key");
-            String type = textOrNull(m, "material_type");
-            int position = m.path("position").asInt(0);
-            String mediaIdStr = textOrNull(m, "media_asset_id");
-            String mediaUrl =
-                    mediaIdStr != null ? mediaUrlPrefix + UUID.fromString(mediaIdStr) : null;
-            out.add(
-                    new MaterialResponse(
-                            key, type, position, mediaUrl, toBody(mapper, m.path("body"))));
-        }
-        return out;
-    }
-
     static JsonNode toBody(JsonMapper mapper, JsonNode body) {
         return body.isObject() ? body : mapper.createObjectNode();
     }

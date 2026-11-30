@@ -5,7 +5,6 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -301,7 +300,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString()), p3Transcript(2)));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         data.put(
                 "children",
                 List.of(
@@ -488,7 +488,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString()), p3Transcript(2)));
+                                audio.getId().toString()),
+                        p3Transcript(2)));
         List<Map<String, Object>> children = new ArrayList<>();
         children.add(
                 Map.of(
@@ -589,7 +590,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString()), p3Transcript(2)));
+                                audio.getId().toString()),
+                        p3Transcript(2)));
         List<Map<String, Object>> children = new ArrayList<>();
         children.add(
                 Map.of(
@@ -987,9 +989,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "blank_key",
                                 "b4")));
 
-        assertGroupValidationFails(
-                invalidPart6,
-                "Nhóm câu hỏi vi phạm quy tắc toàn vẹn: [V-03]");
+        assertGroupValidationFails(invalidPart6, "Nhóm câu hỏi vi phạm quy tắc toàn vẹn: [V-03]");
 
         // 3. Part 7 with more than five children (the document_key rule was M08-only and is gone)
         Map<String, Object> invalidPart7 = new LinkedHashMap<>();
@@ -1132,7 +1132,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString()), p3Transcript(2)));
+                                audio.getId().toString()),
+                        p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -1577,7 +1578,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString()), p3Transcript(2)));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         data.put(
                 "children",
                 List.of(
@@ -1761,7 +1763,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString()), p3Transcript(2)));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -1876,7 +1879,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString()), p3Transcript(2)));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -2080,7 +2084,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString()), p3Transcript(2)));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -2253,11 +2258,18 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 "materials",
                 List.of(
                         Map.of(
-                                "position", 1,
-                                "document_key", "doc1",
-                                "material_type", "IMAGE",
-                                "usage_role", "STIMULUS",
-                                "media_id", mediaId.toString(), "body", Map.of("alt_text", "Task image"))));
+                                "position",
+                                1,
+                                "document_key",
+                                "doc1",
+                                "material_type",
+                                "IMAGE",
+                                "usage_role",
+                                "STIMULUS",
+                                "media_id",
+                                mediaId.toString(),
+                                "body",
+                                Map.of("alt_text", "Task image"))));
         data.put("children", children);
         return data;
     }
@@ -2314,8 +2326,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
         JsonNode json = objectMapper.readTree(created.getResponse().getContentAsString());
         UUID revisionId = UUID.fromString(json.path("revisionId").asText());
         mockMvc.perform(
-                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                                .put("/api/v1/admin/content/revisions/" + revisionId)
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                                        "/api/v1/admin/content/revisions/" + revisionId)
                                 .with(user(adminPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -2341,8 +2353,10 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 "entries",
                 List.of(
                         Map.of(
-                                "position", 1,
-                                "group_id", groupId.toString(),
+                                "position",
+                                1,
+                                "group_id",
+                                groupId.toString(),
                                 "pinned_revision_id",
                                 latestPublishedRevision(groupId).toString())));
         MvcResult res =
@@ -2374,7 +2388,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                         .with(user(learnerPrincipal())))
                         .andExpect(status().isOk())
                         .andReturn();
-        return objectMapper.readTree(res.getResponse().getContentAsString())
+        return objectMapper
+                .readTree(res.getResponse().getContentAsString())
                 .path("questionCount")
                 .asInt();
     }
@@ -2495,8 +2510,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                         new com.fasterxml.jackson.core.type.TypeReference<
                                 Map<String, Object>>() {});
         mockMvc.perform(
-                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                                .put("/api/v1/admin/content/revisions/" + revisionId)
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                                        "/api/v1/admin/content/revisions/" + revisionId)
                                 .with(user(adminPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -2521,7 +2536,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
     }
 
     @Test
-    @DisplayName("Task 2: publish lại câu con không có khóa group hoặc group null vẫn giữ thành viên nhóm")
+    @DisplayName(
+            "Task 2: publish lại câu con không có khóa group hoặc group null vẫn giữ thành viên nhóm")
     void republishingGroupChildKeepsMembership() throws Exception {
         UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task2 Q1");
         UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task2 Q2");
@@ -2541,7 +2557,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
     }
 
     @Test
-    @DisplayName("Task 2: câu con có question_kind và không có khóa group vẫn publish được khi còn trong nhóm")
+    @DisplayName(
+            "Task 2: câu con có question_kind và không có khóa group vẫn publish được khi còn trong nhóm")
     void groupChildWithQuestionKindIsAccepted() throws Exception {
         UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task2 Q1");
         UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task2 Q2");
@@ -2559,9 +2576,12 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
     private static Map<String, Object> p3Transcript(int position) {
         return Map.of(
-                "position", position,
-                "material_type", "TRANSCRIPT",
-                "usage_role", "TRANSCRIPT",
+                "position",
+                position,
+                "material_type",
+                "TRANSCRIPT",
+                "usage_role",
+                "TRANSCRIPT",
                 "body",
                 Map.of(
                         "segments",
@@ -2618,10 +2638,9 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "document_key", "doc1_letter",
                                 "material_type", "TEXT",
                                 "usage_role", "STIMULUS",
-                                "body", "Dear customer,\n\nWe are pleased to offer new services.")));
-        data.put(
-                "children",
-                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3)));
+                                "body",
+                                        "Dear customer,\n\nWe are pleased to offer new services.")));
+        data.put("children", List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3)));
         UUID groupId = publishGroupDraft(data);
         UUID setId = publishFixedSetWithGroup(groupId);
 
@@ -2690,12 +2709,18 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role", "STIMULUS",
                                 "media_id", clip.getId().toString()),
                         Map.of(
-                                "position", 2,
-                                "document_key", "photo",
-                                "material_type", "IMAGE",
-                                "usage_role", "STIMULUS",
-                                "media_id", photo.getId().toString(),
-                                "body", Map.of("alt_text", "Two workers carry a table."))));
+                                "position",
+                                2,
+                                "document_key",
+                                "photo",
+                                "material_type",
+                                "IMAGE",
+                                "usage_role",
+                                "STIMULUS",
+                                "media_id",
+                                photo.getId().toString(),
+                                "body",
+                                Map.of("alt_text", "Two workers carry a table."))));
         p1.put("topic_ids", List.of());
         p1.put("word_sense_ids", List.of());
         UUID p1Id = publishQuestionDraft(p1);
@@ -2736,7 +2761,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                         .asText());
     }
 
-    private static Map<String, Object> fixedEntry(int position, UUID questionId, UUID pinnedRevisionId) {
+    private static Map<String, Object> fixedEntry(
+            int position, UUID questionId, UUID pinnedRevisionId) {
         return Map.of(
                 "position", position,
                 "question_id", questionId.toString(),
@@ -2749,7 +2775,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
         UUID q1 = createAndPublishQuestion("TOEIC", 5, "Task4 duplicate");
         UUID pinned = latestPublishedRevision(q1);
         UUID revId =
-                draftFixedPracticeSet(List.of(fixedEntry(1, q1, pinned), fixedEntry(2, q1, pinned)));
+                draftFixedPracticeSet(
+                        List.of(fixedEntry(1, q1, pinned), fixedEntry(2, q1, pinned)));
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/validate")
@@ -2757,7 +2784,9 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 .with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.valid").value(false))
-                .andExpect(jsonPath("$.errors[0].message").value("question_id bị trùng trong practice set."));
+                .andExpect(
+                        jsonPath("$.errors[0].message")
+                                .value("question_id bị trùng trong practice set."));
     }
 
     @Test
@@ -2779,7 +2808,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @DisplayName("Task 4: nhóm TOEIC có câu con sai luật tạo đề bị từ chối khi publish và không ghi thành viên")
+    @DisplayName(
+            "Task 4: nhóm TOEIC có câu con sai luật tạo đề bị từ chối khi publish và không ghi thành viên")
     void toeicGroupFailingSealRulesCannotPublish() throws Exception {
         UUID part5Child = createAndPublishQuestion("TOEIC", 5, "Task4 part 5 child");
         UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task4 Q2");

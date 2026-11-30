@@ -18,7 +18,8 @@ class AuthoringContentAdapterTests {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final UUID CLIP = UUID.fromString("11111111-1111-4111-8111-111111111111");
 
-    private static JsonNode convert(String json, Map<UUID, MediaDescriptor> media) throws Exception {
+    private static JsonNode convert(String json, Map<UUID, MediaDescriptor> media)
+            throws Exception {
         return AuthoringContentAdapter.materials(MAPPER.readTree(json), ids -> media);
     }
 

@@ -30,7 +30,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Checks a unit as it is stored (a group with its current children, or one standalone question)
- * against the same rules the seal uses, so a publication cannot store a unit that cannot be practised.
+ * against the same rules the seal uses, so a publication cannot store a unit that cannot be
+ * practised.
  */
 @Component
 final class StoredUnitValidator {

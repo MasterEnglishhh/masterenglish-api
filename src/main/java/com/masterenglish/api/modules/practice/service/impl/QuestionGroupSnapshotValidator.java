@@ -92,7 +92,8 @@ public class QuestionGroupSnapshotValidator {
         }
         ParsedMaterials parsed =
                 parseAndValidateMaterials(
-                        AuthoringContentAdapter.materials(materialsNode, contentEvents::describeMedia),
+                        AuthoringContentAdapter.materials(
+                                materialsNode, contentEvents::describeMedia),
                         contentEvents,
                         "materials");
 

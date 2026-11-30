@@ -3,11 +3,14 @@ package com.masterenglish.api.modules.results.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.RateLimitExceededException;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
@@ -29,6 +32,7 @@ import com.masterenglish.api.modules.results.repository.AttemptRepository.Result
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultOptionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultQuestionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.SavedAnswerRow;
+import com.masterenglish.api.modules.results.service.AttemptRateLimitStore;
 import com.masterenglish.api.modules.results.service.LockedAttempt;
 import com.masterenglish.api.modules.results.service.StartResult;
 import com.masterenglish.api.modules.results.service.SubmitReason;
@@ -46,11 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.times;
 import org.springframework.beans.factory.ObjectProvider;
-import com.masterenglish.api.modules.results.service.AttemptRateLimitStore;
-import com.masterenglish.api.common.error.BusinessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -636,7 +636,8 @@ class AttemptServiceImplTests {
                 .isInstanceOf(BusinessException.class);
 
         verify(store, times(1)).checkAndRecord(eq("start_min"), eq(userId), any(), any(), anyInt());
-        verify(store, times(1)).checkAndRecord(eq("start_hour"), eq(userId), any(), any(), anyInt());
+        verify(store, times(1))
+                .checkAndRecord(eq("start_hour"), eq(userId), any(), any(), anyInt());
     }
 
     private static AttemptServiceImpl newServiceWithStore(

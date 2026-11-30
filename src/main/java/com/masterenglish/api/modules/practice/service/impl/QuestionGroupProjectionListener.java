@@ -96,7 +96,8 @@ public class QuestionGroupProjectionListener {
         if (materialsNode.isArray()) {
             List<GroupMaterial> materials = new ArrayList<>();
             for (JsonNode mat :
-                    AuthoringContentAdapter.materials(materialsNode, contentEvents::describeMedia)) {
+                    AuthoringContentAdapter.materials(
+                            materialsNode, contentEvents::describeMedia)) {
                 String key = mat.path("material_key").asText();
                 String matType = mat.path("material_type").asText();
                 String visibility = mat.path("visibility").asText();
@@ -139,7 +140,8 @@ public class QuestionGroupProjectionListener {
                 Question question = questions.findByIdForUpdate(qId).orElseThrow();
                 if ("TOEIC".equals(category)
                         && !Objects.equals(question.getPartNumber(), partNumber)) {
-                    // Checked before the flush: a wrong Part would otherwise trip questions_c13 as a 500.
+                    // Checked before the flush: a wrong Part would otherwise trip questions_c13 as
+                    // a 500.
                     throw new BusinessException(
                             ErrorCode.VALIDATION_ERROR,
                             "Câu con không cùng Part với nhóm (V-14): " + qId);
@@ -152,7 +154,8 @@ public class QuestionGroupProjectionListener {
                 List<String> violations =
                         storedUnits.violations(
                                 questionGroups.findById(id).orElseThrow(),
-                                questions.findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(id));
+                                questions.findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(
+                                        id));
                 if (!violations.isEmpty()) {
                     throw new BusinessException(
                             ErrorCode.VALIDATION_ERROR,

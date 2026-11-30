@@ -126,7 +126,9 @@ public class AttemptServiceImpl implements AttemptService {
         this.rateLimiter =
                 new AttemptRateLimiter(
                         clock,
-                        attemptRateLimitStore != null ? attemptRateLimitStore.getIfAvailable() : null);
+                        attemptRateLimitStore != null
+                                ? attemptRateLimitStore.getIfAvailable()
+                                : null);
     }
 
     @Override

@@ -324,11 +324,11 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
 
     List<Question> findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(UUID groupId);
 
-    boolean existsByGroupIdAndInCurrentGroupTrueAndGroupPositionAndIdNot(UUID groupId, Integer groupPosition, UUID id);
+    boolean existsByGroupIdAndInCurrentGroupTrueAndGroupPositionAndIdNot(
+            UUID groupId, Integer groupPosition, UUID id);
 
-    boolean existsByGroupIdAndInCurrentGroupTrueAndBlankKeyAndIdNot(UUID groupId, String blankKey, UUID id);
-
-    List<Question> findByGroupId(UUID groupId);
+    boolean existsByGroupIdAndInCurrentGroupTrueAndBlankKeyAndIdNot(
+            UUID groupId, String blankKey, UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT q FROM Question q WHERE q.id=:id")

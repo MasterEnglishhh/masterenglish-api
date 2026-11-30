@@ -121,10 +121,32 @@ public class QuestionProjectionListener {
                 UUID.fromString(data.path("answer_key").path("correctOptionId").asText());
         var now = clock.instant();
 
-        existing
-                .ifPresentOrElse(
-                        q ->
-                                q.replaceWith(
+        existing.ifPresentOrElse(
+                q ->
+                        q.replaceWith(
+                                revisionId,
+                                category,
+                                partNumber,
+                                groupId,
+                                groupPosition,
+                                blankKey,
+                                optionOrder,
+                                questionKind,
+                                insertSentence,
+                                promptSpeaker,
+                                promptTranscript,
+                                type,
+                                mode,
+                                difficulty,
+                                prompt,
+                                explanation,
+                                refs,
+                                evidence,
+                                now),
+                () ->
+                        questions.save(
+                                new Question(
+                                        id,
                                         revisionId,
                                         category,
                                         partNumber,
@@ -143,30 +165,7 @@ public class QuestionProjectionListener {
                                         explanation,
                                         refs,
                                         evidence,
-                                        now),
-                        () ->
-                                questions.save(
-                                        new Question(
-                                                id,
-                                                revisionId,
-                                                category,
-                                                partNumber,
-                                                groupId,
-                                                groupPosition,
-                                                blankKey,
-                                                optionOrder,
-                                                questionKind,
-                                                insertSentence,
-                                                promptSpeaker,
-                                                promptTranscript,
-                                                type,
-                                                mode,
-                                                difficulty,
-                                                prompt,
-                                                explanation,
-                                                refs,
-                                                evidence,
-                                                now)));
+                                        now)));
 
         questionOptions.deleteByQuestionId(id);
         questionOptions.flush();
@@ -189,7 +188,8 @@ public class QuestionProjectionListener {
         questionMaterials.flush();
         List<QuestionMaterial> mats = new ArrayList<>();
         for (JsonNode m :
-                AuthoringContentAdapter.materials(data.path("materials"), contentEvents::describeMedia)) {
+                AuthoringContentAdapter.materials(
+                        data.path("materials"), contentEvents::describeMedia)) {
             String key = m.path("material_key").asText();
             String matType = m.path("material_type").asText();
             String visibility = m.path("visibility").asText();

@@ -53,32 +53,6 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
         int getGroupCount();
     }
 
-    interface SealUnitRow {
-        UUID getSetId();
-
-        UUID getSetRevisionId();
-
-        String getCategory();
-
-        Integer getSetPartNumber();
-
-        String getSelectionMode();
-
-        String getSelectionConfig();
-
-        Integer getTimeLimitSeconds();
-
-        UUID getTopicId();
-
-        UUID getDeckId();
-
-        Integer getItemPosition();
-
-        UUID getQuestionId();
-
-        UUID getGroupId();
-    }
-
     interface FixedSealVersionRow {
         UUID getSetId();
 
@@ -301,26 +275,6 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
             nativeQuery = true)
     List<PartBreakdownRow> findPartBreakdown(@Param("setId") UUID setId);
 
-    @Query(
-            value =
-                    """
-                    SELECT ps.id AS setId, ps.published_revision_id AS setRevisionId,
-                           ps.category AS category, ps.part_number AS setPartNumber,
-                           ps.selection_mode AS selectionMode, ps.selection_config::text AS selectionConfig,
-                           ps.time_limit_seconds AS timeLimitSeconds,
-                           ps.topic_id AS topicId, ps.deck_id AS deckId,
-                           si.position AS itemPosition, si.question_id AS questionId, si.group_id AS groupId
-                    FROM practice_sets ps
-                    JOIN catalog_visible_items ci
-                        ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
-                    LEFT JOIN set_items si ON si.set_id = ps.id
-                    WHERE ps.id = :setId
-                    ORDER BY si.position
-                    FOR SHARE OF ps
-                    """,
-            nativeQuery = true)
-    List<SealUnitRow> findSealUnits(@Param("setId") UUID setId);
-
     // Keep all_visible rule in sync with findCatalogRows; locks practice tables FOR SHARE without
     // joining content-owned tables.
     @Query(
@@ -400,6 +354,4 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     """,
             nativeQuery = true)
     Optional<FixedSealVersionRow> findFixedSealVersion(@Param("setId") UUID setId);
-
-    Optional<PracticeSet> findByIdAndCategory(UUID id, String category);
 }
