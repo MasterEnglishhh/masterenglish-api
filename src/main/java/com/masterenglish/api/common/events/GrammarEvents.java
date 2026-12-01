@@ -1,5 +1,6 @@
 package com.masterenglish.api.common.events;
 
+import com.masterenglish.api.common.events.AiTutorEvents.Resource;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,6 +39,10 @@ public class GrammarEvents {
         return events.request(reply -> new VisibleCatalogRequested(reply));
     }
 
+    public List<Resource> findAiTutorLessons(List<UUID> topicIds) {
+        return events.request(reply -> new AiTutorLessonsRequested(List.copyOf(topicIds), reply));
+    }
+
     public record PublishedLessonRef(UUID lessonId, UUID revisionId) {}
 
     public record VisibleTopicView(
@@ -63,4 +68,6 @@ public class GrammarEvents {
     public record VisibleLesson(UUID lessonId, UUID topicId, UUID revisionId) {}
 
     public record VisibleCatalogRequested(EventReply<VisibleCatalog> reply) {}
+
+    public record AiTutorLessonsRequested(List<UUID> topicIds, EventReply<List<Resource>> reply) {}
 }

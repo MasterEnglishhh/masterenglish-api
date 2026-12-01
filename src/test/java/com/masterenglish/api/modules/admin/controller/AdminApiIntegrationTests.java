@@ -499,7 +499,7 @@ class AdminApiIntegrationTests {
     @DisplayName("Cập nhật cờ bị từ chối trước mutation hoặc ghi nhận audit log")
     void featureFlagUpdateRejectedBeforeMutationOrAudit() throws Exception {
         var fixture = UserPrincipal.create(systemAdminUser);
-        var key = "ai_tutor_chat";
+        var key = "srs_spaced_repetition";
         var initialFlag = featureFlags.findById(key).orElseThrow();
         var initialEnabled = initialFlag.isEnabled();
 
@@ -560,7 +560,7 @@ class AdminApiIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray());
 
-        // Update feature flag returns 409 CONFLICT
+        // AI flag is writable by the system administrator
         UpdateFeatureFlagRequest flagReq = new UpdateFeatureFlagRequest(false);
         mockMvc.perform(
                         put("/api/v1/admin/system/feature-flags/ai_tutor_chat")
@@ -570,7 +570,8 @@ class AdminApiIntegrationTests {
                                 .with(
                                         SecurityMockMvcRequestPostProcessors.user(
                                                 UserPrincipal.create(systemAdminUser))))
-                .andExpect(status().isConflict());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
 
         // Storage Quota
         mockMvc.perform(

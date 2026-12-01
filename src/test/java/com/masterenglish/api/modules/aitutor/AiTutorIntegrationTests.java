@@ -1,0 +1,553 @@
+package com.masterenglish.api.modules.aitutor;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+
+import com.fasterxml.jackson.databind.*;
+import com.masterenglish.api.TestcontainersConfiguration;
+import com.masterenglish.api.common.ai.AiGeneration;
+import com.masterenglish.api.infrastructure.security.UserPrincipal;
+import com.masterenglish.api.modules.content.repository.ContentRevisionRepository;
+import com.masterenglish.api.modules.content.service.ContentAuthoringService;
+import com.masterenglish.api.modules.identity.entity.*;
+import com.masterenglish.api.modules.identity.repository.UserRepository;
+import com.masterenglish.api.support.M05Api;
+import com.zaxxer.hikari.HikariDataSource;
+import jakarta.persistence.EntityManager;
+import java.lang.management.ManagementFactory;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.*;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.context.WebApplicationContext;
+
+@Import(TestcontainersConfiguration.class)
+@ActiveProfiles("test")
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+            "server.address=127.0.0.1",
+            "app.security.cookie-secure=false",
+            "app.security.allowed-origins=http://127.0.0.1:13807",
+            "masterenglish.ai.enabled=true",
+            "masterenglish.ai.allow-mock=true",
+            "masterenglish.ai.provider=mock"
+        })
+class AiTutorIntegrationTests {
+    @Autowired ContentAuthoringService authoring;
+    @Autowired ContentRevisionRepository revisions;
+    @Autowired UserRepository users;
+    @Autowired EntityManager em;
+    @Autowired JdbcTemplate db;
+    @Autowired WebApplicationContext context;
+    @Autowired ObjectMapper mapper;
+    @Autowired HikariDataSource pool;
+    @Autowired org.springframework.security.web.csrf.CookieCsrfTokenRepository csrfRepository;
+    @Autowired org.springframework.security.crypto.password.PasswordEncoder passwords;
+    private final String loginPassword = UUID.randomUUID() + "!Aa1";
+    @MockitoSpyBean AiGeneration provider;
+    MockMvc mvc;
+    M05Api practice;
+    UserPrincipal learner, other;
+    UUID source, attempt, snapshot, topic, questionItem, publisher;
+    Map<String, Object> questionData;
+
+    @BeforeEach
+    void setup() throws Exception {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        practice = new M05Api(mvc);
+        learner = principal(1);
+        other = principal(1);
+        UUID admin = principal(2).getId();
+        publisher = admin;
+        source =
+                authoring
+                        .createSource(
+                                UUID.randomUUID(),
+                                "Synthetic AI Tutor fixture",
+                                "SELF_AUTHORED",
+                                null,
+                                "Test",
+                                "SELF_AUTHORED",
+                                null,
+                                "Test",
+                                "Synthetic local evaluation only",
+                                admin)
+                        .getId();
+        topic = UUID.randomUUID();
+        publish(
+                topic,
+                "GRAMMAR_TOPIC",
+                Map.of(
+                        "slug",
+                        "m07-" + topic,
+                        "name",
+                        "Prepositions",
+                        "description",
+                        "Fixture",
+                        "difficulty",
+                        "BASIC",
+                        "sort_order",
+                        1),
+                admin);
+        UUID correct = UUID.randomUUID();
+        Map<String, Object> q = new LinkedHashMap<>();
+        q.put("category", "GRAMMAR");
+        q.put("part_number", null);
+        q.put("question_type_code", "SINGLE_CHOICE");
+        q.put("practice_mode", "STANDARD");
+        q.put("difficulty", "EASY");
+        q.put("prompt", "We meet ___ Monday.");
+        q.put("group", null);
+        q.put(
+                "options",
+                List.of(
+                        Map.of("id", correct, "position", 1, "body", "on"),
+                        Map.of("id", UUID.randomUUID(), "position", 2, "body", "at")));
+        q.put("answer_key", Map.of("correctOptionId", correct));
+        q.put("explanation", "Use on with days.");
+        q.put("materials", List.of());
+        q.put("topic_ids", List.of(topic));
+        q.put("word_sense_ids", List.of());
+        questionItem = UUID.randomUUID();
+        questionData = q;
+        publish(questionItem, "QUESTION", q, admin);
+        flag(true);
+        license(true);
+        var start =
+                practice.start(
+                        learner,
+                        Map.of(
+                                "source",
+                                Map.of("type", "GRAMMAR_TOPIC", "topicId", topic),
+                                "questionCount",
+                                1),
+                        UUID.randomUUID());
+        assertThat(start.getResponse().getStatus())
+                .as(start.getResponse().getContentAsString())
+                .isIn(200, 201);
+        var active = body(start);
+        attempt = UUID.fromString(active.path("id").asText());
+        snapshot = UUID.fromString(active.at("/questions/0/snapshotId").asText());
+    }
+
+    UserPrincipal principal(int role) {
+        var u =
+                new User(
+                        UUID.randomUUID() + "@example.invalid",
+                        passwords.encode(loginPassword),
+                        "M07",
+                        "Fixture");
+        u.addRole(em.find(Role.class, (short) role));
+        u.markEmailVerified(Instant.now());
+        return UserPrincipal.create(users.saveAndFlush(u));
+    }
+
+    void publish(UUID id, String type, Object data, UUID actor) throws Exception {
+        authoring.createItemWithDraft(
+                id,
+                type,
+                actor,
+                null,
+                null,
+                mapper.writeValueAsString(data),
+                "Test fixture",
+                source);
+        var revision = revisions.findByContentItemIdOrderByVersionNoDesc(id).getFirst().getId();
+        authoring.submitForReview(revision, actor);
+        authoring.approve(revision, actor, "Fixture");
+        authoring.publish(revision, actor);
+    }
+
+    void flag(boolean on) {
+        db.update("UPDATE feature_flags SET enabled=? WHERE key='ai_tutor_chat'", on);
+    }
+
+    void license(boolean on) {
+        db.update("UPDATE content_sources SET ai_processing_allowed=? WHERE id=?", on, source);
+    }
+
+    JsonNode body(MvcResult r) throws Exception {
+        return mapper.readTree(r.getResponse().getContentAsByteArray());
+    }
+
+    MvcResult submit() throws Exception {
+        var result = practice.submit(learner, attempt);
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        return result;
+    }
+
+    MvcResult explain(UserPrincipal who, UUID key, String intent, UUID question) throws Exception {
+        return mvc.perform(
+                        post("/api/v1/ai/explain-question")
+                                .with(user(who))
+                                .with(csrf())
+                                .header("Idempotency-Key", key)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        mapper.writeValueAsString(
+                                                Map.of(
+                                                        "attemptId",
+                                                        attempt,
+                                                        "snapshotId",
+                                                        question,
+                                                        "language",
+                                                        "vi",
+                                                        "intent",
+                                                        intent))))
+                .andReturn();
+    }
+
+    MvcResult ask(UUID key) throws Exception {
+        return explain(learner, key, "EXPLAIN_MISTAKE", snapshot);
+    }
+
+    int feedback(UserPrincipal who, String id) throws Exception {
+        return mvc.perform(
+                        post("/api/v1/ai/feedback")
+                                .with(user(who))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        mapper.writeValueAsString(
+                                                Map.of("requestId", id, "helpful", true))))
+                .andReturn()
+                .getResponse()
+                .getStatus();
+    }
+
+    @Test
+    void securityAndReplay() throws Exception {
+        UUID key = UUID.randomUUID();
+        assertThat(body(ask(key)).path("code").asText()).isEqualTo("ATTEMPT_NOT_SUBMITTED");
+        submit();
+        assertThat(explain(other, key, "EXPLAIN_MISTAKE", snapshot).getResponse().getStatus())
+                .isEqualTo(404);
+        assertThat(
+                        explain(learner, key, "EXPLAIN_MISTAKE", UUID.randomUUID())
+                                .getResponse()
+                                .getStatus())
+                .isEqualTo(404);
+        flag(false);
+        assertThat(body(ask(key)).path("code").asText()).isEqualTo("AI_DISABLED");
+        flag(true);
+        license(false);
+        assertThat(body(ask(key)).path("code").asText()).isEqualTo("AI_CONTENT_NOT_ALLOWED");
+        license(true);
+        var result = body(ask(key));
+        assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("SUCCEEDED");
+        var id = result.path("id").asText();
+        assertThat(result.path("answer").path("summary").asText()).isNotBlank();
+        assertThat(body(ask(key))).isEqualTo(result);
+        assertThat(body(explain(learner, key, "EXPLAIN_OPTIONS", snapshot)).path("code").asText())
+                .isEqualTo("IDEMPOTENCY_CONFLICT");
+        assertThat(feedback(other, id)).isEqualTo(404);
+        assertThat(feedback(learner, id)).isEqualTo(204);
+        assertThat(feedback(learner, id)).isEqualTo(204);
+        license(false);
+        assertThat(
+                        mvc.perform(get("/api/v1/ai/requests/" + id).with(user(learner)))
+                                .andReturn()
+                                .getResponse()
+                                .getStatus())
+                .isEqualTo(403);
+        assertThat(feedback(learner, id)).isEqualTo(403);
+        verify(provider, times(1)).generate(any(), any(), any());
+    }
+
+    @Test
+    void usesSealedQuestionAfterRepublishWithoutChangingAttemptOrMistakes() throws Exception {
+        assertThat(mvc.perform(get("/api/v1/ai/status")).andReturn().getResponse().getStatus())
+                .isEqualTo(401);
+        submit();
+        org.awaitility.Awaitility.await()
+                .atMost(java.time.Duration.ofSeconds(15))
+                .untilAsserted(
+                        () ->
+                                assertThat(
+                                                db.queryForObject(
+                                                        "SELECT count(*) FROM mistake_processed_attempts WHERE attempt_id=?",
+                                                        Integer.class,
+                                                        attempt))
+                                        .isOne());
+
+        var original = revisions.findByContentItemIdOrderByVersionNoDesc(questionItem).getFirst();
+        var draft =
+                authoring.createRevisionFromPublished(
+                        questionItem,
+                        original.getId(),
+                        null,
+                        "Publish replacement after attempt",
+                        publisher);
+        questionData.put("prompt", "They meet ___ Tuesday.");
+        authoring.updateDraft(
+                draft.getId(),
+                draft.getVersion(),
+                mapper.valueToTree(questionData),
+                List.of(source),
+                "Change current question",
+                publisher);
+        authoring.submitForReview(draft.getId(), publisher);
+        authoring.approve(draft.getId(), publisher, "Fixture");
+        authoring.publish(draft.getId(), publisher);
+
+        var resultsBefore = body(practice.results(learner, attempt));
+        String mistakesQuery =
+                "SELECT to_jsonb(m)::text FROM mistake_records m WHERE user_id=? AND question_id=?";
+        var mistakesBefore =
+                db.queryForList(mistakesQuery, String.class, learner.getId(), questionItem);
+        assertThat(mistakesBefore).hasSize(1);
+
+        var response = body(ask(UUID.randomUUID()));
+        assertThat(response.path("status").asText()).isEqualTo("SUCCEEDED");
+        var prompt = org.mockito.ArgumentCaptor.forClass(JsonNode.class);
+        verify(provider).generate(prompt.capture(), any(), any());
+        assertThat(prompt.getValue().at("/trustedContext/prompt").asText())
+                .isEqualTo("We meet ___ Monday.");
+        assertThat(body(practice.results(learner, attempt))).isEqualTo(resultsBefore);
+        assertThat(db.queryForList(mistakesQuery, String.class, learner.getId(), questionItem))
+                .isEqualTo(mistakesBefore);
+    }
+
+    @Test
+    void uncertainUsageIsConservativeAndNeverRedispatched() throws Exception {
+        submit();
+        UUID key = UUID.randomUUID();
+        doThrow(new AiGeneration.Failure("AI_PROVIDER_TIMEOUT", true, "deadline"))
+                .when(provider)
+                .generate(any(), any(), any());
+        var r = body(ask(key));
+        assertThat(r.path("status").asText()).isEqualTo("UNCERTAIN");
+        assertThat(body(ask(key))).isEqualTo(r);
+        assertThat(
+                        db.queryForObject(
+                                "SELECT used_tokens FROM ai_daily_usage WHERE user_id=?",
+                                Long.class,
+                                learner.getId()))
+                .isEqualTo(7000L);
+        verify(provider, times(1)).generate(any(), any(), any());
+    }
+
+    @Test
+    void globalDailyAndUserTokenLimitsPreventDispatch() throws Exception {
+        submit();
+        try {
+            db.update("UPDATE ai_quota_policies SET global_daily_requests=0 WHERE id=1");
+            assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                    .isEqualTo("AI_QUOTA_EXCEEDED");
+            db.update(
+                    "UPDATE ai_quota_policies SET global_daily_requests=100,user_daily_tokens=6999 WHERE id=1");
+            assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                    .isEqualTo("AI_QUOTA_EXCEEDED");
+        } finally {
+            db.update(
+                    "UPDATE ai_quota_policies SET global_daily_requests=100,user_daily_tokens=70000 WHERE id=1");
+        }
+        verify(provider, never()).generate(any(), any(), any());
+    }
+
+    @Test
+    void rejectsMalformedAnswerButKeepsKnownUsage() throws Exception {
+        submit();
+        UUID key = UUID.randomUUID();
+        doReturn(
+                        new AiGeneration.Result(
+                                mapper.createObjectNode().put("summary", "invalid"),
+                                "mock",
+                                "fixture",
+                                "v1",
+                                30,
+                                10))
+                .when(provider)
+                .generate(any(), any(), any());
+        var failed = body(ask(key));
+        assertThat(failed.path("status").asText()).isEqualTo("FAILED");
+        assertThat(failed.path("errorCode").asText()).isEqualTo("AI_INVALID_OUTPUT");
+        assertThat(failed.path("answer").isNull()).isTrue();
+        assertThat(
+                        db.queryForObject(
+                                "select used_tokens from ai_daily_usage where user_id=?",
+                                Long.class,
+                                learner.getId()))
+                .isEqualTo(40L);
+    }
+
+    @Test
+    void crashReconciliationAndDuplicateFinalization() throws Exception {
+        submit();
+        UUID key = UUID.randomUUID();
+        var response = body(ask(key));
+        UUID id = UUID.fromString(response.path("id").asText());
+        db.update(
+                "UPDATE ai_requests SET status='PROCESSING',response_json=null,completed_at=null,lease_until=now()-interval '1 second' WHERE id=?",
+                id);
+        assertThat(body(ask(key)).path("status").asText()).isEqualTo("UNCERTAIN");
+        context.getBean(com.masterenglish.api.modules.aitutor.service.impl.AiRequestLedger.class)
+                .finish(id, null, "AI_PROVIDER_UNAVAILABLE", false);
+        assertThat(body(ask(key)).path("status").asText()).isEqualTo("UNCERTAIN");
+        db.update(
+                "UPDATE ai_requests SET status='RESERVED',input_tokens=0,output_tokens=0,started_at=null,completed_at=null WHERE id=?",
+                id);
+        assertThat(body(ask(key)).path("status").asText()).isEqualTo("FAILED");
+        verify(provider, times(1)).generate(any(), any(), any());
+    }
+
+    @Test
+    void abandonedAttemptDeniedWithoutSubmitting() throws Exception {
+        db.update("UPDATE attempts SET status='ABANDONED', abandoned_at=now() WHERE id=?", attempt);
+        assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                .isEqualTo("ATTEMPT_NOT_SUBMITTED");
+        verify(provider, never()).generate(any(), any(), any());
+    }
+
+    @Test
+    void concurrentReservationsKeepConnectionsFreeForResults() throws Exception {
+        submit();
+        var key = UUID.randomUUID();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(
+                        inv -> {
+                            assertThat(
+                                            TransactionSynchronizationManager
+                                                    .isActualTransactionActive())
+                                    .isFalse();
+                            entered.countDown();
+                            assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
+                            return inv.callRealMethod();
+                        })
+                .when(provider)
+                .generate(any(), any(), any());
+        var active =
+                practice.start(
+                        other,
+                        Map.of(
+                                "source",
+                                Map.of("type", "GRAMMAR_TOPIC", "topicId", topic),
+                                "questionCount",
+                                1),
+                        UUID.randomUUID());
+        assertThat(active.getResponse().getStatus()).isIn(200, 201);
+        UUID practiceAttempt = UUID.fromString(body(active).path("id").asText());
+        sampleLearningReads("baseline", practiceAttempt);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(() -> ask(key));
+            try {
+                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(ask(key).getResponse().getStatus()).isEqualTo(202);
+                assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                        .isEqualTo("AI_QUOTA_EXCEEDED");
+                db.update(
+                        "UPDATE ai_quota_policies SET user_concurrency=2,global_concurrency=1 WHERE id=1");
+                try {
+                    assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                            .isEqualTo("AI_QUOTA_EXCEEDED");
+                } finally {
+                    db.update(
+                            "UPDATE ai_quota_policies SET user_concurrency=1,global_concurrency=3 WHERE id=1");
+                }
+                sampleLearningReads("provider-in-flight", practiceAttempt);
+            } finally {
+                release.countDown();
+            }
+            assertThat(body(first.get(10, TimeUnit.SECONDS)).path("status").asText())
+                    .isEqualTo("SUCCEEDED");
+        }
+        verify(provider, times(1)).generate(any(), any(), any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+            named = "M07_BROWSER_SMOKE",
+            matches = "1")
+    void actualBrowserThroughPagesProxy() throws Exception {
+        var submission = submit();
+        // MockMvc's csrf() replaces the chain's repository with a test/session repository.
+        // Real HTTP must exercise the same cookie repository that the app uses at runtime.
+        org.springframework.security.test.web.support.WebTestUtils.setCsrfTokenRepository(
+                submission.getRequest(), csrfRepository);
+        var web =
+                java.nio.file.Path.of("../masterenglish-web").toAbsolutePath().normalize().toFile();
+        var process =
+                new ProcessBuilder("node", "scripts/acceptance/m07-browser.mjs")
+                        .directory(web)
+                        .redirectError(ProcessBuilder.Redirect.INHERIT)
+                        .redirectOutput(ProcessBuilder.Redirect.INHERIT)
+                        .start();
+        try (var in = process.getOutputStream()) {
+            mapper.writeValue(
+                    in,
+                    Map.of(
+                            "attempt",
+                            attempt,
+                            "user",
+                            learner.getUsername(),
+                            "password",
+                            loginPassword,
+                            "port",
+                            context.getEnvironment().getRequiredProperty("local.server.port")));
+        }
+        try {
+            assertThat(process.waitFor(90, TimeUnit.SECONDS)).isTrue();
+            assertThat(process.exitValue()).isZero();
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+        assertThat(
+                        db.queryForObject(
+                                "select count(*) from ai_feedback where user_id=? and helpful",
+                                Integer.class,
+                                learner.getId()))
+                .isOne();
+    }
+
+    void sampleLearningReads(String phase, UUID practiceAttempt) throws Exception {
+        practice.results(learner, attempt);
+        practice.getAttempt(other, practiceAttempt);
+        long[] times = new long[12];
+        long[] practiceTimes = new long[times.length];
+        var os =
+                (com.sun.management.OperatingSystemMXBean)
+                        ManagementFactory.getOperatingSystemMXBean();
+        long cpu = os.getProcessCpuTime();
+        int peak = 0;
+        for (int i = 0; i < times.length; i++) {
+            long start = System.nanoTime();
+            assertThat(practice.results(learner, attempt).getResponse().getStatus()).isEqualTo(200);
+            times[i] = System.nanoTime() - start;
+            start = System.nanoTime();
+            assertThat(practice.getAttempt(other, practiceAttempt).getResponse().getStatus())
+                    .isEqualTo(200);
+            practiceTimes[i] = System.nanoTime() - start;
+            peak = Math.max(peak, pool.getHikariPoolMXBean().getActiveConnections());
+        }
+        Arrays.sort(times);
+        Arrays.sort(practiceTimes);
+        System.out.printf(
+                Locale.ROOT,
+                "M07-SMOKE %s n=12 resultsMedianMs=%.2f resultsMaxMs=%.2f practiceMedianMs=%.2f practiceMaxMs=%.2f cpuMs=%d heapMiB=%d threads=%d hikariActiveBetweenReads=%d%n",
+                phase,
+                (times[5] + times[6]) / 2e6,
+                times[11] / 1e6,
+                (practiceTimes[5] + practiceTimes[6]) / 2e6,
+                practiceTimes[11] / 1e6,
+                (os.getProcessCpuTime() - cpu) / 1000000,
+                ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed() / 1048576,
+                ManagementFactory.getThreadMXBean().getThreadCount(),
+                peak);
+    }
+}

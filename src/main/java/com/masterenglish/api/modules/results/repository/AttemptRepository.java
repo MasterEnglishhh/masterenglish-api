@@ -246,6 +246,8 @@ public interface AttemptRepository
         String getQuestionJson();
 
         String getAnswerKeyJson();
+
+        UUID getSourceRevisionId();
     }
 
     interface ResultOptionRow {
@@ -268,6 +270,40 @@ public interface AttemptRepository
         Boolean getIsCorrect();
     }
 
+    interface TutorQuestionRow {
+        String getCategory();
+
+        String getStatus();
+
+        UUID getAttemptSourceRevisionId();
+
+        Integer getPartNumber();
+
+        String getQuestionJson();
+
+        String getAnswerKeyJson();
+
+        UUID getSourceRevisionId();
+
+        String getGroupPublicJson();
+
+        String getGroupPrivateJson();
+
+        UUID getGroupSourceRevisionId();
+
+        UUID getSelectedOptionId();
+
+        Boolean getIsCorrect();
+    }
+
+    interface TutorOptionRow {
+        UUID getId();
+
+        String getLabel();
+
+        String getBody();
+    }
+
     @Query(
             value =
                     """
@@ -278,6 +314,44 @@ public interface AttemptRepository
             nativeQuery = true)
     Optional<ReplayRow> findReplayRow(
             @Param("userId") UUID userId, @Param("requestId") UUID requestId);
+
+    @Query(
+            value =
+                    """
+                    SELECT a.category, a.status, a.source_revision_id AS attemptSourceRevisionId,
+                           s.part_number AS partNumber,
+                           s.question_snapshot::text AS questionJson,
+                           s.answer_key_snapshot::text AS answerKeyJson,
+                           s.source_revision_id AS sourceRevisionId,
+                           g.public_snapshot::text AS groupPublicJson,
+                           g.private_snapshot::text AS groupPrivateJson,
+                           g.source_revision_id AS groupSourceRevisionId,
+                           ans.selected_option_id AS selectedOptionId,
+                           ans.is_correct AS isCorrect
+                    FROM attempts a
+                    JOIN attempt_question_snapshots s ON s.attempt_id = a.id
+                    LEFT JOIN attempt_group_snapshots g ON g.id = s.group_snapshot_id
+                    LEFT JOIN attempt_answers ans
+                      ON ans.attempt_id = s.attempt_id AND ans.snapshot_id = s.id
+                    WHERE a.id = :attemptId AND a.user_id = :userId AND s.id = :snapshotId
+                    """,
+            nativeQuery = true)
+    Optional<TutorQuestionRow> findTutorQuestion(
+            @Param("userId") UUID userId,
+            @Param("attemptId") UUID attemptId,
+            @Param("snapshotId") UUID snapshotId);
+
+    @Query(
+            value =
+                    """
+                    SELECT id, label, body
+                    FROM attempt_snapshot_options
+                    WHERE attempt_id = :attemptId AND snapshot_id = :snapshotId
+                    ORDER BY position
+                    """,
+            nativeQuery = true)
+    List<TutorOptionRow> findTutorOptions(
+            @Param("attemptId") UUID attemptId, @Param("snapshotId") UUID snapshotId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(

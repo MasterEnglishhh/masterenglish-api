@@ -28,6 +28,15 @@ public class ContentEvents {
                 reply -> new SnapshotRequested(itemId, revisionId, type, lock, reply));
     }
 
+    /**
+     * Checks every sealed revision against current revocation and external-AI source grants.
+     * Unknown revisions and revisions without an explicit source grant are denied.
+     */
+    public boolean isTutorProcessingAllowed(List<UUID> revisionIds) {
+        return events.request(
+                reply -> new TutorProcessingPermissionRequested(List.copyOf(revisionIds), reply));
+    }
+
     public String audioUrl(UUID wordId, UUID revisionId) {
         return events.request(reply -> new AudioUrlRequested(wordId, revisionId, reply));
     }
@@ -177,6 +186,9 @@ public class ContentEvents {
             String type,
             boolean lock,
             EventReply<Optional<String>> reply) {}
+
+    public record TutorProcessingPermissionRequested(
+            List<UUID> revisionIds, EventReply<Boolean> reply) {}
 
     public record AudioUrlRequested(UUID wordId, UUID revisionId, EventReply<String> reply) {}
 

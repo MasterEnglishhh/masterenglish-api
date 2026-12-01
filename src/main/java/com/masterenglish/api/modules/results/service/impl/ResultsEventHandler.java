@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.results.service.impl;
 
 import com.masterenglish.api.common.events.ResultsEvents.OwnedAttemptRequested;
 import com.masterenglish.api.common.events.ResultsEvents.PracticeSummaryRequested;
+import com.masterenglish.api.common.events.ResultsEvents.TutorContextRequested;
 import com.masterenglish.api.modules.results.service.AttemptService;
 import com.masterenglish.api.modules.results.service.AttemptStatisticsService;
 import org.springframework.context.event.EventListener;
@@ -12,10 +13,15 @@ class ResultsEventHandler {
 
     private final AttemptService attempts;
     private final AttemptStatisticsService statistics;
+    private final TutorContextService tutorContexts;
 
-    ResultsEventHandler(AttemptService attempts, AttemptStatisticsService statistics) {
+    ResultsEventHandler(
+            AttemptService attempts,
+            AttemptStatisticsService statistics,
+            TutorContextService tutorContexts) {
         this.attempts = attempts;
         this.statistics = statistics;
+        this.tutorContexts = tutorContexts;
     }
 
     @EventListener
@@ -29,5 +35,13 @@ class ResultsEventHandler {
                 .complete(
                         statistics.getPracticeSummary(
                                 event.userId(), event.weaknessSince(), event.timezone()));
+    }
+
+    @EventListener
+    void on(TutorContextRequested event) {
+        event.reply()
+                .complete(
+                        tutorContexts.getTutorContext(
+                                event.userId(), event.attemptId(), event.snapshotId()));
     }
 }

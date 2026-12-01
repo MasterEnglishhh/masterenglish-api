@@ -84,6 +84,53 @@ public interface ContentRevisionRepository
             nativeQuery = true)
     boolean hasRevisionMediaRefs(@Param("revisionId") UUID revisionId);
 
+    @Query(
+            value =
+                    """
+                    WITH RECURSIVE required_revisions(revision_id) AS (
+                        SELECT DISTINCT unnest(CAST(:revisionIds AS uuid[]))
+                        UNION
+                        SELECT dependency.child_revision_id
+                        FROM revision_dependencies dependency
+                        JOIN required_revisions parent
+                          ON parent.revision_id = dependency.parent_revision_id
+                    )
+                    SELECT NOT EXISTS (
+                        SELECT 1
+                        FROM required_revisions requested
+                        WHERE NOT EXISTS (
+                                  SELECT 1
+                                  FROM content_revisions revision
+                                  JOIN content_items item ON item.id = revision.content_item_id
+                                  WHERE revision.id = requested.revision_id
+                                    AND revision.status = 'PUBLISHED'
+                                    AND item.is_archived = false
+                                    AND item.access_revoked_at IS NULL)
+                           OR NOT EXISTS (
+                                  SELECT 1
+                                  FROM content_source_links links
+                                  WHERE links.revision_id = requested.revision_id)
+                           OR EXISTS (
+                                  SELECT 1
+                                  FROM content_source_links links
+                                  LEFT JOIN content_sources source ON source.id = links.source_id
+                                  WHERE links.revision_id = requested.revision_id
+                                    AND (source.id IS NULL
+                                         OR source.status <> 'ACTIVE'
+                                         OR source.ai_processing_allowed = false))
+                           OR EXISTS (
+                                  SELECT 1 FROM revision_media_refs media_ref
+                                  LEFT JOIN media_assets asset ON asset.id = media_ref.media_id
+                                  LEFT JOIN content_sources media_source ON media_source.id = asset.source_id
+                                  WHERE media_ref.revision_id = requested.revision_id
+                                    AND (asset.status IS DISTINCT FROM 'READY'
+                                         OR media_source.status IS DISTINCT FROM 'ACTIVE'
+                                         OR media_source.ai_processing_allowed IS NOT TRUE))
+                    )
+                    """,
+            nativeQuery = true)
+    boolean areAllTutorProcessingAllowed(@Param("revisionIds") UUID[] revisionIds);
+
     interface Asset {
         UUID getWordId();
 

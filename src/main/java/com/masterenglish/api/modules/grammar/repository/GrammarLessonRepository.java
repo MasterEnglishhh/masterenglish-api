@@ -34,6 +34,15 @@ public interface GrammarLessonRepository extends JpaRepository<GrammarLesson, UU
     @Query(value = VISIBLE + "ORDER BY t.sort_order, l.sort_order, l.title", nativeQuery = true)
     List<GrammarLesson> findAllVisibleLessons();
 
+    @Query(
+            value =
+                    VISIBLE
+                            + "WHERE l.topic_id IN :topicIds "
+                            + "ORDER BY t.sort_order, l.sort_order, l.title, l.id LIMIT 10",
+            nativeQuery = true)
+    List<GrammarLesson> findVisibleByTopicIdsForAiTutor(
+            @Param("topicIds") java.util.Collection<UUID> topicIds);
+
     /** Read-only projection: callers never see managed entities, so no stale revision is reused. */
     @Query(
             value =

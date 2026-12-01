@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.admin.service.impl;
 import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.AiTutorEvents;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.AuditEntry;
 import com.masterenglish.api.config.R2Properties;
@@ -26,6 +27,7 @@ public class AdminSystemServiceImpl implements AdminSystemService {
 
     private static final long DEFAULT_MAX_STORAGE_BYTES = 100L * 1024 * 1024 * 1024; // 100 GB
 
+    private final AiTutorEvents ai;
     private final FeatureFlagRepository flagRepository;
     private final ContentEvents content;
     private final org.springframework.beans.factory.ObjectProvider<R2Properties>
@@ -34,11 +36,13 @@ public class AdminSystemServiceImpl implements AdminSystemService {
     public AdminSystemServiceImpl(
             FeatureFlagRepository flagRepository,
             ContentEvents content,
-            org.springframework.beans.factory.ObjectProvider<R2Properties> r2PropertiesProvider) {
+            org.springframework.beans.factory.ObjectProvider<R2Properties> r2PropertiesProvider,
+            AiTutorEvents ai) {
         this.flagRepository =
                 Objects.requireNonNull(flagRepository, "flagRepository must not be null");
         this.content = Objects.requireNonNull(content, "content must not be null");
         this.r2PropertiesProvider = r2PropertiesProvider;
+        this.ai = ai;
     }
 
     @Override
@@ -70,6 +74,18 @@ public class AdminSystemServiceImpl implements AdminSystemService {
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Feature flag not found: " + key));
 
+        if ("ai_tutor_chat".equals(key)) {
+            flag.updateState(enabled, actorId);
+            flagRepository.save(flag);
+            content.recordAuditLog(
+                    actorId,
+                    "UPDATE_FEATURE_FLAG",
+                    "FEATURE_FLAG",
+                    null,
+                    "{\"key\":\"ai_tutor_chat\",\"enabled\":" + enabled + "}",
+                    "Cấu hình AI Tutor");
+            return featureFlag(flag);
+        }
         throw new BusinessException(
                 ErrorCode.CONFLICT,
                 "Chưa hỗ trợ điều khiển tính năng; trạng thái lưu chưa phản ánh hoạt động thực tế");
@@ -104,7 +120,39 @@ public class AdminSystemServiceImpl implements AdminSystemService {
     @Override
     @Transactional(readOnly = true)
     public List<AiQuotaMetricDto> getAiQuotaMetrics() {
-        return List.of();
+        return ai.metrics().stream()
+                .map(
+                        m ->
+                                new AiQuotaMetricDto(
+                                        m.provider(),
+                                        m.model(),
+                                        m.tokens(),
+                                        m.limit(),
+                                        m.limit() == 0 ? 0 : 100.0 * m.tokens() / m.limit(),
+                                        m.resetHours()))
+                .toList();
+    }
+
+    @Override
+    public AiTutorEvents.Configuration aiConfiguration() {
+        return ai.configuration();
+    }
+
+    @Override
+    public AiTutorEvents.Policy quotaPolicy(AiTutorEvents.Policy update, UUID actor) {
+        return ai.policy(update, actor);
+    }
+
+    @org.springframework.context.event.EventListener
+    public void flagQuery(AiTutorEvents.FlagQuery event) {
+        boolean enabled =
+                event.lock()
+                        ? flagRepository.lockTutorFlag()
+                        : flagRepository
+                                .findById("ai_tutor_chat")
+                                .map(FeatureFlag::isEnabled)
+                                .orElse(false);
+        event.reply().complete(enabled);
     }
 
     private String formatBytes(long bytes) {

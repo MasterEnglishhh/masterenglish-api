@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.grammar.service;
 
 import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.events.AiTutorEvents.Resource;
 import com.masterenglish.api.common.events.GrammarEvents.PublishedLessonRef;
 import com.masterenglish.api.common.events.GrammarEvents.VisibleCatalog;
 import com.masterenglish.api.common.events.GrammarEvents.VisibleLessonView;
@@ -31,4 +32,6 @@ public interface GrammarQueryService {
     List<VisibleTopicView> listAllVisibleTopics();
 
     List<VisibleLessonView> listAllVisibleLessons();
+
+    List<Resource> findAiTutorLessons(List<UUID> topicIds);
 }

@@ -21,6 +21,7 @@ class ArchitectureTests {
         assertThat(modules.getModuleByName("notifications")).isPresent();
         assertThat(modules.getModuleByName("dashboard")).isPresent();
         assertThat(modules.getModuleByName("admin")).isPresent();
+        assertThat(modules.getModuleByName("aitutor")).isPresent();
         assertThat(modules.getModuleByName("modules")).isEmpty();
 
         var learning = modules.getModuleByName("learning").orElseThrow();
