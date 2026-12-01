@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.learning.service.impl;
 
 import com.masterenglish.api.common.events.LearningEvents.DailyStudySecondsRequested;
+import com.masterenglish.api.common.events.LearningEvents.DeckStudyRequested;
 import com.masterenglish.api.common.events.LearningEvents.DueCardsCountRequested;
 import com.masterenglish.api.common.events.LearningEvents.DueDecksCountRequested;
 import com.masterenglish.api.common.events.LearningEvents.LearningActivityDaysRequested;
@@ -66,6 +67,11 @@ class LearningEventHandler {
     @EventListener
     void on(DueDecksCountRequested event) {
         event.reply().complete(progressService.countDueCardsByDeck(event.userId(), event.asOf()));
+    }
+
+    @EventListener
+    void on(DeckStudyRequested event) {
+        event.reply().complete(progressService.hasStudiedDeck(event.userId(), event.deckId()));
     }
 
     @EventListener

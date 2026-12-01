@@ -25,13 +25,12 @@ Cung cấp luồng học từ vựng và thẻ ghi nhớ hoàn chỉnh trên cơ
 8. Bảo toàn tiến độ học khi reload trang hoặc đăng nhập lại.
 
 ### 1.2. Giới hạn (Out of Scope của slice hiện tại)
-- Chưa làm Practice Engine TOEIC/Vocabulary Test (M03.12–M03.16).
 - Đã có phát âm MP3 tạo local bằng Piper, lưu R2 và gắn vào đúng word revision qua V8;
   xem [hướng dẫn phát âm](PRONUNCIATION.md). Chưa có màn hình upload audio quản trị
   hoặc audio cho câu ví dụ; trường `audio_media_id` trong snapshot vẫn để dành cho
   luồng biên tập media đầy đủ.
 - Chưa có CMS UI quản trị nội dung; nội dung được nạp qua content authoring/seed service chuẩn.
-- Chưa làm thống kê toàn hệ thống (Progress dashboard aggregate M03.12, Study sessions, Heartbeat).
+- Thống kê toàn hệ thống và phiên học nằm ngoài hợp đồng catalog và SRS này.
 
 ---
 
@@ -39,7 +38,7 @@ Cung cấp luồng học từ vựng và thẻ ghi nhớ hoàn chỉnh trên cơ
 
 | Vấn đề | Tài liệu cũ (SRS/SDD v5.0) | Tài liệu chuẩn (Approved Baseline & API Catalog) | Quyết định triển khai (Binding) |
 |---|---|---|---|
-| **Số nút SRS và khoảng cách AGAIN** | 4 nút (AGAIN, HARD, GOOD, EASY); AGAIN = 1 ngày. | 3 nút (AGAIN, HARD, GOOD); AGAIN = 10 phút. | **SM2_3BTN_V1**: 3 nút, AGAIN đưa `due_at = reviewed_at + 10 phút`, không có nút EASY. |
+| **Số nút SRS và khoảng cách AGAIN** | M03.05 quy định ba mức Quên, Khó và Đã nhớ. | Thiết kế DB v3.0 quy định AGAIN = 10 phút. | **SM2_3BTN_V1**: ba mức `AGAIN`, `HARD`, `GOOD`. `AGAIN` đặt `due_at = reviewed_at + 10 phút`. |
 | **Đường dẫn API Review** | `/api/v1/learning/words/...` | `/api/v1/vocabulary/reviews` và `/reviews/due` | Dùng chuẩn **API Catalog**: `/api/v1/vocabulary/reviews` và `/api/v1/vocabulary/reviews/due`. Trách nhiệm xử lý logic thuộc module `learning`. |
 | **Tổ chức chủ đề từ vựng** | Có nhắc đến topic độc lập. | Không có bảng `vocabulary_topics` riêng; tổ chức qua `decks` (title, description, level). | Dùng **Deck** làm đơn vị phân loại/tập hợp từ vựng; không tự thêm taxonomy bảng topic. |
 | **Nguồn dữ liệu Migration** | SQL tham chiếu 62 bảng (`approved-baseline.sql`). | Migration đang ở V1–V5. | Viết migration nâng cấp `V6__...` tương thích cơ sở dữ liệu hiện có, không chạy đè file tham chiếu. |
@@ -52,16 +51,22 @@ Cung cấp luồng học từ vựng và thẻ ghi nhớ hoàn chỉnh trên cơ
 | Mã Yêu cầu | Mã API Catalog | Method & Path | Chức năng | Trạng thái slice |
 |---|---|---|---|---|
 | M03.01 | M03-API-003 | `GET /api/v1/vocabulary/decks` | Danh sách bộ từ vựng (Decks) | Hoàn thành |
-| M03.02 | M03-API-001 | `GET /api/v1/vocabulary/words` | Tìm kiếm / lọc từ vựng | Hoàn thành |
+| M03.02 | M03-API-003, 001 | `GET /api/v1/vocabulary/decks?q&level`, `GET /api/v1/vocabulary/words` | Lọc deck theo từ khóa và trình độ, tra cứu từ vựng | Hoàn thành |
 | M03.03 | M03-API-002 | `GET /api/v1/vocabulary/words/{wordId}` | Chi tiết từ vựng theo nghĩa/ví dụ | Hoàn thành |
-| M03.04 | M03-API-005 | `GET /api/v1/vocabulary/decks/{deckId}/words` | Lấy danh sách thẻ Flashcard của Deck | Hoàn thành |
+| M03.04 | M03-API-005 | `GET /api/v1/vocabulary/decks/{deckId}/words`, đường dẫn `audioUrl` trên thẻ | Lấy danh sách thẻ và nghe phát âm của revision đã ghim | Hoàn thành |
 | M03.05 | M03-API-010 | `POST /api/v1/vocabulary/reviews` | Đánh giá thẻ ghi nhớ (AGAIN/HARD/GOOD) | Hoàn thành |
 | M03.06 | Client-side | N/A | Tổng hợp kết quả phiên học từ các review thành công | Hoàn thành |
 | M03.07 | M03-API-010 | N/A (Internal SRS Engine) | Tính hạn ôn tiếp theo (`SM2_3BTN_V1`) | Hoàn thành |
 | M03.08 | M03-API-009 | `GET /api/v1/vocabulary/reviews/due` | Danh sách các thẻ đến hạn ôn | Hoàn thành |
 | M03.10 | M03-API-007 | `PUT /api/v1/vocabulary/saved-words/{senseId}` | Lưu nghĩa từ vào sổ tay cá nhân | Hoàn thành |
 | M03.11 | M03-API-008 | `DELETE /api/v1/vocabulary/saved-words/{senseId}` | Bỏ lưu nghĩa từ khỏi sổ tay | Hoàn thành |
-| M03.09 | M03-API-011, 012 | `/vocabulary/reviews/history`, `/vocabulary/progress` | Lịch sử chi tiết & dashboard tổng hợp | Hoàn thành. `GET /reviews/history?page&size` trả `PageResponse` các lượt ôn mới nhất trước (`reviewId, wordSenseId, wordId, lemma, meaningVi, rating, reviewedAt, previousDueAt, nextDueAt`; `lemma`/`meaningVi` là `null` nếu nghĩa không còn được công bố). `GET /progress` trả `{studiedSenses, masteredSenses (interval ≥ 21 ngày), dueNow, savedSenses, totalReviews, reviewsLast7Days}`; `dueNow` dùng cùng điều kiện với `/reviews/due`. Chỉ role LEARNER. |
+| M03.09 | M03-API-011, 012 | `/api/v1/vocabulary/reviews/history`, `/api/v1/vocabulary/progress` | Xem lịch sử của từng nghĩa và tiến độ tổng hợp | Hoàn thành. `GET /reviews/history?wordSenseId&page&size` trả `PageResponse` các lượt ôn mới nhất trước. Bỏ `wordSenseId` để xem toàn bộ. Bộ lọc áp dụng trước phân trang cho riêng learner đang đăng nhập. Thẻ deck trả tiến độ và hạn ôn qua `progress.dueAt`. |
+| M03.12 | Practice Engine | `GET /api/v1/practice-sets?category=VOCABULARY&deckId=…`, `GET /api/v1/practice-sets/{id}/availability`, `POST /api/v1/attempts` | Chọn deck đã học và số câu hợp lệ | Hoàn thành backend. Xem [hợp đồng chọn số câu](../practice/CONTRACT.md). |
+| M03.13–M03.14 | Practice Engine | `POST /api/v1/attempts`, `PUT /api/v1/attempts/{id}/answers/{snapshotId}` | Trắc nghiệm Anh–Việt, Việt–Anh và điền từ theo ngữ cảnh | Hai chế độ dịch yêu cầu đúng bốn lựa chọn, chấm theo snapshot. |
+| M03.15 | Practice Engine | `GET /api/v1/attempts/{id}/media/{mediaAssetId}` | Nghe MP3 và chọn từ | Câu nghe cần audio hợp lệ và chỉ phát qua quyền của attempt. |
+| M03.16 | Results | `POST /api/v1/attempts/{id}/submit`, `GET /api/v1/attempts/{id}/results` | Xem điểm, đáp án, lời giải và luyện lại câu sai | Dùng kết quả và nguồn luyện lại `MISTAKES` của engine chung. |
+
+Lịch sử ôn trả `reviewId`, `wordSenseId`, `wordId`, `lemma`, `meaningVi`, `rating`, `reviewedAt`, `previousDueAt` và `nextDueAt`. `lemma` và `meaningVi` là `null` nếu nghĩa không còn được công bố. `GET /progress` trả `studiedSenses`, `masteredSenses` (interval ≥ 21 ngày), `dueNow`, `savedSenses`, `totalReviews` và `reviewsLast7Days`. `dueNow` dùng cùng điều kiện với `/reviews/due`. Các API này dành cho role `LEARNER`.
 
 ---
 

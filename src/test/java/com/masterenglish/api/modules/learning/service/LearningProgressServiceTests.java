@@ -104,7 +104,7 @@ class LearningProgressServiceTests {
                         null);
         when(vocabulary.getCardBySenseId(senseId)).thenReturn(Optional.of(card));
 
-        PageResponse<ReviewHistoryItemDto> page = service.getReviewHistory(userId, pageable);
+        PageResponse<ReviewHistoryItemDto> page = service.getReviewHistory(userId, null, pageable);
 
         assertThat(page.page()).isEqualTo(1);
         assertThat(page.totalItems()).isEqualTo(6);
@@ -118,7 +118,7 @@ class LearningProgressServiceTests {
         assertThat(item.nextDueAt()).isEqualTo(NOW.plusSeconds(3600));
 
         when(vocabulary.getCardBySenseId(senseId)).thenReturn(Optional.empty());
-        var archived = service.getReviewHistory(userId, pageable);
+        var archived = service.getReviewHistory(userId, null, pageable);
         assertThat(archived.totalItems()).isEqualTo(6);
         assertThat(archived.items())
                 .singleElement()

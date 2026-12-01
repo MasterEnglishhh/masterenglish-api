@@ -494,7 +494,14 @@ final class SourceIntegrityValidator {
                 violations.add("V-14");
             }
             if ("VOCABULARY".equals(q.category())) {
-                if (qAudioCount > 0 && !"LISTEN_AND_CHOOSE".equals(q.practiceMode())) {
+                boolean translation =
+                        "TRANSLATE_EN_VI".equals(q.practiceMode())
+                                || "TRANSLATE_VI_EN".equals(q.practiceMode());
+                if (translation && q.options().size() != 4) {
+                    violations.add("V-14");
+                }
+                boolean listening = "LISTEN_AND_CHOOSE".equals(q.practiceMode());
+                if (listening != (qAudioCount > 0)) {
                     violations.add("V-14");
                 }
             } else if (qAudioCount > 0) {

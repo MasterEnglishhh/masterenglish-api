@@ -52,11 +52,15 @@ public class LearningProgressServiceImpl implements LearningProgressService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<ReviewHistoryItemDto> getReviewHistory(UUID userId, Pageable pageable) {
+    public PageResponse<ReviewHistoryItemDto> getReviewHistory(
+            UUID userId, UUID wordSenseId, Pageable pageable) {
         Objects.requireNonNull(userId, "userId must not be null");
         // One lookup per row (page size ≤ 100), same pattern as the due queue and saved words.
         return PageResponse.from(
-                reviewRepository.findByUserIdOrderByReviewedAtDescIdDesc(userId, pageable),
+                wordSenseId == null
+                        ? reviewRepository.findByUserIdOrderByReviewedAtDescIdDesc(userId, pageable)
+                        : reviewRepository.findByUserIdAndWordSenseIdOrderByReviewedAtDescIdDesc(
+                                userId, wordSenseId, pageable),
                 review ->
                         historyItem(
                                 review,
@@ -94,6 +98,12 @@ public class LearningProgressServiceImpl implements LearningProgressService {
         return progressRepository.countEligibleDueByDeck(userId, asOf).stream()
                 .map(row -> new DueDeckCountView(row.getDeckId(), row.getDueCount()))
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasStudiedDeck(UUID userId, UUID deckId) {
+        return progressRepository.hasStudiedDeck(userId, deckId);
     }
 
     @Override
