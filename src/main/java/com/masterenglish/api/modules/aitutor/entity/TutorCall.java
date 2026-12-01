@@ -42,6 +42,7 @@ public class TutorCall {
     }
 
     public TutorCall(
+            UUID id,
             UUID user,
             UUID attempt,
             UUID snapshot,
@@ -58,7 +59,7 @@ public class TutorCall {
             long outputPrice,
             String version,
             long policyVersion) {
-        id = UUID.randomUUID();
+        this.id = id;
         userId = user;
         attemptId = attempt;
         snapshotId = snapshot;

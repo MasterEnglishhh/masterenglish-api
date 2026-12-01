@@ -57,7 +57,8 @@ public class AiOutputValidator {
     private static void validateTextContent(JsonNode node, String correct) {
         if (node.isTextual()) {
             String value = node.textValue().strip();
-            if (EXTERNAL_REFERENCE.matcher(value).find())
+            if (EXTERNAL_REFERENCE.matcher(value).find()
+                    || AiContextSanitizer.containsSensitiveOutput(value))
                 throw invalid("Unsupported external reference in answer.");
             var claim = ANSWER_CLAIM.matcher(value);
             while (claim.find()) {

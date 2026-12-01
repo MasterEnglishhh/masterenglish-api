@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class AiRequestLedger {
     private final TutorQuotaRepository policies;
     private final TutorCallRepository calls;
@@ -31,7 +32,12 @@ public class AiRequestLedger {
 
     @Transactional
     public Reservation reserve(
-            UUID user, UUID key, ExplainQuestionRequest req, String hash, String contextHash) {
+            UUID id,
+            UUID user,
+            UUID key,
+            ExplainQuestionRequest req,
+            String hash,
+            String contextHash) {
         var policy = policies.lockPolicy();
         var existing = calls.findByUserIdAndIdempotencyKey(user, key);
         if (existing.isPresent()) {
@@ -46,6 +52,7 @@ public class AiRequestLedger {
         calls.flush();
         var call =
                 new TutorCall(
+                        id,
                         user,
                         req.attemptId(),
                         req.snapshotId(),
@@ -102,16 +109,41 @@ public class AiRequestLedger {
         if (!provider.available()) throw problem(ErrorCode.AI_PROVIDER_UNAVAILABLE);
     }
 
+    public void requireAvailable() {
+        checkEnabled(false);
+    }
+
     @Transactional
-    public boolean start(UUID id) {
-        policies.lockPolicy();
+    public boolean start(UUID id, List<UUID> revisionIds) {
+        var policy = policies.lockPolicy().policy();
         var call = calls.findById(id).orElseThrow();
         Instant now = clock.instant();
         reconcile(call, now);
         if (!"RESERVED".equals(call.getStatus())) return false;
         checkEnabled(true);
+        if (revisionIds.isEmpty() || !content.isTutorProcessingAllowed(revisionIds, true)) {
+            throw problem(ErrorCode.AI_CONTENT_NOT_ALLOWED);
+        }
+        if (overBudget(
+                        call.getUsageDay(),
+                        null,
+                        policy.globalDailyTokens(),
+                        policy.globalDailyCostMicros())
+                || overBudget(
+                        call.getUsageDay(),
+                        call.getUserId(),
+                        policy.userDailyTokens(),
+                        policy.userDailyCostMicros())) {
+            throw problem(ErrorCode.AI_QUOTA_EXCEEDED);
+        }
         call.start(now, now.plusSeconds(120));
         return true;
+    }
+
+    private boolean overBudget(LocalDate day, UUID user, long tokens, long cost) {
+        return calls.usage(day, user)
+                .map(usage -> usage.getTokens() > tokens || usage.getCost() > cost)
+                .orElse(false);
     }
 
     @Transactional
@@ -119,7 +151,18 @@ public class AiRequestLedger {
         policies.lockPolicy();
         var call = calls.findById(id).orElseThrow();
         if (!call.active()) return;
-        if (result != null) call.recordMetadata(result.providerRequestId(), result.finishReason());
+        if (result != null) {
+            call.recordMetadata(result.providerRequestId(), result.finishReason());
+            if (result.inputTokens() > call.getReservedInput()
+                    || result.outputTokens() > call.getReservedOutput()) {
+                log.warn(
+                        "AI provider usage exceeded reservation (input={}, output={}, reservedInput={}, reservedOutput={})",
+                        result.inputTokens(),
+                        result.outputTokens(),
+                        call.getReservedInput(),
+                        call.getReservedOutput());
+            }
+        }
         if (result == null) call.fail(error, uncertain, clock.instant());
         else if (error != null)
             call.rejectOutput(

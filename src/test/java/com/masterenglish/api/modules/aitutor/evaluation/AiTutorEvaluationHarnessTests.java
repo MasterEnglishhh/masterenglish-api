@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.ai.AiGeneration;
-import com.masterenglish.api.config.AiProperties;
 import com.masterenglish.api.infrastructure.ai.DeterministicMockAiGeneration;
 import com.masterenglish.api.modules.aitutor.service.impl.AiOutputValidator;
 import com.masterenglish.api.modules.aitutor.service.impl.AiPromptBuilder;
@@ -24,7 +23,7 @@ import org.junit.jupiter.api.Test;
 class AiTutorEvaluationHarnessTests {
     private static final String DATASET_VERSION = "synthetic-v1";
     private final ObjectMapper json = new ObjectMapper();
-    private final AiPromptBuilder prompts = new AiPromptBuilder(json, properties());
+    private final AiPromptBuilder prompts = new AiPromptBuilder(json);
     private final AiOutputValidator validator = new AiOutputValidator();
     private final AiGeneration generator =
             new DeterministicMockAiGeneration("evaluation-mock-v1", json);
@@ -234,21 +233,6 @@ class AiTutorEvaluationHarnessTests {
 
     private static String mark(boolean value) {
         return value ? "đạt" : "không đạt";
-    }
-
-    private static AiProperties properties() {
-        return new AiProperties(
-                false,
-                "",
-                "",
-                "",
-                "",
-                Duration.ofSeconds(3),
-                Duration.ofSeconds(15),
-                6_000,
-                1_000,
-                65_536,
-                false);
     }
 
     private record Fixture(String name, JsonNode context) {}

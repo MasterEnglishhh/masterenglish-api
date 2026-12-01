@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.ai.AiGeneration;
 import com.masterenglish.api.config.AiProperties;
+import com.masterenglish.api.modules.aitutor.service.impl.AiPromptBuilder;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
@@ -133,6 +134,101 @@ class OpenAiCompatibleAiGenerationTests {
                 .isLessThan(Duration.ofMillis(450));
     }
 
+    @Test
+    void preparesTheSanitizedWirePayloadOnceBeforeSending() throws Exception {
+        var body = new java.util.concurrent.atomic.AtomicReference<String>();
+        start(
+                exchange -> {
+                    body.set(
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    java.nio.charset.StandardCharsets.UTF_8));
+                    byte[] reply =
+                            """
+                    {"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":10,"completion_tokens":20}}
+                    """
+                                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, reply.length);
+                    exchange.getResponseBody().write(reply);
+                    exchange.close();
+                });
+        var json = new ObjectMapper();
+        var trusted = json.createObjectNode();
+        trusted.put("category", "TOEIC");
+        trusted.put("partNumber", 7);
+        trusted.put("prompt", "Who sent the memo?");
+        trusted.putArray("groupMaterials")
+                .addObject()
+                .put("materialKey", "memo")
+                .putObject("body")
+                .put(
+                        "text",
+                        "From: author@example.test\nTo: reader@example.test\n"
+                                + "The new opening hours will be posted on Monday. ".repeat(25));
+        trusted.put("canonicalExplanation", "The sender is author@example.test.");
+        var raw =
+                (com.fasterxml.jackson.databind.node.ObjectNode)
+                        new AiPromptBuilder(json).build(trusted, "EXPLAIN_MISTAKE", "vi");
+        var prepared =
+                provider(Duration.ofSeconds(2), 6000, 32768)
+                        .prepare(raw, "EXPLAIN_MISTAKE", UUID.randomUUID());
+        assertThat(body.get()).isNull();
+        raw.put("systemInstruction", "MUTATED_AFTER_PREFLIGHT");
+        prepared.send();
+        var sent = json.readTree(body.get());
+        assertThat(sent.at("/messages/1/content").asText())
+                .contains("From: [email-1]", "To: [email-2]");
+        assertThat(body.get())
+                .doesNotContain(
+                        "author@example.test", "reader@example.test", "MUTATED_AFTER_PREFLIGHT");
+        assertThat(sent.at("/response_format/json_schema/schema").isObject()).isTrue();
+    }
+
+    @Test
+    void rejectsRequestBytesAndEstimatedTokensIndependentlyWithoutNetwork() throws Exception {
+        var requests = new java.util.concurrent.atomic.AtomicInteger();
+        start(
+                exchange -> {
+                    requests.incrementAndGet();
+                    exchange.sendResponseHeaders(500, -1);
+                    exchange.close();
+                });
+        var context = envelope();
+        assertThatThrownBy(
+                        () ->
+                                provider(Duration.ofSeconds(1), 6000, 1024)
+                                        .prepare(context, "EXPLAIN_MISTAKE", UUID.randomUUID()))
+                .isInstanceOf(AiGeneration.Failure.class)
+                .hasMessageContaining("byte limit");
+        assertThatThrownBy(
+                        () ->
+                                provider(Duration.ofSeconds(1), 100, 32768)
+                                        .prepare(context, "EXPLAIN_MISTAKE", UUID.randomUUID()))
+                .isInstanceOf(AiGeneration.Failure.class)
+                .hasMessageContaining("token budget");
+        assertThat(requests.get()).isZero();
+    }
+
+    @Test
+    void keepsMeasuredUsageWhenStructuredAnswerIsMalformed() throws Exception {
+        startJson(
+                200,
+                """
+            {"choices":[{"message":{"content":"not-json"}}],"usage":{"prompt_tokens":12,"completion_tokens":34}}
+            """);
+        assertThatThrownBy(
+                        () ->
+                                provider(Duration.ofSeconds(1))
+                                        .generate(envelope(), "EXPLAIN_MISTAKE", UUID.randomUUID()))
+                .isInstanceOfSatisfying(
+                        AiGeneration.Failure.class,
+                        failure -> {
+                            assertThat(failure.uncertain()).isFalse();
+                            assertThat(failure.measuredUsage().inputTokens()).isEqualTo(12);
+                            assertThat(failure.measuredUsage().outputTokens()).isEqualTo(34);
+                        });
+    }
+
     private void start(com.sun.net.httpserver.HttpHandler handler) throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", handler);
@@ -165,6 +261,11 @@ class OpenAiCompatibleAiGenerationTests {
     }
 
     private OpenAiCompatibleAiGeneration provider(Duration timeout) {
+        return provider(timeout, 6000, 32768);
+    }
+
+    private OpenAiCompatibleAiGeneration provider(
+            Duration timeout, int inputTokens, int requestBytes) {
         AiProperties properties =
                 new AiProperties(
                         true,
@@ -174,10 +275,15 @@ class OpenAiCompatibleAiGenerationTests {
                         "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
                         Duration.ofSeconds(1),
                         timeout,
-                        6_000,
+                        inputTokens,
                         1_000,
                         65_536,
-                        false);
+                        false,
+                        requestBytes,
+                        8,
+                        10,
+                        20,
+                        "fixture");
         return new OpenAiCompatibleAiGeneration(
                 properties,
                 new ObjectMapper(),

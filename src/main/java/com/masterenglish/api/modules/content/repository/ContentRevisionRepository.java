@@ -84,9 +84,8 @@ public interface ContentRevisionRepository
             nativeQuery = true)
     boolean hasRevisionMediaRefs(@Param("revisionId") UUID revisionId);
 
-    @Query(
-            value =
-                    """
+    String REQUIRED_TUTOR_REVISIONS =
+            """
                     WITH RECURSIVE required_revisions(revision_id) AS (
                         SELECT DISTINCT unnest(CAST(:revisionIds AS uuid[]))
                         UNION
@@ -95,6 +94,12 @@ public interface ContentRevisionRepository
                         JOIN required_revisions parent
                           ON parent.revision_id = dependency.parent_revision_id
                     )
+                    """;
+
+    @Query(
+            value =
+                    REQUIRED_TUTOR_REVISIONS
+                            + """
                     SELECT NOT EXISTS (
                         SELECT 1
                         FROM required_revisions requested
@@ -130,6 +135,52 @@ public interface ContentRevisionRepository
                     """,
             nativeQuery = true)
     boolean areAllTutorProcessingAllowed(@Param("revisionIds") UUID[] revisionIds);
+
+    @Query(
+            value =
+                    REQUIRED_TUTOR_REVISIONS
+                            + """
+            SELECT item.id FROM content_items item
+            WHERE item.id IN (
+                SELECT revision.content_item_id FROM content_revisions revision
+                JOIN required_revisions needed ON needed.revision_id = revision.id
+            )
+            ORDER BY item.id FOR SHARE OF item
+            """,
+            nativeQuery = true)
+    java.util.List<UUID> lockTutorItems(@Param("revisionIds") UUID[] revisionIds);
+
+    @Query(
+            value =
+                    REQUIRED_TUTOR_REVISIONS
+                            + """
+            SELECT asset.id FROM media_assets asset
+            WHERE asset.id IN (
+                SELECT ref.media_id FROM revision_media_refs ref
+                JOIN required_revisions needed ON needed.revision_id = ref.revision_id
+            )
+            ORDER BY asset.id FOR SHARE OF asset
+            """,
+            nativeQuery = true)
+    java.util.List<UUID> lockTutorMedia(@Param("revisionIds") UUID[] revisionIds);
+
+    @Query(
+            value =
+                    REQUIRED_TUTOR_REVISIONS
+                            + """
+            SELECT source.id FROM content_sources source
+            WHERE source.id IN (
+                SELECT link.source_id FROM content_source_links link
+                JOIN required_revisions needed ON needed.revision_id = link.revision_id
+                UNION
+                SELECT asset.source_id FROM media_assets asset
+                JOIN revision_media_refs ref ON ref.media_id = asset.id
+                JOIN required_revisions needed ON needed.revision_id = ref.revision_id
+            )
+            ORDER BY source.id FOR SHARE OF source
+            """,
+            nativeQuery = true)
+    java.util.List<UUID> lockTutorSources(@Param("revisionIds") UUID[] revisionIds);
 
     interface Asset {
         UUID getWordId();

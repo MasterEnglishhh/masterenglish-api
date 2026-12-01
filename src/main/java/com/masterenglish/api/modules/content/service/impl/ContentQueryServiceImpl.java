@@ -57,8 +57,8 @@ public class ContentQueryServiceImpl implements ContentQueryService {
     }
 
     @Override
-    @Transactional(readOnly = true)
-    public boolean isTutorProcessingAllowed(List<UUID> revisionIds) {
+    @Transactional
+    public boolean isTutorProcessingAllowed(List<UUID> revisionIds, boolean lock) {
         if (revisionIds == null || revisionIds.isEmpty()) {
             return false;
         }
@@ -67,8 +67,15 @@ public class ContentQueryServiceImpl implements ContentQueryService {
                         .filter(java.util.Objects::nonNull)
                         .distinct()
                         .toArray(UUID[]::new);
-        return uniqueIds.length == revisionIds.size()
-                && revisionRepository.areAllTutorProcessingAllowed(uniqueIds);
+        if (uniqueIds.length != revisionIds.size()) {
+            return false;
+        }
+        if (lock) {
+            revisionRepository.lockTutorItems(uniqueIds);
+            revisionRepository.lockTutorMedia(uniqueIds);
+            revisionRepository.lockTutorSources(uniqueIds);
+        }
+        return revisionRepository.areAllTutorProcessingAllowed(uniqueIds);
     }
 
     @Override

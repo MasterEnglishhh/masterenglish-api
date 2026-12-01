@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.aitutor.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.ai.AiGeneration;
 import com.masterenglish.api.common.error.*;
@@ -61,9 +62,13 @@ public class AiTutorServiceImpl implements AiTutorService {
     }
 
     private TutorQuestionContext authorized(UUID user, UUID attempt, UUID snapshot) {
+        return authorized(user, attempt, snapshot, false);
+    }
+
+    private TutorQuestionContext authorized(UUID user, UUID attempt, UUID snapshot, boolean lock) {
         var ctx = results.getTutorContext(user, attempt, snapshot);
         if (ctx.sourceRevisionIds().isEmpty()
-                || !content.isTutorProcessingAllowed(ctx.sourceRevisionIds()))
+                || !content.isTutorProcessingAllowed(ctx.sourceRevisionIds(), lock))
             throw AiRequestLedger.problem(ErrorCode.AI_CONTENT_NOT_ALLOWED);
         if (!ctx.providerContext().hasNonNull("correctOptionLabel")) {
             throw AiRequestLedger.problem(ErrorCode.AI_CONTEXT_UNAVAILABLE);
@@ -93,19 +98,33 @@ public class AiTutorServiceImpl implements AiTutorService {
                 return read(user, previous.get().getId());
             }
             var ctx = authorized(user, req.attemptId(), req.snapshotId());
+            ledger.requireAvailable();
+            UUID requestId = UUID.randomUUID();
+            JsonNode prompt;
+            AiGeneration.Prepared prepared;
+            try {
+                prompt = prompts.build(ctx.providerContext(), req.intent().name(), req.language());
+                prepared = provider.prepare(prompt, req.intent().name(), requestId);
+            } catch (AiGeneration.Failure failure) {
+                throw AiRequestLedger.problem(ErrorCode.valueOf(failure.code()));
+            }
             var reservation =
                     ledger.reserve(
-                            user, key, req, requestHash, hash(ctx.providerContext().toString()));
+                            requestId,
+                            user,
+                            key,
+                            req,
+                            requestHash,
+                            hash(prompt.path("trustedContext").toString()));
             if (reservation.owner()) {
                 boolean started;
                 try {
-                    ctx = authorized(user, req.attemptId(), req.snapshotId());
-                    started = ledger.start(reservation.id());
+                    started = ledger.start(reservation.id(), ctx.sourceRevisionIds());
                 } catch (BusinessException e) {
                     ledger.finish(reservation.id(), null, e.getErrorCode().name(), false);
                     throw e;
                 }
-                if (started) execute(reservation.id(), ctx, req.intent().name());
+                if (started) execute(reservation.id(), prompt.path("trustedContext"), prepared);
             }
             return read(user, reservation.id());
         } finally {
@@ -113,20 +132,19 @@ public class AiTutorServiceImpl implements AiTutorService {
         }
     }
 
-    private void execute(UUID id, TutorQuestionContext ctx, String intent) {
+    private void execute(UUID id, JsonNode context, AiGeneration.Prepared prepared) {
         AiGeneration.Result generated;
         try {
-            var prompt = prompts.build(ctx.providerContext(), intent, "vi");
-            generated = provider.generate(prompt, intent, id);
+            generated = prepared.send();
         } catch (AiGeneration.Failure failure) {
-            ledger.finish(id, null, failure.code(), failure.uncertain());
+            ledger.finish(id, failure.measuredUsage(), failure.code(), failure.uncertain());
             return;
         } catch (RuntimeException failure) {
             ledger.finish(id, null, "AI_PROVIDER_UNAVAILABLE", true);
             return;
         }
         try {
-            var answer = validator.validate(generated.answer(), ctx.providerContext());
+            var answer = validator.validate(generated.answer(), context);
             generated =
                     new AiGeneration.Result(
                             answer,
@@ -167,7 +185,7 @@ public class AiTutorServiceImpl implements AiTutorService {
     @Transactional
     public void feedback(UUID user, TutorFeedbackRequest req) {
         TutorCall call = ledger.owned(user, req.requestId());
-        authorized(user, call.getAttemptId(), call.getSnapshotId());
+        authorized(user, call.getAttemptId(), call.getSnapshotId(), true);
         if (!"SUCCEEDED".equals(call.getStatus()))
             throw AiRequestLedger.problem(ErrorCode.CONFLICT);
         calls.feedback(call.getId(), user, req.helpful());

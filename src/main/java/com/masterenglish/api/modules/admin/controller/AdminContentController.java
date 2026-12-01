@@ -14,6 +14,7 @@ import com.masterenglish.api.modules.admin.dto.request.CreateQuestionGroupDraftR
 import com.masterenglish.api.modules.admin.dto.request.CreateRevisionFromPublishedRequest;
 import com.masterenglish.api.modules.admin.dto.request.CreateWordDraftRequest;
 import com.masterenglish.api.modules.admin.dto.request.ReviewDecisionRequest;
+import com.masterenglish.api.modules.admin.dto.request.UpdateAiProcessingPermissionRequest;
 import com.masterenglish.api.modules.admin.dto.request.UpdateContentSourceRequest;
 import com.masterenglish.api.modules.admin.dto.request.UpdateRevisionDraftRequest;
 import com.masterenglish.api.modules.admin.dto.response.AdminContentDetailDto;
@@ -231,5 +232,16 @@ public class AdminContentController {
             @Valid @RequestBody UpdateContentSourceRequest request,
             @CurrentUser AuthenticatedUser currentUser) {
         return ResponseEntity.ok(contentService.updateSource(id, request, currentUser.getId()));
+    }
+
+    @PutMapping("/sources/{id}/ai-permission")
+    @PreAuthorize("hasRole('SYSTEM_ADMIN')")
+    public ResponseEntity<Void> setAiPermission(
+            @PathVariable UUID id,
+            @Valid @RequestBody UpdateAiProcessingPermissionRequest request,
+            @CurrentUser AuthenticatedUser currentUser) {
+        contentService.setAiProcessingPermission(
+                id, request.allowed(), request.reason(), currentUser.getId());
+        return ResponseEntity.noContent().build();
     }
 }

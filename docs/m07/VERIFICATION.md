@@ -299,3 +299,7 @@ A	src/test/resources/db/m06/m06_history_scale.sql
 ```
 
 </details>
+
+## Backend remediation R1–R5
+
+Bằng chứng của working tree remediation tính từ baseline `35204d268f24c9095e448a6e284c3ad7744f2f2e` được lưu tại [R5 Backend Verification](remediation/R5-backend-verification.md). Các kết quả bên trên thuộc các đợt kiểm thử trước.

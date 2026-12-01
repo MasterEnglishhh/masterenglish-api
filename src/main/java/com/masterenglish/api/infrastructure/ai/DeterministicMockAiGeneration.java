@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.ai.AiGeneration;
+import com.masterenglish.api.config.AiProperties;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
@@ -14,8 +15,15 @@ import java.util.UUID;
 public final class DeterministicMockAiGeneration implements AiGeneration {
     private final String model;
     private final ObjectMapper objectMapper;
+    private final AiProperties limits;
 
     public DeterministicMockAiGeneration(String model, ObjectMapper objectMapper) {
+        this(model, objectMapper, null);
+    }
+
+    public DeterministicMockAiGeneration(
+            String model, ObjectMapper objectMapper, AiProperties limits) {
+        this.limits = limits;
         this.model = model == null || model.isBlank() ? "deterministic-mock-v1" : model;
         this.objectMapper = objectMapper;
     }
@@ -23,6 +31,26 @@ public final class DeterministicMockAiGeneration implements AiGeneration {
     @Override
     public boolean available() {
         return true;
+    }
+
+    @Override
+    public Prepared prepare(JsonNode context, String intent, UUID correlationId) {
+        var envelope = PromptEnvelope.from(context, intent);
+        if (limits != null) {
+            try {
+                AiProviderRequestLimits.validate(
+                        limits,
+                        objectMapper.writeValueAsBytes(context).length,
+                        context.path("systemInstruction").asText(),
+                        context.path("taskInstruction").asText() + envelope.trustedContext,
+                        objectMapper.writeValueAsBytes(AiTutorOutputSchema.jsonSchema(objectMapper))
+                                .length);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                throw new Failure(
+                        "AI_CONTEXT_UNAVAILABLE", false, "AI prompt could not be encoded.");
+            }
+        }
+        return () -> generate(context, intent, correlationId);
     }
 
     @Override

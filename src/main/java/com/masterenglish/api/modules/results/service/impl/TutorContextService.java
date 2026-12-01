@@ -74,7 +74,7 @@ class TutorContextService {
         }
 
         ObjectNode context = json.createObjectNode();
-        context.put("schemaVersion", 1);
+        context.put("schemaVersion", 2);
         context.put("category", row.getCategory());
         putNullable(context, "partNumber", row.getPartNumber());
         putNullable(context, "questionKind", text(question, "question_kind"));
@@ -105,6 +105,8 @@ class TutorContextService {
             limitations.add("CORRECT_OPTION_LABEL_UNAVAILABLE");
         }
         putNullable(context, "canonicalExplanation", text(answerKey, "explanation"));
+        ArrayNode questionRefs = references(question.path("refs"));
+        context.set("questionRefs", questionRefs);
         context.set("evidence", references(answerKey.path("evidence")));
         JsonNode promptTranscript = transcript(answerKey.path("prompt_transcript"));
         context.set("promptTranscript", promptTranscript);
@@ -120,6 +122,9 @@ class TutorContextService {
         context.set("groupMaterials", group);
         if ((part == 3 || part == 4) && !containsMaterial(group, "TRANSCRIPT"))
             limitations.add("Thiếu transcript của nhóm câu.");
+        if ((part == 6 || part == 7) && questionRefs.isEmpty()) {
+            limitations.add("QUESTION_REFERENCES_UNAVAILABLE");
+        }
         if ((part == 6 || part == 7)
                 && !containsMaterial(group, "RICH_TEXT", "CHAT", "TABLE", "FORM", "EMAIL"))
             limitations.add("Thiếu đoạn đọc của nhóm câu.");
@@ -156,14 +161,17 @@ class TutorContextService {
 
     private static List<UUID> sourceRevisionIds(TutorQuestionRow row) {
         // A set or group license cannot authorize a question whose own origin is missing.
-        if (row.getSourceRevisionId() == null) return List.of();
+        if (row.getSourceRevisionId() == null
+                || (row.getGroupSourceRevisionId() == null
+                        && (row.getGroupPublicJson() != null
+                                || row.getGroupPrivateJson() != null))) {
+            return List.of();
+        }
         Set<UUID> revisions = new HashSet<>();
         if (row.getAttemptSourceRevisionId() != null) {
             revisions.add(row.getAttemptSourceRevisionId());
         }
-        if (row.getSourceRevisionId() != null) {
-            revisions.add(row.getSourceRevisionId());
-        }
+        revisions.add(row.getSourceRevisionId());
         if (row.getGroupSourceRevisionId() != null) {
             revisions.add(row.getGroupSourceRevisionId());
         }
@@ -195,9 +203,14 @@ class TutorContextService {
             return result;
         }
         for (JsonNode reference : source) {
+            String key = reference.path("material_key").asText(null);
+            if (!reference.path("material_key").isTextual() || key.isBlank()) {
+                continue;
+            }
             ObjectNode node = result.addObject();
-            putNullable(node, "materialKey", text(reference, "material_key"));
-            putNullable(node, "anchor", text(reference, "anchor"));
+            putNullable(node, "materialKey", key);
+            JsonNode anchor = reference.path("anchor");
+            putNullable(node, "anchor", anchor.textValue());
         }
         return result;
     }

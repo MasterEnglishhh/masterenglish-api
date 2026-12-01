@@ -344,4 +344,9 @@ public class AdminContentServiceImpl implements AdminContentService {
                 view.status(),
                 view.createdAt());
     }
+
+    @Override
+    public void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId) {
+        content.setAiProcessingPermission(id, allowed, reason, actorId);
+    }
 }

@@ -33,8 +33,14 @@ public class ContentEvents {
      * Unknown revisions and revisions without an explicit source grant are denied.
      */
     public boolean isTutorProcessingAllowed(List<UUID> revisionIds) {
+        return isTutorProcessingAllowed(revisionIds, false);
+    }
+
+    public boolean isTutorProcessingAllowed(List<UUID> revisionIds, boolean lock) {
         return events.request(
-                reply -> new TutorProcessingPermissionRequested(List.copyOf(revisionIds), reply));
+                reply ->
+                        new TutorProcessingPermissionRequested(
+                                List.copyOf(revisionIds), lock, reply));
     }
 
     public String audioUrl(UUID wordId, UUID revisionId) {
@@ -188,7 +194,7 @@ public class ContentEvents {
             EventReply<Optional<String>> reply) {}
 
     public record TutorProcessingPermissionRequested(
-            List<UUID> revisionIds, EventReply<Boolean> reply) {}
+            List<UUID> revisionIds, boolean lock, EventReply<Boolean> reply) {}
 
     public record AudioUrlRequested(UUID wordId, UUID revisionId, EventReply<String> reply) {}
 
@@ -804,4 +810,12 @@ public class ContentEvents {
             UUID actorId, UUID jobId, EventReply<ConfirmImportJobResult> reply) {}
 
     public record GroupedQuestionCheckRequested(UUID questionId, EventReply<Boolean> reply) {}
+
+    public void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId) {
+        events.<Boolean>request(
+                reply -> new AdminSetAiPermission(id, allowed, reason, actorId, reply));
+    }
+
+    public record AdminSetAiPermission(
+            UUID id, boolean allowed, String reason, UUID actorId, EventReply<Boolean> reply) {}
 }

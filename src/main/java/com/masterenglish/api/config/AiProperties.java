@@ -2,11 +2,12 @@ package com.masterenglish.api.config;
 
 import java.net.URI;
 import java.time.Duration;
-import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.BindException;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.core.env.Environment;
 
 /** Provider configuration. An incomplete configuration leaves only the AI feature unavailable. */
-@ConfigurationProperties(value = "masterenglish.ai", ignoreInvalidFields = true)
 public record AiProperties(
         @DefaultValue("false") boolean enabled,
         @DefaultValue("") String provider,
@@ -18,13 +19,77 @@ public record AiProperties(
         @DefaultValue("6000") int maxInputTokens,
         @DefaultValue("1000") int maxOutputTokens,
         @DefaultValue("65536") int maxResponseBytes,
-        @DefaultValue("false") boolean allowMock) {
+        @DefaultValue("false") boolean allowMock,
+        @DefaultValue("32768") int maxRequestBytes,
+        @DefaultValue("8") int maxPendingRequests,
+        @DefaultValue("-1") long inputPriceMicrosPerMillion,
+        @DefaultValue("-1") long outputPriceMicrosPerMillion,
+        @DefaultValue("") String priceVersion) {
 
+    static AiProperties bind(Environment environment) {
+        try {
+            return Binder.get(environment)
+                    .bind("masterenglish.ai", AiProperties.class)
+                    .orElseGet(AiProperties::disabled);
+        } catch (BindException invalid) {
+            // Do not log raw property values. The HTTP API can start with AI disabled.
+            return disabled();
+        }
+    }
+
+    private static AiProperties disabled() {
+        return new AiProperties(
+                false,
+                "",
+                "",
+                "",
+                "",
+                Duration.ofSeconds(3),
+                Duration.ofSeconds(15),
+                6000,
+                1000,
+                65536,
+                false);
+    }
+
+    public AiProperties(
+            boolean enabled,
+            String provider,
+            String model,
+            String apiKey,
+            String baseUrl,
+            Duration connectTimeout,
+            Duration requestTimeout,
+            int maxInputTokens,
+            int maxOutputTokens,
+            int maxResponseBytes,
+            boolean allowMock) {
+        this(
+                enabled,
+                provider,
+                model,
+                apiKey,
+                baseUrl,
+                connectTimeout,
+                requestTimeout,
+                maxInputTokens,
+                maxOutputTokens,
+                maxResponseBytes,
+                allowMock,
+                32768,
+                8,
+                -1,
+                -1,
+                "");
+    }
+
+    @org.springframework.boot.context.properties.bind.ConstructorBinding
     public AiProperties {
         provider = normalized(provider);
         model = normalized(model);
         apiKey = apiKey == null ? "" : apiKey.strip();
         baseUrl = normalized(baseUrl);
+        priceVersion = normalized(priceVersion);
     }
 
     public boolean isMock() {
@@ -72,6 +137,10 @@ public record AiProperties(
                 && maxInputTokens <= 100_000
                 && maxOutputTokens >= 1
                 && maxOutputTokens <= 10_000
+                && maxRequestBytes >= 1_024
+                && maxRequestBytes <= 1_048_576
+                && maxPendingRequests >= 1
+                && maxPendingRequests <= 128
                 && maxResponseBytes >= 1_024
                 && maxResponseBytes <= 1_048_576;
     }
@@ -89,5 +158,17 @@ public record AiProperties(
 
     private static String normalized(String value) {
         return value == null ? "" : value.strip();
+    }
+
+    public boolean validBudget() {
+        return validLimits()
+                && ("mock".equals(provider)
+                        || ("openai-compatible".equals(provider)
+                                && inputPriceMicrosPerMillion >= 0
+                                && inputPriceMicrosPerMillion <= 1_000_000_000_000L
+                                && outputPriceMicrosPerMillion >= 0
+                                && outputPriceMicrosPerMillion <= 1_000_000_000_000L
+                                && !priceVersion.isBlank()
+                                && priceVersion.length() <= 80));
     }
 }

@@ -4,35 +4,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.ai.AiGeneration;
-import com.masterenglish.api.config.AiProperties;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Pattern;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 /** Builds a versioned, minimized provider envelope from Results-owned trusted context. */
 @Component
 public class AiPromptBuilder {
-    public static final String PROMPT_VERSION = "aitutor-v1";
+    public static final String PROMPT_VERSION = "aitutor-v2";
     private static final Set<String> INTENTS =
             Set.of("EXPLAIN_MISTAKE", "EXPLAIN_CORRECT", "EXPLAIN_OPTIONS", "EXPLAIN_CONCEPT");
-    private static final Pattern EMAIL =
-            Pattern.compile("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b");
-    private static final Pattern UUID =
-            Pattern.compile(
-                    "(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\b");
-    private static final Pattern CREDENTIAL =
-            Pattern.compile(
-                    "(?i)(?:bearer\\s+|sk-[a-z0-9_-]{16,}|api[_ -]?key\\s*[:=]|authorization\\s*[:=]|eyJ[a-z0-9_-]{10,}\\.)");
     private final ObjectMapper objectMapper;
-    private final AiProperties properties;
 
-    public AiPromptBuilder(ObjectMapper objectMapper, AiProperties properties) {
+    public AiPromptBuilder(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        this.properties = properties;
     }
 
     public JsonNode build(JsonNode trustedContext, String intent, String language) {
@@ -50,12 +38,11 @@ public class AiPromptBuilder {
             throw new AiGeneration.Failure(
                     "AI_CONTEXT_UNAVAILABLE", false, "AI language is unsupported.");
         }
-        rejectIdentifierFields(trustedContext);
-        rejectSensitiveText(trustedContext);
+        JsonNode sanitizedContext = AiContextSanitizer.sanitize(trustedContext);
         String template = templateFor(trustedContext);
         ObjectNode envelope = objectMapper.createObjectNode();
         envelope.put("promptVersion", PROMPT_VERSION);
-        envelope.put("systemInstruction", read("prompts/aitutor/system-v1.txt"));
+        envelope.put("systemInstruction", read("prompts/aitutor/system-v2.txt"));
         envelope.put(
                 "taskInstruction",
                 read(template)
@@ -63,22 +50,7 @@ public class AiPromptBuilder {
                         + "\nMục đích yêu cầu: "
                         + intent
                         + ". Trả lời bằng tiếng Việt theo JSON Schema đã cung cấp.");
-        envelope.set("trustedContext", trustedContext.deepCopy());
-        try {
-            long maxBytes = properties.maxInputTokens();
-            if (objectMapper.writeValueAsBytes(envelope).length > maxBytes) {
-                throw new AiGeneration.Failure(
-                        "AI_CONTEXT_UNAVAILABLE",
-                        false,
-                        "Trusted context exceeds the AI input limit.");
-            }
-        } catch (java.io.IOException exception) {
-            throw new AiGeneration.Failure(
-                    "AI_CONTEXT_UNAVAILABLE",
-                    false,
-                    "Trusted context could not be encoded.",
-                    exception);
-        }
+        envelope.set("trustedContext", sanitizedContext);
         return envelope;
     }
 
@@ -123,49 +95,6 @@ public class AiPromptBuilder {
             return new String(input.readAllBytes(), StandardCharsets.UTF_8).strip();
         } catch (IOException exception) {
             throw new IllegalStateException("Missing AI Tutor prompt template " + path, exception);
-        }
-    }
-
-    private static void rejectIdentifierFields(JsonNode node) {
-        if (node.isObject()) {
-            var fields = node.fields();
-            while (fields.hasNext()) {
-                var field = fields.next();
-                String name = field.getKey().toLowerCase(Locale.ROOT);
-                if (name.equals("id")
-                        || name.endsWith("id")
-                        || name.contains("uuid")
-                        || name.contains("userid")
-                        || name.contains("attempt")
-                        || name.contains("snapshot")
-                        || name.contains("revision")) {
-                    throw new AiGeneration.Failure(
-                            "AI_CONTEXT_UNAVAILABLE",
-                            false,
-                            "Trusted context contains an identifier that cannot leave the server.");
-                }
-                rejectIdentifierFields(field.getValue());
-            }
-        } else if (node.isArray()) {
-            node.forEach(AiPromptBuilder::rejectIdentifierFields);
-        }
-    }
-
-    private static void rejectSensitiveText(JsonNode node) {
-        if (node.isTextual()) {
-            String value = node.textValue();
-            if (EMAIL.matcher(value).find()
-                    || UUID.matcher(value).find()
-                    || CREDENTIAL.matcher(value).find()) {
-                throw new AiGeneration.Failure(
-                        "AI_CONTEXT_UNAVAILABLE",
-                        false,
-                        "Trusted context contains text that cannot be sent to an AI provider.");
-            }
-            return;
-        }
-        if (node.isContainerNode()) {
-            node.forEach(AiPromptBuilder::rejectSensitiveText);
         }
     }
 }

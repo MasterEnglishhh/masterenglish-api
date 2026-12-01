@@ -37,17 +37,17 @@ class TutorProcessingPermissionIntegrationTests {
                 actor,
                 root,
                 child);
-        assertThat(content.isTutorProcessingAllowed(List.of(root))).isTrue();
+        assertThat(content.isTutorProcessingAllowed(List.of(root), false)).isTrue();
 
         jdbc.update(
                 "UPDATE content_sources SET ai_processing_allowed = false WHERE id = ?",
                 allowedSource);
-        assertThat(content.isTutorProcessingAllowed(List.of(root))).isFalse();
+        assertThat(content.isTutorProcessingAllowed(List.of(root), false)).isFalse();
 
         jdbc.update(
                 "UPDATE content_sources SET ai_processing_allowed = true WHERE id = ?",
                 allowedSource);
-        assertThat(content.isTutorProcessingAllowed(List.of(root))).isTrue();
+        assertThat(content.isTutorProcessingAllowed(List.of(root), false)).isTrue();
 
         UUID childItem =
                 jdbc.queryForObject(
@@ -57,7 +57,50 @@ class TutorProcessingPermissionIntegrationTests {
         jdbc.update(
                 "UPDATE content_items SET access_revoked_at = now(),access_revoke_reason='test' WHERE id = ?",
                 childItem);
-        assertThat(content.isTutorProcessingAllowed(List.of(root))).isFalse();
+        assertThat(content.isTutorProcessingAllowed(List.of(root), false)).isFalse();
+    }
+
+    @Test
+    void requiresIndependentPermissionForMediaOnPinnedDependency() {
+        UUID actor = insertUser();
+        UUID source = insertSource(actor, true);
+        UUID mediaSource = insertSource(actor, false);
+        UUID root = insertRevision(actor, source, "QUESTION");
+        UUID child = insertRevision(actor, source, "QUESTION_GROUP");
+        UUID media = UUID.randomUUID();
+        jdbc.update(
+                """
+                INSERT INTO media_assets(id,media_type,purpose,bucket,object_key,original_filename,
+                    mime_type,file_size_bytes,duration_ms,checksum_sha256,source_id,uploaded_by,status)
+                VALUES (?,'AUDIO','CONTENT','media-fixture',?,'fixture.mp3',
+                    'audio/mpeg',1024,1200,?,?,?,'READY')
+                """,
+                media,
+                media + ".mp3",
+                "1".repeat(64),
+                mediaSource,
+                actor);
+        jdbc.update(
+                "INSERT INTO revision_media_refs(revision_id,media_id,usage_role) VALUES (?,?,'STIMULUS')",
+                child,
+                media);
+        jdbc.update(
+                "INSERT INTO revision_dependencies(parent_revision_id,relation_key,child_revision_id) VALUES (?,'group',?)",
+                root,
+                child);
+        jdbc.update(
+                "UPDATE content_revisions SET status='PUBLISHED',reviewed_at=now(),reviewed_by=?,published_at=now() WHERE id IN (?,?)",
+                actor,
+                root,
+                child);
+
+        assertThat(content.isTutorProcessingAllowed(List.of(root), true)).isFalse();
+        jdbc.update(
+                "UPDATE content_sources SET ai_processing_allowed=true WHERE id=?", mediaSource);
+        assertThat(content.isTutorProcessingAllowed(List.of(root), true)).isTrue();
+        jdbc.update(
+                "UPDATE content_sources SET ai_processing_allowed=false WHERE id=?", mediaSource);
+        assertThat(content.isTutorProcessingAllowed(List.of(root), true)).isFalse();
     }
 
     private UUID insertUser() {

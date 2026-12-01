@@ -31,11 +31,11 @@ class ContentQueryServiceImplTests {
                         Mockito.mock(MediaAssetRepository.class),
                         Mockito.mock(ObjectProvider.class));
 
-        assertThat(service.isTutorProcessingAllowed(List.of(first, second))).isTrue();
+        assertThat(service.isTutorProcessingAllowed(List.of(first, second), false)).isTrue();
         verify(revisions)
                 .areAllTutorProcessingAllowed(
                         argThat(ids -> java.util.Arrays.equals(ids, new UUID[] {first, second})));
-        assertThat(service.isTutorProcessingAllowed(List.of())).isFalse();
-        assertThat(service.isTutorProcessingAllowed(List.of(first, first))).isFalse();
+        assertThat(service.isTutorProcessingAllowed(List.of(), false)).isFalse();
+        assertThat(service.isTutorProcessingAllowed(List.of(first, first), false)).isFalse();
     }
 }

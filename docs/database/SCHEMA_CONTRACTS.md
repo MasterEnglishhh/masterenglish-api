@@ -386,3 +386,7 @@ Không mặc nhiên bật CASCADE trên user/content để giảm công việc c
 [Báo cáo kiểm thử](SCHEMA_VALIDATION.md) ghi đúng những ca đã chạy; API/FE,
 throttle, JSON validator, file scanning, SRS, worker, migration dữ liệu thực và
 restore là các kiểm thử của bước triển khai tiếp theo.
+
+## Runtime M07 remediation
+
+V33 giữ nguyên checksum, grant mặc định false và sử dụng audit hiện có. Ledger V33 tiếp tục dùng khóa duy nhất `(user_id,idempotency_key)` cùng FK tới attempt và snapshot. Preflight xác định không tạo hàng trong `ai_requests`. Usage trả về hợp lệ được ghi đầy đủ khi lớn hơn reservation, kể cả output rớt kiểm tra.

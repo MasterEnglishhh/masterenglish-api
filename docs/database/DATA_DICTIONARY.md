@@ -1900,3 +1900,7 @@ Schema native Modulith 2.1, giữ đúng V1; không tạo registry khác.
 
 Bảng nối, snapshot options, source topics/mistakes và ledger dung lượng là chi tiết kỹ thuật để thực hiện nghiệp vụ đã duyệt; không phải module mới.
 Không dùng SQL reference như migration nâng cấp. Kiểu/cột ở đây phải được đồng bộ cùng entity/DTO khi bắt đầu bước triển khai.
+
+## Vòng đời quyền xử lý AI M07
+
+Backend sử dụng cột `content_sources.ai_processing_allowed` của V33. `audit_logs` ghi `CONTENT_SOURCE_AI_GRANTED` và `CONTENT_SOURCE_AI_REVOKED` với `entity_type=CONTENT_SOURCE`, ID nguồn, `actor_user_id`, `created_at` và `reason`. Sửa căn cứ cấp phép và ghi audit tự thu hồi trong cùng transaction. Schema giữ nguyên V33.

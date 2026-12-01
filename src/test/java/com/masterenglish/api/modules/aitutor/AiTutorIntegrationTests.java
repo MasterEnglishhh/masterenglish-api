@@ -88,6 +88,7 @@ class AiTutorIntegrationTests {
                                 "Synthetic local evaluation only",
                                 admin)
                         .getId();
+        assertThat(aiAllowed()).isFalse();
         topic = UUID.randomUUID();
         publish(
                 topic,
@@ -128,6 +129,10 @@ class AiTutorIntegrationTests {
         publish(questionItem, "QUESTION", q, admin);
         flag(true);
         license(true);
+        startAttempt();
+    }
+
+    private void startAttempt() throws Exception {
         var start =
                 practice.start(
                         learner,
@@ -608,5 +613,274 @@ class AiTutorIntegrationTests {
                 ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed() / 1048576,
                 ManagementFactory.getThreadMXBean().getThreadCount(),
                 peak);
+    }
+
+    @Test
+    void preflightRejectsCredentialWithoutReservingQuotaOrCallingProvider() throws Exception {
+        var original = revisions.findByContentItemIdOrderByVersionNoDesc(questionItem).getFirst();
+        var draft =
+                authoring.createRevisionFromPublished(
+                        questionItem,
+                        original.getId(),
+                        null,
+                        "Preflight regression fixture",
+                        publisher);
+        questionData.put("explanation", "Authorization: Bearer synthetic-secret-fixture");
+        authoring.updateDraft(
+                draft.getId(),
+                draft.getVersion(),
+                mapper.valueToTree(questionData),
+                List.of(source),
+                "Change fixture",
+                publisher);
+        authoring.submitForReview(draft.getId(), publisher);
+        authoring.approve(draft.getId(), publisher, "Fixture");
+        authoring.publish(draft.getId(), publisher);
+        startAttempt();
+        submit();
+
+        assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                .isEqualTo("AI_CONTEXT_UNAVAILABLE");
+        assertThat(
+                        db.queryForObject(
+                                "SELECT count(*) FROM ai_requests WHERE user_id=?",
+                                Long.class,
+                                learner.getId()))
+                .isZero();
+        assertThat(
+                        db.queryForObject(
+                                "SELECT count(*) FROM ai_daily_usage WHERE user_id=?",
+                                Long.class,
+                                learner.getId()))
+                .isZero();
+        verify(provider, never()).prepare(any(), any(), any());
+        verify(provider, never()).generate(any(), any(), any());
+    }
+
+    @Test
+    void measuredUsageAboveReservationIsChargedAndBlocksAnotherRequest() throws Exception {
+        submit();
+        doReturn(
+                        new AiGeneration.Result(
+                                mapper.createObjectNode(),
+                                "mock",
+                                "fixture",
+                                "fixture-v1",
+                                72000,
+                                1001))
+                .when(provider)
+                .generate(any(), any(), any());
+        assertThat(body(ask(UUID.randomUUID())).path("errorCode").asText())
+                .isEqualTo("AI_INVALID_OUTPUT");
+        assertThat(
+                        db.queryForObject(
+                                "SELECT used_tokens FROM ai_daily_usage WHERE user_id=?",
+                                Long.class,
+                                learner.getId()))
+                .isEqualTo(73001L);
+        assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                .isEqualTo("AI_QUOTA_EXCEEDED");
+        verify(provider).generate(any(), any(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void ledgerRechecksAuthorizationAfterQuotaReservation(boolean switchOffFlag) throws Exception {
+        submit();
+        UUID requestId = UUID.randomUUID();
+        var ledger =
+                context.getBean(
+                        com.masterenglish.api.modules.aitutor.service.impl.AiRequestLedger.class);
+        var request =
+                new com.masterenglish.api.modules.aitutor.dto.request.ExplainQuestionRequest(
+                        attempt,
+                        snapshot,
+                        com.masterenglish.api.modules.aitutor.dto.request.ExplainQuestionRequest
+                                .Intent.EXPLAIN_MISTAKE,
+                        "vi");
+        var provenance =
+                context.getBean(com.masterenglish.api.common.events.ResultsEvents.class)
+                        .getTutorContext(learner.getId(), attempt, snapshot)
+                        .sourceRevisionIds();
+        ledger.reserve(
+                requestId,
+                learner.getId(),
+                UUID.randomUUID(),
+                request,
+                "a".repeat(64),
+                "b".repeat(64));
+        try {
+            if (switchOffFlag) flag(false);
+            else license(false);
+            assertThatThrownBy(() -> ledger.start(requestId, provenance))
+                    .isInstanceOfSatisfying(
+                            com.masterenglish.api.common.error.BusinessException.class,
+                            error ->
+                                    assertThat(error.getErrorCode().name())
+                                            .isEqualTo(
+                                                    switchOffFlag
+                                                            ? "AI_DISABLED"
+                                                            : "AI_CONTENT_NOT_ALLOWED"));
+            assertThat(
+                            db.queryForObject(
+                                    "SELECT status FROM ai_requests WHERE id=?",
+                                    String.class,
+                                    requestId))
+                    .isEqualTo("RESERVED");
+            verify(provider, never()).generate(any(), any(), any());
+        } finally {
+            flag(true);
+            ledger.finish(requestId, null, "AI_CONTENT_NOT_ALLOWED", false);
+        }
+    }
+
+    @Test
+    void aiGrantRequiresSystemAdminAndTracksChangesToPermissionBasis() throws Exception {
+        var systemAdmin = principal(3);
+        var contentAdmin = principal(2);
+        String path = "/api/v1/admin/content/sources/" + source;
+        license(false);
+        setPermission(path, contentAdmin, true)
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(403));
+        setPermission(path, systemAdmin, true)
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(204));
+        assertThat(aiAllowed()).isTrue();
+
+        updateSource(path, contentAdmin, "SELF_AUTHORED", "ACTIVE");
+        assertThat(aiAllowed()).isTrue();
+        updateSource(path, contentAdmin, "UPDATED_LICENSE", "ACTIVE");
+        assertThat(aiAllowed()).isFalse();
+
+        setPermission(path, systemAdmin, true)
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(204));
+        updateSource(path, contentAdmin, "UPDATED_LICENSE", "ARCHIVED");
+        updateSource(path, contentAdmin, "UPDATED_LICENSE", "ACTIVE");
+        assertThat(aiAllowed()).isFalse();
+
+        setPermission(path, systemAdmin, true)
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(204));
+        setPermission(path, systemAdmin, false)
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(204));
+        assertThat(aiAllowed()).isFalse();
+        assertThat(
+                        db.queryForObject(
+                                """
+                SELECT count(*) FROM audit_logs
+                WHERE entity_id = ? AND action = 'CONTENT_SOURCE_AI_REVOKED'
+                """,
+                                Long.class,
+                                source))
+                .isEqualTo(3);
+    }
+
+    @Test
+    void permissionGrantAndConcurrentLicenseEditUseTheSameSourceLock() throws Exception {
+        var systemAdmin = principal(3);
+        var contentAdmin = principal(2);
+        String path = "/api/v1/admin/content/sources/" + source;
+        license(false);
+        var manager =
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+        var grantWritten = new CountDownLatch(1);
+        var releaseGrant = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var grant =
+                    pool.submit(
+                            () ->
+                                    tx.executeWithoutResult(
+                                            status -> {
+                                                try {
+                                                    setPermission(path, systemAdmin, true)
+                                                            .andExpect(
+                                                                    result ->
+                                                                            assertThat(
+                                                                                            result.getResponse()
+                                                                                                    .getStatus())
+                                                                                    .isEqualTo(
+                                                                                            204));
+                                                    grantWritten.countDown();
+                                                    assertThat(
+                                                                    releaseGrant.await(
+                                                                            12, TimeUnit.SECONDS))
+                                                            .isTrue();
+                                                } catch (Exception error) {
+                                                    throw new IllegalStateException(error);
+                                                }
+                                            }));
+            try {
+                assertThat(grantWritten.await(10, TimeUnit.SECONDS)).isTrue();
+                var edit =
+                        pool.submit(
+                                () -> {
+                                    updateSource(path, contentAdmin, "NEW_LICENSE", "ACTIVE");
+                                    return null;
+                                });
+                assertThatThrownBy(() -> edit.get(200, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(TimeoutException.class);
+                releaseGrant.countDown();
+                grant.get(10, TimeUnit.SECONDS);
+                edit.get(10, TimeUnit.SECONDS);
+                assertThat(aiAllowed()).isFalse();
+                assertThat(
+                                db.queryForObject(
+                                        "SELECT license_code FROM content_sources WHERE id=?",
+                                        String.class,
+                                        source))
+                        .isEqualTo("NEW_LICENSE");
+                assertThat(
+                                db.queryForObject(
+                                        """
+                        SELECT count(*) FROM audit_logs
+                        WHERE entity_id=? AND action='CONTENT_SOURCE_AI_REVOKED'
+                          AND actor_user_id=? AND reason IS NOT NULL AND created_at IS NOT NULL
+                        """,
+                                        Long.class,
+                                        source,
+                                        contentAdmin.getId()))
+                        .isOne();
+            } finally {
+                releaseGrant.countDown();
+            }
+        }
+    }
+
+    private boolean aiAllowed() {
+        return Boolean.TRUE.equals(
+                db.queryForObject(
+                        "SELECT ai_processing_allowed FROM content_sources WHERE id=?",
+                        Boolean.class,
+                        source));
+    }
+
+    private ResultActions setPermission(String path, UserPrincipal admin, boolean allowed)
+            throws Exception {
+        return mvc.perform(
+                put(path + "/ai-permission")
+                        .with(user(admin))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                                """
+                        {"allowed":%s,"reason":"Approved synthetic fixture decision"}
+                        """
+                                        .formatted(allowed)));
+    }
+
+    private void updateSource(String path, UserPrincipal admin, String license, String status)
+            throws Exception {
+        mvc.perform(
+                        put(path)
+                                .with(user(admin))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        """
+                        {"title":"Updated display title","sourceType":"SELF_AUTHORED",
+                         "author":"Test","licenseCode":"%s","attribution":"Test",
+                         "permissionNote":"Synthetic local evaluation only","status":"%s"}
+                        """
+                                                .formatted(license, status)))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(200));
     }
 }

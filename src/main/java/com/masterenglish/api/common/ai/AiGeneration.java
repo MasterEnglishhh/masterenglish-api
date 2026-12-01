@@ -15,6 +15,16 @@ public interface AiGeneration {
 
     Result generate(JsonNode context, String intent, UUID correlationId);
 
+    /** Validate and prepare a provider call without making a network request. */
+    default Prepared prepare(JsonNode context, String intent, UUID correlationId) {
+        return () -> generate(context, intent, correlationId);
+    }
+
+    @FunctionalInterface
+    interface Prepared {
+        Result send();
+    }
+
     record Result(
             JsonNode answer,
             String provider,
@@ -55,17 +65,34 @@ public interface AiGeneration {
     final class Failure extends RuntimeException {
         private final String code;
         private final boolean uncertain;
+        private final Result measuredUsage;
 
         public Failure(String code, boolean uncertain, String message) {
-            super(message);
-            this.code = requireCode(code);
-            this.uncertain = uncertain;
+            this(code, uncertain, message, null, null);
         }
 
         public Failure(String code, boolean uncertain, String message, Throwable cause) {
+            this(code, uncertain, message, cause, null);
+        }
+
+        public Failure(String code, String message, Result measuredUsage) {
+            this(code, false, message, null, measuredUsage);
+        }
+
+        private Failure(
+                String code,
+                boolean uncertain,
+                String message,
+                Throwable cause,
+                Result measuredUsage) {
             super(message, cause);
             this.code = requireCode(code);
             this.uncertain = uncertain;
+            this.measuredUsage = measuredUsage;
+        }
+
+        public Result measuredUsage() {
+            return measuredUsage;
         }
 
         public String code() {

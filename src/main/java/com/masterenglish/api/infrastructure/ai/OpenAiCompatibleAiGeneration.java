@@ -40,12 +40,21 @@ public final class OpenAiCompatibleAiGeneration implements AiGeneration {
 
     @Override
     public Result generate(JsonNode context, String intent, UUID correlationId) {
+        return prepare(context, intent, correlationId).send();
+    }
+
+    @Override
+    public Prepared prepare(JsonNode context, String intent, UUID correlationId) {
         if (!available()) {
             throw new Failure("AI_DISABLED", false, "AI Tutor provider is unavailable.");
         }
         DeterministicMockAiGeneration.PromptEnvelope envelope =
                 DeterministicMockAiGeneration.PromptEnvelope.from(context, intent);
         HttpRequest request = buildRequest(context, correlationId);
+        return () -> send(request, envelope.promptVersion());
+    }
+
+    private Result send(HttpRequest request, String promptVersion) {
         long deadlineNanos = System.nanoTime() + properties.requestTimeout().toNanos();
         try {
             HttpResponse<InputStream> response =
@@ -65,25 +74,37 @@ public final class OpenAiCompatibleAiGeneration implements AiGeneration {
                                         body, properties.maxResponseBytes(), deadlineNanos));
                 if (payload == null || !payload.isObject())
                     throw new Failure("AI_INVALID_OUTPUT", true, "Empty AI provider response.");
-                JsonNode answer = payload.path("choices").path(0).path("message").path("content");
-                if (!answer.isTextual()) {
-                    throw new Failure(
-                            "AI_INVALID_OUTPUT",
-                            true,
-                            "AI provider response has no structured content.");
-                }
-                JsonNode structured = objectMapper.readTree(answer.textValue());
                 int inputTokens = tokenCount(payload.path("usage"), "prompt_tokens");
                 int outputTokens = tokenCount(payload.path("usage"), "completion_tokens");
+                JsonNode choice = payload.path("choices").path(0);
+                String requestId = nullableText(payload, "id");
+                String finishReason = nullableText(choice, "finish_reason");
+                JsonNode structured = parseAnswer(choice.path("message").path("content"));
+                if (structured == null || !structured.isObject()) {
+                    var usage =
+                            new Result(
+                                    objectMapper.createObjectNode(),
+                                    "openai-compatible",
+                                    properties.model(),
+                                    promptVersion,
+                                    inputTokens,
+                                    outputTokens,
+                                    requestId,
+                                    finishReason);
+                    throw new Failure(
+                            "AI_INVALID_OUTPUT",
+                            "AI provider returned invalid structured content.",
+                            usage);
+                }
                 return new Result(
                         structured,
                         "openai-compatible",
                         properties.model(),
-                        envelope.promptVersion(),
+                        promptVersion,
                         inputTokens,
                         outputTokens,
-                        nullableText(payload, "id"),
-                        nullableText(payload.path("choices").path(0), "finish_reason"));
+                        requestId,
+                        finishReason);
             }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
@@ -93,11 +114,19 @@ public final class OpenAiCompatibleAiGeneration implements AiGeneration {
             throw new Failure(
                     "AI_PROVIDER_TIMEOUT", true, "AI provider call timed out.", exception);
         } catch (JsonProcessingException exception) {
-            throw new Failure(
-                    "AI_INVALID_OUTPUT", true, "AI provider returned malformed JSON.", exception);
+            throw new Failure("AI_INVALID_OUTPUT", true, "AI provider returned malformed JSON.");
         } catch (IOException exception) {
             throw new Failure(
                     "AI_PROVIDER_UNAVAILABLE", true, "AI provider call failed.", exception);
+        }
+    }
+
+    private JsonNode parseAnswer(JsonNode answer) {
+        if (!answer.isTextual()) return null;
+        try {
+            return objectMapper.readTree(answer.textValue());
+        } catch (JsonProcessingException invalid) {
+            return null;
         }
     }
 
@@ -126,14 +155,12 @@ public final class OpenAiCompatibleAiGeneration implements AiGeneration {
             jsonSchema.put("strict", true);
             jsonSchema.set("schema", AiTutorOutputSchema.jsonSchema(objectMapper));
             byte[] encoded = objectMapper.writeValueAsBytes(payload);
-            // A byte can consume a token in a worst-case tokenizer path. Counting the complete
-            // serialized request, including the schema and prompt, therefore fails closed.
-            if (encoded.length > properties.maxInputTokens()) {
-                throw new Failure(
-                        "AI_CONTEXT_UNAVAILABLE",
-                        false,
-                        "AI provider request exceeds the input limit.");
-            }
+            AiProviderRequestLimits.validate(
+                    properties,
+                    encoded.length,
+                    messages.path(0).path("content").asText(),
+                    messages.path(1).path("content").asText(),
+                    objectMapper.writeValueAsBytes(responseFormat).length);
             return HttpRequest.newBuilder(resolveChatCompletionsUri())
                     .timeout(properties.requestTimeout())
                     .header("Authorization", "Bearer " + properties.apiKey())
@@ -142,9 +169,8 @@ public final class OpenAiCompatibleAiGeneration implements AiGeneration {
                     .header("X-Correlation-ID", correlationId.toString())
                     .POST(HttpRequest.BodyPublishers.ofByteArray(encoded))
                     .build();
-        } catch (JsonProcessingException exception) {
-            throw new Failure(
-                    "AI_CONTEXT_UNAVAILABLE", false, "AI prompt could not be encoded.", exception);
+        } catch (JsonProcessingException | IllegalArgumentException exception) {
+            throw new Failure("AI_CONTEXT_UNAVAILABLE", false, "AI prompt could not be encoded.");
         }
     }
 

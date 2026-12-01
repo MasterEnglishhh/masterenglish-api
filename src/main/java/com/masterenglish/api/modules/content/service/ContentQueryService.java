@@ -13,7 +13,7 @@ public interface ContentQueryService {
 
     Optional<String> snapshot(UUID itemId, UUID revisionId, String type, boolean lock);
 
-    boolean isTutorProcessingAllowed(List<UUID> revisionIds);
+    boolean isTutorProcessingAllowed(List<UUID> revisionIds, boolean lock);
 
     Map<UUID, ContentEvents.MediaDescriptor> describeMedia(Set<UUID> ids);
 

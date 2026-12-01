@@ -10,6 +10,7 @@ Bản chốt cho API 599ea088 và Web 63ec0430. API dùng cookie/CSRF và xác t
 | GET, PUT | /admin/system/quotas/ai/policy | SYSTEM_ADMIN. Các số nguyên userDailyRequests, globalDailyRequests, userDailyTokens, globalDailyTokens, userDailyCostMicros, globalDailyCostMicros, userConcurrency, globalConcurrency. |
 | GET | /admin/system/quotas/ai | Số token theo usage ledger UTC qua DTO quản trị hiện có. |
 | PUT | /admin/system/feature-flags/ai_tutor_chat | Body {enabled}. Audit kèm actor. |
+| PUT | /admin/content/sources/{id}/ai-permission | SYSTEM_ADMIN. Body {allowed,reason}, reason từ 1–500 ký tự. Trả 204. Nguồn phải ACTIVE và đủ điều kiện công bố khi cấp. Grant và revoke được audit. |
 
 Intent gồm EXPLAIN_MISTAKE, EXPLAIN_CORRECT, EXPLAIN_OPTIONS, EXPLAIN_CONCEPT. Cùng người dùng và khóa với payload khác trả 409 IDEMPOTENCY_CONFLICT. Khóa cũ với payload khớp đọc lại request. Envelope gồm id, status, answer, errorCode, relatedLessons, relatedDecks. Hai danh sách dùng {id,title}, xác minh lại ở thời điểm đọc. Chỉ SUCCEEDED có answer. RESERVED và PROCESSING trả 202. Trạng thái cuối trả 200, bao gồm FAILED và UNCERTAIN với errorCode để client có thể replay mà không phát sinh cuộc gọi.
 
@@ -20,3 +21,5 @@ Cờ vận hành kiểm tra khi nhận và ngay trước khi chuyển PROCESSING
 Chi phí tính theo micro-USD. Reservation giữ trần input/output theo giá versioned tại lúc nhận. Sau lỗi không rõ mức sử dụng, ledger ghi mức dự phòng thành ước tính bảo thủ. Ngày ghi sổ cố định lúc reserve theo UTC. Mỗi hàng đã reserve dùng một lượt trong ngày, kể cả khi chuyển FAILED. Replay cùng khóa dùng lại hàng đó. FAILED trước dispatch giải phóng phần token và chi phí giữ chỗ.
 
 Quản trị đọc GET /api/v1/admin/system/quotas/ai/config với bốn boolean masterEnabled, providerAvailable, budgetConfigured, flagEnabled. Các trường chỉ mô tả cấu hình và cờ hiện hành.
+
+Với khóa mới, projection, sanitization và kiểm tra budget diễn ra trước quota reservation. Ngữ cảnh chứa dữ liệu nhạy cảm không thể xử lý, vượt input budget hoặc vượt byte limit trả 409 `AI_CONTEXT_UNAVAILABLE`, không tạo request hay trừ quota ngày. Replay có kết quả tiếp tục dùng payload hash, ownership, submitted state và quyền hiện tại rồi đọc kết quả đã lưu.

@@ -48,7 +48,7 @@ class ContentEventHandler {
 
     @EventListener
     void on(TutorProcessingPermissionRequested event) {
-        event.reply().complete(queries.isTutorProcessingAllowed(event.revisionIds()));
+        event.reply().complete(queries.isTutorProcessingAllowed(event.revisionIds(), event.lock()));
     }
 
     @EventListener
