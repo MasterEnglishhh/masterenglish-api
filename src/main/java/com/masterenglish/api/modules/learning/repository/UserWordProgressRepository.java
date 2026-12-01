@@ -84,6 +84,21 @@ public interface UserWordProgressRepository
     long countEligibleDue(
             @Param("userId") UUID userId, @Param("deckId") UUID deckId, @Param("now") Instant now);
 
+    @Query(
+            value =
+                    """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM user_word_progress p
+                        JOIN catalog_visible_senses s ON s.word_sense_id = p.word_sense_id
+                        JOIN catalog_visible_deck_senses ds ON ds.word_sense_id = p.word_sense_id
+                        WHERE p.user_id = :userId AND ds.deck_id = :deckId
+                          AND p.last_reviewed_at IS NOT NULL
+                    )
+                    """,
+            nativeQuery = true)
+    boolean hasStudiedDeck(@Param("userId") UUID userId, @Param("deckId") UUID deckId);
+
     Optional<UserWordProgress> findByIdUserIdAndIdWordSenseId(UUID userId, UUID wordSenseId);
 
     long countByIdUserId(UUID userId);

@@ -69,7 +69,12 @@ public class PracticeEvents {
 
     public sealed interface SealRequest permits PracticeSetSeal, TopicSeal {}
 
-    public record PracticeSetSeal(UUID practiceSetId) implements SealRequest {}
+    public record PracticeSetSeal(UUID practiceSetId, UUID learnerId, Integer questionCount)
+            implements SealRequest {
+        public PracticeSetSeal(UUID practiceSetId) {
+            this(practiceSetId, null, null);
+        }
+    }
 
     /** GRAMMAR_TOPIC (one topic) or MIXED_GRAMMAR (2..10 topics); questionCount 1..100. */
     public record TopicSeal(List<UUID> topicIds, int questionCount) implements SealRequest {

@@ -58,6 +58,7 @@ public class PracticeCatalogServiceImpl implements PracticeCatalogService {
                         partNumber,
                         query.difficulty(),
                         pattern,
+                        query.deckId(),
                         pageable);
         return new PageResponse<>(
                 page.getContent().stream().map(PracticeCatalogServiceImpl::toSummary).toList(),

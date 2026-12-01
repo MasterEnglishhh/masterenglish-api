@@ -8,6 +8,7 @@ import com.masterenglish.api.modules.learning.dto.response.LearningProgressRespo
 import com.masterenglish.api.modules.learning.dto.response.ReviewHistoryItemDto;
 import com.masterenglish.api.modules.learning.service.LearningProgressService;
 import java.util.Objects;
+import java.util.UUID;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -28,10 +29,11 @@ public class LearningProgressController {
     @GetMapping("/reviews/history")
     public PageResponse<ReviewHistoryItemDto> getReviewHistory(
             @CurrentUser AuthenticatedUser currentUser,
+            @RequestParam(required = false) UUID wordSenseId,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         return progressService.getReviewHistory(
-                currentUser.getId(), PageRequestUtils.of(page, size));
+                currentUser.getId(), wordSenseId, PageRequestUtils.of(page, size));
     }
 
     @GetMapping("/progress")

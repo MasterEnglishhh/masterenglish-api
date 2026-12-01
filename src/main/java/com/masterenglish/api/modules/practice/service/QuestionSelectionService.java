@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.practice.service;
 
 import com.masterenglish.api.common.events.PracticeEvents.SealRequest;
 import com.masterenglish.api.common.events.PracticeEvents.SealSource;
+import com.masterenglish.api.modules.practice.dto.response.PracticeSetAvailabilityResponse;
 import java.util.UUID;
 
 public interface QuestionSelectionService {
@@ -18,4 +19,6 @@ public interface QuestionSelectionService {
             java.util.UUID requestId, String category, java.util.List<java.util.UUID> questionIds);
 
     SealSource prepareSeal(UUID requestId, SealRequest request);
+
+    PracticeSetAvailabilityResponse getAvailability(UUID userId, UUID practiceSetId);
 }

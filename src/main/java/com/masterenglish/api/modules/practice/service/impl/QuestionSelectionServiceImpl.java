@@ -9,11 +9,14 @@ import com.masterenglish.api.common.error.StaleSealSelectionException;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.MediaDescriptor;
 import com.masterenglish.api.common.events.GrammarEvents;
+import com.masterenglish.api.common.events.LearningEvents;
 import com.masterenglish.api.common.events.PracticeEvents.PracticeSetSeal;
 import com.masterenglish.api.common.events.PracticeEvents.SealRef;
 import com.masterenglish.api.common.events.PracticeEvents.SealRequest;
 import com.masterenglish.api.common.events.PracticeEvents.SealSource;
 import com.masterenglish.api.common.events.PracticeEvents.TopicSeal;
+import com.masterenglish.api.modules.practice.dto.response.PracticeSetAvailabilityResponse;
+import com.masterenglish.api.modules.practice.dto.response.PracticeSetAvailabilityResponse.Status;
 import com.masterenglish.api.modules.practice.repository.PracticeSetRepository;
 import com.masterenglish.api.modules.practice.repository.PracticeSetRepository.FixedSealVersionRow;
 import com.masterenglish.api.modules.practice.repository.QuestionRepository;
@@ -60,6 +63,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
     private final QuestionRepository questions;
     private final ContentEvents contentEvents;
     private final GrammarEvents grammarEvents;
+    private final LearningEvents learningEvents;
     private final ObjectMapper objectMapper;
     private final SourceIntegrityValidator validator;
     private final BoundedContentCache<String, List<SealRef>> refsCache =
@@ -74,11 +78,13 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             QuestionRepository questions,
             ContentEvents contentEvents,
             GrammarEvents grammarEvents,
+            LearningEvents learningEvents,
             ObjectMapper objectMapper) {
         this.practiceSets = practiceSets;
         this.questions = questions;
         this.contentEvents = contentEvents;
         this.grammarEvents = grammarEvents;
+        this.learningEvents = learningEvents;
         this.objectMapper = objectMapper;
         this.validator = new SourceIntegrityValidator(objectMapper);
     }
@@ -89,9 +95,38 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         Objects.requireNonNull(requestId, "requestId must not be null");
         Objects.requireNonNull(request, "request must not be null");
         return switch (request) {
-            case PracticeSetSeal setSeal -> preparePracticeSet(requestId, setSeal.practiceSetId());
+            case PracticeSetSeal setSeal -> preparePracticeSet(requestId, setSeal);
             case TopicSeal topicSeal -> prepareTopicSeal(requestId, topicSeal);
         };
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PracticeSetAvailabilityResponse getAvailability(UUID userId, UUID practiceSetId) {
+        var set =
+                practiceSets
+                        .findVisibleById(practiceSetId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Practice set not found."));
+        if (!"DYNAMIC".equals(set.getSelectionMode())
+                || !allowsLearnerChoice(
+                        set.getCategory(),
+                        set.getDeckId(),
+                        parseConfig(set.getSelectionConfig()))) {
+            return new PracticeSetAvailabilityResponse(Status.NOT_SELECTABLE, 0);
+        }
+        if (!learningEvents.hasStudiedDeck(userId, set.getDeckId())) {
+            return new PracticeSetAvailabilityResponse(Status.DECK_NOT_STUDIED, 0);
+        }
+
+        List<UUID> candidates = questions.findVocabularyCandidates(set.getDeckId(), List.of(NIL));
+        int available =
+                validVocabularySlots(practiceSetId, candidates, set.getQuestionCount()).size();
+        return new PracticeSetAvailabilityResponse(
+                available == 0 ? Status.NO_ELIGIBLE_QUESTIONS : Status.READY, available);
     }
 
     private record MistakePool(
@@ -246,7 +281,8 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                 ordered.stream().mapToInt(u -> u.questions().size()).sum());
     }
 
-    private SealSource preparePracticeSet(UUID requestId, UUID practiceSetId) {
+    private SealSource preparePracticeSet(UUID requestId, PracticeSetSeal request) {
+        UUID practiceSetId = request.practiceSetId();
         FixedSealVersionRow version =
                 practiceSets
                         .findFixedSealVersion(practiceSetId)
@@ -256,9 +292,10 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Practice set not found."));
         if ("FIXED".equals(version.getSelectionMode())) {
+            rejectCountOverride(request.questionCount());
             return prepareFixedSet(practiceSetId, version);
         }
-        return prepareDynamicSet(requestId, toHeader(version));
+        return prepareDynamicSet(requestId, toHeader(version), request);
     }
 
     private SealSource prepareFixedSet(UUID practiceSetId, FixedSealVersionRow version) {
@@ -358,12 +395,34 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                 row.getDeckId());
     }
 
-    private SealSource prepareDynamicSet(UUID requestId, SetHeader header) {
+    private SealSource prepareDynamicSet(
+            UUID requestId, SetHeader header, PracticeSetSeal request) {
         JsonNode config = parseConfig(header.selectionConfig());
+        boolean selectable = allowsLearnerChoice(header.category(), header.deckId(), config);
+        if (!selectable) {
+            rejectCountOverride(request.questionCount());
+        }
         int questionCount = config.path("questionCount").asInt(-1);
         if (questionCount < 1) {
             throw new IllegalStateException(
                     "Invalid dynamic selection_config questionCount for set " + header.setId());
+        }
+        if (selectable) {
+            Integer chosen = request.questionCount();
+            if (chosen != null) {
+                if (chosen < 1 || chosen > questionCount) {
+                    throw new BusinessException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "questionCount must be between 1 and " + questionCount + ".");
+                }
+                questionCount = chosen;
+            }
+            if (request.learnerId() == null
+                    || !learningEvents.hasStudiedDeck(request.learnerId(), header.deckId())) {
+                throw new BusinessException(
+                        ErrorCode.DECK_NOT_STUDIED,
+                        "Review at least one meaning in this deck before starting the test.");
+            }
         }
 
         return switch (header.category()) {
@@ -374,6 +433,20 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                     throw new IllegalStateException(
                             "Unsupported practice set category: " + header.category());
         };
+    }
+
+    private static boolean allowsLearnerChoice(String category, UUID deckId, JsonNode config) {
+        return "VOCABULARY".equals(category)
+                && deckId != null
+                && config.path(PracticeSetSnapshotValidator.LEARNER_SELECTS_COUNT).booleanValue();
+    }
+
+    private static void rejectCountOverride(Integer count) {
+        if (count != null) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "This practice set does not allow choosing questionCount.");
+        }
     }
 
     private SealSource prepareDynamicToeic(
@@ -464,12 +537,8 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                         .thenComparing(UUID::toString))
                         .toList();
 
-        List<RawUnit> validUnits =
-                planWithBackfill(
-                        header.setId(),
-                        "VOCABULARY",
-                        questionCount,
-                        rejected -> pickVocabulary(ordered, rejected, questionCount));
+        List<PlannedSlot> selected = validVocabularySlots(header.setId(), ordered, questionCount);
+        List<RawUnit> validUnits = lockSelectedUnits(header.setId(), "VOCABULARY", selected);
         return assembleValidated(
                 header.setId(),
                 header.setRevisionId(),
@@ -480,22 +549,26 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                 questionCount);
     }
 
-    private static List<PlannedSlot> pickVocabulary(
-            List<UUID> ordered, Set<UUID> rejected, int questionCount) {
-        List<UUID> remaining = ordered.stream().filter(id -> !rejected.contains(id)).toList();
-        if (remaining.size() < questionCount) {
-            throw new BusinessException(
-                    remaining.isEmpty()
-                            ? ErrorCode.NO_ELIGIBLE_QUESTIONS
-                            : ErrorCode.INSUFFICIENT_QUESTIONS,
-                    remaining.isEmpty()
-                            ? "No eligible questions."
-                            : "Not enough eligible questions.",
-                    Map.of("requestedCount", questionCount, "availableCount", remaining.size()));
+    private List<PlannedSlot> validVocabularySlots(UUID setId, List<UUID> candidates, int limit) {
+        // A vocabulary set uses standalone questions, so only validated slots count toward its
+        // size.
+        List<PlannedSlot> selected = new ArrayList<>();
+        int batchSize = Math.max(limit, PracticeSetSnapshotValidator.MAX_LEARNER_QUESTION_COUNT);
+        for (int start = 0; start < candidates.size(); start += batchSize) {
+            List<UUID> batch =
+                    candidates.subList(start, Math.min(start + batchSize, candidates.size()));
+            LoadedSources sources = loadSources(Set.of(), batch, false);
+            for (UUID questionId : batch) {
+                PlannedSlot slot = new PlannedSlot(questionId, false, null);
+                if (validUnit(setId, "VOCABULARY", slot, sources) != null) {
+                    selected.add(slot);
+                    if (selected.size() == limit) {
+                        return selected;
+                    }
+                }
+            }
         }
-        return remaining.subList(0, questionCount).stream()
-                .map(id -> new PlannedSlot(id, false, null))
-                .toList();
+        return selected;
     }
 
     private SealSource prepareDynamicGrammar(
@@ -672,9 +745,17 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                             lastValidQuestionCount));
         }
 
+        return lockSelectedUnits(practiceSetId, category, convergedSlots);
+    }
+
+    private List<RawUnit> lockSelectedUnits(
+            UUID practiceSetId, String category, List<PlannedSlot> slots) {
+        if (slots.isEmpty()) {
+            return List.of();
+        }
         Set<UUID> finalGroupIds = new LinkedHashSet<>();
         Set<UUID> finalQuestionIds = new LinkedHashSet<>();
-        for (PlannedSlot slot : convergedSlots) {
+        for (PlannedSlot slot : slots) {
             if (slot.grouped()) {
                 finalGroupIds.add(slot.unitId());
             } else {
@@ -682,8 +763,8 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             }
         }
         LoadedSources locked = loadSources(finalGroupIds, finalQuestionIds, true);
-        List<RawUnit> lockedUnits = new ArrayList<>(convergedSlots.size());
-        for (PlannedSlot slot : convergedSlots) {
+        List<RawUnit> lockedUnits = new ArrayList<>(slots.size());
+        for (PlannedSlot slot : slots) {
             RawUnit unit = validUnit(practiceSetId, category, slot, locked);
             if (unit == null) {
                 throw new StaleSealSelectionException(

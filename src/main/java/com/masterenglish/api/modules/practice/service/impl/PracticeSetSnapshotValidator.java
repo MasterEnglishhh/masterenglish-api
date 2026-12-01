@@ -58,6 +58,9 @@ public class PracticeSetSnapshotValidator {
     private static final Set<String> ITEM_FIELDS = Set.of("position", "question_id", "group_id");
     private static final Set<String> ENTRY_FIELDS =
             Set.of("position", "question_id", "group_id", "pinned_revision_id");
+    static final String LEARNER_SELECTS_COUNT = "learnerSelectsQuestionCount";
+    static final int MAX_LEARNER_QUESTION_COUNT = 20;
+
     private static final Set<String> DYNAMIC_FIELDS =
             Set.of(
                     "version",
@@ -446,6 +449,19 @@ public class PracticeSetSnapshotValidator {
                 || countNode.asInt() < 1
                 || countNode.asInt() > SourceIntegrityValidator.MAX_SEAL_QUESTIONS) {
             throw fail("selection_config.questionCount phải từ 1 đến 200.");
+        }
+        JsonNode learnerSelectsCount = config.get(LEARNER_SELECTS_COUNT);
+        if (learnerSelectsCount != null
+                && (!learnerSelectsCount.isBoolean()
+                        || !"VOCABULARY".equals(category)
+                        || deckId == null)) {
+            throw fail(
+                    "learnerSelectsQuestionCount chỉ nhận boolean cho DYNAMIC VOCABULARY theo deck.");
+        }
+        if (learnerSelectsCount != null
+                && learnerSelectsCount.booleanValue()
+                && countNode.intValue() > MAX_LEARNER_QUESTION_COUNT) {
+            throw fail("Bộ luyện cho chọn số câu phải công bố questionCount từ 1 đến 20.");
         }
         switch (category) {
             case "TOEIC" -> {

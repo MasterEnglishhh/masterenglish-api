@@ -698,7 +698,7 @@ public class AttemptServiceImpl implements AttemptService {
                                 200));
             seal = Objects.requireNonNull(prepared.source());
         } else {
-            SealRequest sealRequest = toSealRequest(src, request.questionCount());
+            SealRequest sealRequest = toSealRequest(userId, src, request.questionCount());
             seal = practiceEvents.prepareSeal(requestId, sealRequest);
         }
 
@@ -876,9 +876,11 @@ public class AttemptServiceImpl implements AttemptService {
                 if (src.practiceSetId() == null) {
                     throw validation("source.practiceSetId is required for PRACTICE_SET.");
                 }
-                if (src.topicId() != null || src.topicIds() != null || count != null) {
-                    throw validation(
-                            "topicId, topicIds, and questionCount are forbidden for PRACTICE_SET.");
+                if (src.topicId() != null || src.topicIds() != null) {
+                    throw validation("topicId and topicIds are forbidden for PRACTICE_SET.");
+                }
+                if (count != null && count < MIN_QUESTION_COUNT) {
+                    throw validation("questionCount must be positive.");
                 }
             }
             case "GRAMMAR_TOPIC" -> {
@@ -918,9 +920,10 @@ public class AttemptServiceImpl implements AttemptService {
         }
     }
 
-    private static SealRequest toSealRequest(SourceRequest src, Integer questionCount) {
+    private static SealRequest toSealRequest(
+            UUID userId, SourceRequest src, Integer questionCount) {
         return switch (src.type()) {
-            case "PRACTICE_SET" -> new PracticeSetSeal(src.practiceSetId());
+            case "PRACTICE_SET" -> new PracticeSetSeal(src.practiceSetId(), userId, questionCount);
             case "GRAMMAR_TOPIC" -> new TopicSeal(List.of(src.topicId()), questionCount);
             case "MIXED_GRAMMAR" -> new TopicSeal(src.topicIds(), questionCount);
             default -> throw validation("Unsupported source.type.");

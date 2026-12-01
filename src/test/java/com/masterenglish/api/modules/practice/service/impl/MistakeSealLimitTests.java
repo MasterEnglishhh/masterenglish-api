@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.GrammarEvents;
+import com.masterenglish.api.common.events.LearningEvents;
 import com.masterenglish.api.modules.practice.repository.PracticeSetRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionRepository;
 import java.util.*;
@@ -36,6 +37,7 @@ class MistakeSealLimitTests {
                         questions,
                         mock(ContentEvents.class),
                         mock(GrammarEvents.class),
+                        mock(LearningEvents.class),
                         new ObjectMapper());
         var result = service.prepareMistakeSeal(UUID.randomUUID(), "TOEIC", selected);
         assertThat(result.expandedQuestionCount()).isEqualTo(201);

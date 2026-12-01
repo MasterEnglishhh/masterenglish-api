@@ -20,6 +20,7 @@ public enum ErrorCode {
     RESET_TOKEN_INVALID(HttpStatus.BAD_REQUEST),
     SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR),
+    DECK_NOT_STUDIED(HttpStatus.CONFLICT),
     NO_ELIGIBLE_QUESTIONS(
             HttpStatus.CONFLICT,
             DetailKey.count("requestedCount"),
