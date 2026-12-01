@@ -3,6 +3,10 @@
 Ngày 25/10/2026. Đồng hành với [baseline đã chốt](APPROVED_BASELINE.md).
 Các quy tắc dưới đây cụ thể hóa D01–D29/B01–B37, không thêm tính năng ngoài phạm vi.
 
+**Runtime M06 (30/11/2026):** Flyway V31/V32 mở rộng `mistake_records`, thêm `attempt_source_mistakes`, backfill lifecycle từ snapshot đã nộp và seed guard. Hợp đồng runtime mới tại [spec M06](../m06/00-spec.md), [API](../m06/01-api-contract.md) và [bằng chứng](../m06/02-acceptance-evidence.md). Các phần SQL thiết kế bên dưới vẫn là tài liệu reference, không thay cho migration thực thi.
+
+**Runtime M07 (V33):** Migration AI Tutor cấp quyền xử lý học liệu qua nguồn, tạo sổ yêu cầu, chính sách hạn mức và feedback sau V31/V32 của M06. Khóa ngoại giữ ranh giới chủ sở hữu và snapshot đã lưu. Xem [hợp đồng M07](../m07/CONTRACT.md) và [hướng dẫn nâng cấp](../m07/DEPLOYMENT.md).
+
 ## 1. Phân chia trách nhiệm
 
 SQL tham chiếu có FK/unique/CHECK, một số deferred constraint/trigger và hàm giao

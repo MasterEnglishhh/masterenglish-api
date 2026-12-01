@@ -46,7 +46,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 
 /** T5 §11.4, with the production-sized JDBC pool. */
@@ -65,6 +64,9 @@ class MistakeRecordConcurrencyTests {
     @Autowired private UserRepository userRepository;
     @Autowired private EntityManager entityManager;
     @MockitoSpyBean private MistakeRecordRepository mistakes;
+
+    @Autowired
+    private com.masterenglish.api.modules.learning.service.impl.MistakeProjectionService projection;
 
     @BeforeEach
     void setUp() {
@@ -91,7 +93,21 @@ class MistakeRecordConcurrencyTests {
         UUID second = start(userId);
         // The seed has fewer than the 50 questions in the brief, so every seeded question is
         // shared.
-        List<UUID> shared = jdbc.queryForList("SELECT id FROM questions ORDER BY id", UUID.class);
+        List<UUID> shared =
+                jdbc.queryForList(
+                        "SELECT question_id FROM attempt_question_snapshots WHERE attempt_id=? ORDER BY question_id",
+                        UUID.class,
+                        first);
+        attempts.submit(userId, first);
+        attempts.submit(userId, second);
+        await().atMost(Duration.ofSeconds(15))
+                .until(
+                        () ->
+                                jdbc.queryForObject(
+                                                "SELECT count(*) FROM mistake_processed_attempts WHERE user_id=?",
+                                                Integer.class,
+                                                userId)
+                                        == 2);
         UUID[] ascending = shared.toArray(UUID[]::new);
         UUID[] descending = shared.reversed().toArray(UUID[]::new);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -139,7 +155,7 @@ class MistakeRecordConcurrencyTests {
                             }
                         })
                 .when(mistakes)
-                .recordSubmittedAttempt(any(), any(), any(), any(), any());
+                .claim(any(), any(), any());
         record Open(UUID userId, UUID attemptId) {}
         List<Open> open = new ArrayList<>();
         for (int i = 0; i < 30; i++) {
@@ -196,15 +212,23 @@ class MistakeRecordConcurrencyTests {
             CyclicBarrier barrier, UUID attemptId, UUID userId, UUID[] wrong) {
         return () -> {
             barrier.await(10, TimeUnit.SECONDS);
-            return new TransactionTemplate(transactionManager)
-                    .execute(
-                            status ->
-                                    mistakes.recordSubmittedAttempt(
-                                            attemptId,
-                                            userId,
-                                            Instant.now(),
-                                            wrong,
-                                            Instant.now()));
+            return projection.apply(
+                    new com.masterenglish.api.common.events.ResultsEvents.AttemptSubmitted(
+                            UUID.randomUUID(),
+                            attemptId,
+                            userId,
+                            "TOEIC",
+                            "PRACTICE_SET",
+                            "MANUAL",
+                            Instant.now(),
+                            Instant.now(),
+                            java.util.Arrays.stream(wrong)
+                                    .map(
+                                            q ->
+                                                    new com.masterenglish.api.common.events
+                                                            .ResultsEvents.QuestionOutcome(
+                                                            q, 5, false, true))
+                                    .toList()));
         };
     }
 

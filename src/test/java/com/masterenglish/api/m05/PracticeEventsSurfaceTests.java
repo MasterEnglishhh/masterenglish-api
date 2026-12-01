@@ -15,15 +15,31 @@ import org.junit.jupiter.api.Test;
 class PracticeEventsSurfaceTests {
 
     @Test
-    void onlyPrepareSeal() {
+    void exposesOnlyApprovedSealAndMistakeContracts() throws NoSuchMethodException {
         List<Method> publicMethods =
                 Arrays.stream(PracticeEvents.class.getDeclaredMethods())
                         .filter(m -> Modifier.isPublic(m.getModifiers()) && !m.isSynthetic())
                         .toList();
 
-        assertThat(publicMethods).hasSize(1);
-        Method only = publicMethods.get(0);
-        assertThat(only.getName()).isEqualTo("prepareSeal");
-        assertThat(only.getParameterTypes()).containsExactly(UUID.class, SealRequest.class);
+        assertThat(publicMethods)
+                .extracting(Method::getName)
+                .containsExactlyInAnyOrder(
+                        "prepareSeal", "assessMistakeSources", "prepareMistakeSeal");
+        assertThat(
+                        PracticeEvents.class
+                                .getMethod("prepareSeal", UUID.class, SealRequest.class)
+                                .getReturnType())
+                .isEqualTo(PracticeEvents.SealSource.class);
+        assertThat(
+                        PracticeEvents.class
+                                .getMethod("assessMistakeSources", List.class)
+                                .getReturnType())
+                .isEqualTo(java.util.Map.class);
+        assertThat(
+                        PracticeEvents.class
+                                .getMethod(
+                                        "prepareMistakeSeal", UUID.class, String.class, List.class)
+                                .getReturnType())
+                .isEqualTo(PracticeEvents.MistakeSealResult.class);
     }
 }

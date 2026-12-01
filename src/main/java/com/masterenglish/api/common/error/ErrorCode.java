@@ -47,7 +47,16 @@ public enum ErrorCode {
             DetailKey.uuidOrNull("currentSelectedOptionId")),
     ATTEMPT_NOT_OPEN(HttpStatus.CONFLICT, DetailKey.enumValue("attemptStatus")),
     OPTION_NOT_IN_SNAPSHOT(HttpStatus.BAD_REQUEST),
-    ATTEMPT_NOT_SUBMITTED(HttpStatus.CONFLICT, DetailKey.enumValue("attemptStatus"));
+    ATTEMPT_NOT_SUBMITTED(HttpStatus.CONFLICT, DetailKey.enumValue("attemptStatus")),
+    MISTAKE_SOURCE_UNAVAILABLE(
+            HttpStatus.CONFLICT,
+            DetailKey.count("requestedCount"),
+            DetailKey.count("availableCount"),
+            DetailKey.uuidList("unavailableMistakeIds")),
+    MISTAKE_EXPANSION_LIMIT_EXCEEDED(
+            HttpStatus.CONFLICT,
+            DetailKey.count("expandedQuestionCount"),
+            DetailKey.count("maxQuestionCount"));
 
     private final HttpStatus httpStatus;
     private final Map<String, DetailType> detailTypes;

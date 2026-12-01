@@ -270,6 +270,65 @@ class AiTutorIntegrationTests {
     }
 
     @Test
+    void explainsSubmittedMistakeRetryWithoutChangingTheProjection() throws Exception {
+        submit();
+        UUID originalAttempt = attempt;
+        org.awaitility.Awaitility.await()
+                .atMost(java.time.Duration.ofSeconds(15))
+                .until(
+                        () ->
+                                db.queryForObject(
+                                                "SELECT count(*) FROM mistake_processed_attempts WHERE attempt_id=?",
+                                                Integer.class,
+                                                originalAttempt)
+                                        == 1);
+        UUID mistake =
+                db.queryForObject(
+                        "SELECT id FROM mistake_records WHERE user_id=? AND question_id=?",
+                        UUID.class,
+                        learner.getId(),
+                        questionItem);
+        var started =
+                practice.start(
+                        learner,
+                        Map.of(
+                                "source",
+                                Map.of("type", "MISTAKES", "mistakeIds", List.of(mistake)),
+                                "mode",
+                                "PRACTICE"),
+                        UUID.randomUUID());
+        assertThat(started.getResponse().getStatus())
+                .as(started.getResponse().getContentAsString())
+                .isEqualTo(201);
+        var retry = body(started);
+        attempt = UUID.fromString(retry.path("id").asText());
+        snapshot = UUID.fromString(retry.at("/questions/0/snapshotId").asText());
+        assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                .isEqualTo("ATTEMPT_NOT_SUBMITTED");
+
+        submit();
+        UUID submittedRetry = attempt;
+        org.awaitility.Awaitility.await()
+                .atMost(java.time.Duration.ofSeconds(15))
+                .until(
+                        () ->
+                                db.queryForObject(
+                                                "SELECT count(*) FROM mistake_processed_attempts WHERE attempt_id=?",
+                                                Integer.class,
+                                                submittedRetry)
+                                        == 1);
+        String projection = "SELECT to_jsonb(m)::text FROM mistake_records m WHERE id=?";
+        String before = db.queryForObject(projection, String.class, mistake);
+        var resultsBefore = body(practice.results(learner, attempt));
+        var answer = body(ask(UUID.randomUUID()));
+        assertThat(answer.path("status").asText()).as(answer.toString()).isEqualTo("SUCCEEDED");
+        assertThat(body(practice.results(learner, attempt))).isEqualTo(resultsBefore);
+        assertThat(db.queryForObject(projection, String.class, mistake)).isEqualTo(before);
+        assertThat(feedback(learner, answer.path("id").asText())).isEqualTo(204);
+        verify(provider, times(1)).generate(any(), any(), any());
+    }
+
+    @Test
     void usesSealedQuestionAfterRepublishWithoutChangingAttemptOrMistakes() throws Exception {
         assertThat(mvc.perform(get("/api/v1/ai/status")).andReturn().getResponse().getStatus())
                 .isEqualTo(401);

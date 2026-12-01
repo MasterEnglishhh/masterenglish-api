@@ -26,6 +26,34 @@ public class ResultsEvents {
         return events.request(reply -> new OwnedAttemptRequested(userId, attemptId, reply));
     }
 
+    public List<GradedQuestionHistory> findGradedQuestionHistory(
+            UUID userId, List<UUID> questionIds) {
+        return events.request(
+                reply ->
+                        new GradedQuestionHistoryRequested(
+                                userId, List.copyOf(questionIds), reply));
+    }
+
+    public record GradedQuestionHistoryRequested(
+            UUID userId, List<UUID> questionIds, EventReply<List<GradedQuestionHistory>> reply) {}
+
+    public record GradedQuestionHistory(
+            UUID questionId,
+            UUID attemptId,
+            UUID snapshotId,
+            Instant effectiveFinishedAt,
+            String category,
+            Integer partNumber,
+            List<UUID> topicIds,
+            int displayNumber,
+            String prompt,
+            boolean correct,
+            boolean unanswered) {
+        public GradedQuestionHistory {
+            topicIds = List.copyOf(topicIds);
+        }
+    }
+
     /** Practice summary & topic accuracy statistics consumed by the learner dashboard. */
     public PracticeSummaryView getPracticeSummary(
             UUID userId, Instant weaknessSince, String timezone) {

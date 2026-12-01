@@ -1,5 +1,7 @@
 # Hợp đồng Practice và Results (bản chốt Giai đoạn 1)
 
+**Cập nhật runtime M06 — 30/11/2026:** history/report, sổ lỗi lifecycle và source `MISTAKES` được triển khai trên `feat/m06-results`. Hợp đồng hiện hành của các phần này là [spec M06](../m06/00-spec.md), [API M06](../m06/01-api-contract.md) và [bằng chứng kiểm thử](../m06/02-acceptance-evidence.md). Các nhãn “chưa triển khai”, “hoãn”, nhánh M04 và giới hạn facade Giai đoạn 1 bên dưới là lịch sử thiết kế, được bổ sung/thay thế bởi M06; engine M05 tiếp tục xử lý start/autosave/submit/results/media.
+
 Trạng thái: **DESIGN CHỐT cho Giai đoạn 1. Chưa triển khai.** Chưa đổi Java, migration, Frontend hay baseline.
 Nhánh: `feat/m04-grammar`. Ngày: 2026-11-21.
 
@@ -70,6 +72,8 @@ Quy tắc phụ thuộc:
 ## 2. Hợp đồng sự kiện
 
 ### 2.1. `PracticeEvents` (mới, `common/events`)
+
+**Bổ sung M06:** facade có ba phương thức công khai `prepareSeal(UUID,SealRequest)`, `assessMistakeSources(List<MistakeQuestionRef>)` và `prepareMistakeSeal(UUID,String,List<UUID>)`. `ResultsEvents.findGradedQuestionHistory` phục vụ fold Learning; `LearningEvents.findOwnedMistakeSources`/`recordMistakeAttempt` phục vụ start trong cùng transaction. Chi tiết request/reply và ownership ở [API M06 §7](../m06/01-api-contract.md). Các giới hạn “chỉ prepareSeal” của T2 bên dưới mô tả phạm vi M05 trước M06.
 
 > **Bản hiện hành (T2, O4):** `PracticeEvents` chỉ có **một** method `prepareSeal(UUID requestId, SealRequest request) -> SealSource`. `SealRequest` là sealed interface (`PracticeSetSeal`, `TopicSeal`). Method chạy với `Propagation.MANDATORY` trong transaction start của `results`, khóa nguồn `FOR SHARE`. Record seal (`SealSource`, `SealGroup`, `SealMaterial`, `SealQuestion`, `SealOption`, `SealRef`, `SealSpoken`) theo brief T2 §4.3. Media do `content` cung cấp: `ContentEvents.describeMedia(Set<UUID>)` và `ContentEvents.mediaPlaybackLocation(UUID)`. Các mục gạch bên dưới chỉ giữ để truy vết.
 
@@ -496,9 +500,9 @@ GROUP BY 1;
 
 Câu bỏ trống có `is_correct = false` nên tính là sai.
 
-## 8. Mistake lifecycle (D13): HOÃN, CHƯA HOÀN THÀNH
+## 8. Lịch sử hoãn Mistake lifecycle (D13), đã triển khai tại M06
 
-**Trạng thái:** chưa triển khai. Không ghi nhận đây là tính năng đã hoàn thành.
+**Trạng thái Giai đoạn 1:** từng hoãn. Runtime M06 dùng projection Learning, bulk history qua ResultsEvents, guard idempotent và backfill V31/V32 theo [spec hiện hành](../m06/00-spec.md). Phần dưới giữ lại quyết định cũ để truy vết.
 
 ### 8.1. Đã hoãn
 

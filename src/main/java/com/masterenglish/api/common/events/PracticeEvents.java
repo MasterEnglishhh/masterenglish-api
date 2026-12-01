@@ -31,6 +31,39 @@ public class PracticeEvents {
         return events.request(reply -> new SealRequested(requestId, request, reply));
     }
 
+    public Map<UUID, MistakeAvailability> assessMistakeSources(List<MistakeQuestionRef> questions) {
+        return events.request(
+                reply -> new MistakeAvailabilityRequested(List.copyOf(questions), reply));
+    }
+
+    public MistakeSealResult prepareMistakeSeal(
+            UUID requestId, String category, List<UUID> questionIds) {
+        return events.request(
+                reply ->
+                        new MistakeSealRequested(
+                                requestId, category, List.copyOf(questionIds), reply));
+    }
+
+    public record MistakeQuestionRef(UUID questionId, String category) {}
+
+    public record MistakeAvailability(boolean canPractice, String unavailableReason) {}
+
+    public record MistakeAvailabilityRequested(
+            List<MistakeQuestionRef> questions, EventReply<Map<UUID, MistakeAvailability>> reply) {}
+
+    public record MistakeSealRequested(
+            UUID requestId,
+            String category,
+            List<UUID> questionIds,
+            EventReply<MistakeSealResult> reply) {}
+
+    public record MistakeSealResult(
+            SealSource source, List<UUID> unavailableQuestionIds, int expandedQuestionCount) {
+        public MistakeSealResult {
+            unavailableQuestionIds = List.copyOf(unavailableQuestionIds);
+        }
+    }
+
     public record SealRequested(
             UUID requestId, SealRequest request, EventReply<SealSource> reply) {}
 

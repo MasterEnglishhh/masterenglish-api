@@ -60,6 +60,14 @@ final class ActiveAttemptMapper {
 
     private ActiveAttemptMapper() {}
 
+    static List<UUID> sourceMistakeIds(String type, String config, JsonMapper mapper) {
+        if (!"MISTAKES".equals(type)) return List.of();
+        List<UUID> ids = new ArrayList<>();
+        for (JsonNode id : mapper.readTree(config).path("mistakeIds"))
+            ids.add(UUID.fromString(id.asText()));
+        return List.copyOf(ids);
+    }
+
     static ActiveAttemptResponse map(
             AttemptHeaderRow header,
             List<PublicGroupRow> groupRows,
@@ -74,7 +82,12 @@ final class ActiveAttemptMapper {
                 resolveSourceTopics(
                         header.getSourceType(), header.getSourceTopicId(), header.getTopicIds());
         SourceResponse source =
-                new SourceResponse(header.getSourceType(), header.getSourceSetId(), topicIds);
+                new SourceResponse(
+                        header.getSourceType(),
+                        header.getSourceSetId(),
+                        topicIds,
+                        sourceMistakeIds(
+                                header.getSourceType(), header.getSourceConfigJson(), jsonMapper));
 
         List<GroupResponse> groups = new ArrayList<>(groupRows.size());
         for (PublicGroupRow row : groupRows) {

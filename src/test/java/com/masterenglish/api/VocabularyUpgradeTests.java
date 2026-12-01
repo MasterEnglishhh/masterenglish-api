@@ -161,7 +161,7 @@ class VocabularyUpgradeTests {
                                 "SELECT enabled FROM feature_flags WHERE key = 'ai_tutor_chat'")) {
                     assertThat(result.next()).isTrue();
                     assertThat(result.getBoolean(1))
-                            .as("M07 rollout defaults off after V31")
+                            .as("M07 rollout defaults off after V33")
                             .isFalse();
                 }
             }

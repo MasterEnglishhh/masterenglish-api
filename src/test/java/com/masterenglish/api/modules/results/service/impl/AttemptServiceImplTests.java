@@ -618,7 +618,11 @@ class AttemptServiceImplTests {
                 gradingEngine,
                 txManager,
                 JsonMapper.builder().build(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                new ResultsQueryWindow(
+                        mock(com.masterenglish.api.common.events.NotificationEvents.class),
+                        Clock.fixed(NOW, ZoneOffset.UTC)),
+                mock(com.masterenglish.api.common.events.LearningEvents.class));
     }
 
     private static final class TrackingTxManager implements PlatformTransactionManager {

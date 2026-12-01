@@ -90,7 +90,9 @@ class BusinessErrorContractTests {
                         "VERSION_CONFLICT:409",
                         "ATTEMPT_NOT_OPEN:409",
                         "OPTION_NOT_IN_SNAPSHOT:400",
-                        "ATTEMPT_NOT_SUBMITTED:409");
+                        "ATTEMPT_NOT_SUBMITTED:409",
+                        "MISTAKE_SOURCE_UNAVAILABLE:409",
+                        "MISTAKE_EXPANSION_LIMIT_EXCEEDED:409");
     }
 
     @Test

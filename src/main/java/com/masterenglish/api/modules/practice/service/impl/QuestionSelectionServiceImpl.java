@@ -36,6 +36,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +92,158 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             case PracticeSetSeal setSeal -> preparePracticeSet(requestId, setSeal.practiceSetId());
             case TopicSeal topicSeal -> prepareTopicSeal(requestId, topicSeal);
         };
+    }
+
+    private record MistakePool(
+            Map<UUID, com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability>
+                    availability,
+            List<RawUnit> units,
+            LoadedSources loaded,
+            int count) {}
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability>
+            assessMistakeSources(
+                    List<com.masterenglish.api.common.events.PracticeEvents.MistakeQuestionRef>
+                            refs) {
+        return loadMistakePool(refs, false).availability();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public com.masterenglish.api.common.events.PracticeEvents.MistakeSealResult prepareMistakeSeal(
+            UUID requestId, String category, List<UUID> ids) {
+        Objects.requireNonNull(requestId);
+        var pool =
+                loadMistakePool(
+                        ids.stream()
+                                .map(
+                                        q ->
+                                                new com.masterenglish.api.common.events
+                                                        .PracticeEvents.MistakeQuestionRef(
+                                                        q, category))
+                                .toList(),
+                        true);
+        List<UUID> invalid =
+                pool.availability().entrySet().stream()
+                        .filter(e -> !e.getValue().canPractice())
+                        .map(Map.Entry::getKey)
+                        .toList();
+        if (!invalid.isEmpty() || pool.count() > 200)
+            return new com.masterenglish.api.common.events.PracticeEvents.MistakeSealResult(
+                    null, invalid, pool.count());
+        SealSource source =
+                assembleValidated(null, null, category, null, null, pool.units(), pool.count());
+        return new com.masterenglish.api.common.events.PracticeEvents.MistakeSealResult(
+                source, List.of(), pool.count());
+    }
+
+    private MistakePool loadMistakePool(
+            List<com.masterenglish.api.common.events.PracticeEvents.MistakeQuestionRef> requested,
+            boolean lock) {
+        if (requested.size() > 100)
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Too many mistake sources.");
+        if (requested.isEmpty()) return new MistakePool(Map.of(), List.of(), null, 0);
+        List<UUID> ids =
+                requested.stream()
+                        .map(
+                                com.masterenglish.api.common.events.PracticeEvents
+                                                .MistakeQuestionRef
+                                        ::questionId)
+                        .distinct()
+                        .toList();
+        var refs =
+                questions.findMistakeSources(ids).stream()
+                        .collect(
+                                java.util.stream.Collectors.toMap(
+                                        QuestionRepository.MistakeSourceRow::getQuestionId,
+                                        Function.identity()));
+        Set<UUID> groups = new HashSet<>(), standalone = new HashSet<>();
+        for (UUID id : ids) {
+            var ref = refs.get(id);
+            if (ref == null) continue;
+            if (ref.getGroupId() != null && ref.getInCurrentGroup()) groups.add(ref.getGroupId());
+            else if (ref.getGroupId() == null) standalone.add(id);
+        }
+        int expanded =
+                standalone.size()
+                        + (int)
+                                refs.values().stream()
+                                        .filter(
+                                                r ->
+                                                        r.getGroupId() != null
+                                                                && groups.contains(r.getGroupId())
+                                                                && r.getInCurrentGroup())
+                                        .count();
+        if (lock && expanded > 200) return new MistakePool(Map.of(), List.of(), null, expanded);
+        if (lock) {
+            Set<UUID> visibleIds = new HashSet<>(refs.keySet());
+            visibleIds.addAll(groups);
+            if (!visibleIds.isEmpty()) questions.lockMistakeVisibleItems(visibleIds);
+        }
+        LoadedSources loaded = loadSources(groups, standalone, lock, true);
+        Map<UUID, RawUnit> units = new HashMap<>();
+        List<PlannedSlot> slots = new ArrayList<>();
+        groups.forEach(id -> slots.add(new PlannedSlot(id, true, null)));
+        standalone.forEach(id -> slots.add(new PlannedSlot(id, false, null)));
+        slots.sort(Comparator.comparing(s -> s.unitId().toString()));
+        slots.forEach(
+                slot -> {
+                    RawUnit unit = buildUnit(slot, loaded);
+                    if (unit != null) units.put(slot.unitId(), unit);
+                });
+        var typeCodes =
+                units.values().stream()
+                        .flatMap(u -> u.questions().stream())
+                        .map(RawQuestion::questionTypeCode)
+                        .distinct()
+                        .toList();
+        Set<String> enabledTypes =
+                typeCodes.isEmpty()
+                        ? Set.of()
+                        : new HashSet<>(
+                                lock
+                                        ? questions.lockEnabledMistakeTypes(typeCodes)
+                                        : questions.findEnabledMistakeTypes(typeCodes));
+        Map<UUID, com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability>
+                availability = new LinkedHashMap<>();
+        for (var input : requested) {
+            var ref = refs.get(input.questionId());
+            RawUnit unit =
+                    ref == null
+                            ? null
+                            : units.get(
+                                    ref.getGroupId() == null
+                                            ? input.questionId()
+                                            : ref.getGroupId());
+            boolean changed = ref != null && !input.category().equals(ref.getCategory());
+            boolean valid =
+                    !changed
+                            && unit != null
+                            && unit.questions().stream()
+                                    .anyMatch(q -> q.questionId().equals(input.questionId()))
+                            && unit.questions().stream()
+                                    .allMatch(
+                                            q ->
+                                                    input.category().equals(q.category())
+                                                            && refs.containsKey(q.questionId())
+                                                            && enabledTypes.contains(
+                                                                    q.questionTypeCode()))
+                            && validator.validateUnit(unit, loaded.media()).isEmpty();
+            availability.put(
+                    input.questionId(),
+                    new com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability(
+                            valid,
+                            valid ? null : changed ? "CATEGORY_CHANGED" : "SOURCE_UNAVAILABLE"));
+        }
+        List<RawUnit> ordered =
+                slots.stream().map(s -> units.get(s.unitId())).filter(Objects::nonNull).toList();
+        return new MistakePool(
+                Map.copyOf(availability),
+                ordered,
+                loaded,
+                ordered.stream().mapToInt(u -> u.questions().size()).sum());
     }
 
     private SealSource preparePracticeSet(UUID requestId, UUID practiceSetId) {
@@ -571,6 +724,14 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
 
     private LoadedSources loadSources(
             Collection<UUID> groupIds, Collection<UUID> questionIds, boolean lock) {
+        return loadSources(groupIds, questionIds, lock, false);
+    }
+
+    private LoadedSources loadSources(
+            Collection<UUID> groupIds,
+            Collection<UUID> questionIds,
+            boolean lock,
+            boolean currentGroupOnly) {
         // S2: ORDER BY g.id (FOR SHARE OF g when sealing the converged selection)
         Map<UUID, SealGroupRow> groupRows = new HashMap<>();
         if (!groupIds.isEmpty()) {
@@ -596,6 +757,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                             ? questions.findSealQuestions(qParam, gParam)
                             : questions.findCandidateSealQuestions(qParam, gParam);
             for (SealQuestionRow q : rows) {
+                if (currentGroupOnly && q.getGroupId() != null && !q.getInCurrentGroup()) continue;
                 allLoadedQuestionIds.add(q.getQuestionId());
                 if (q.getGroupId() != null) {
                     groupQuestions.computeIfAbsent(q.getGroupId(), k -> new ArrayList<>()).add(q);

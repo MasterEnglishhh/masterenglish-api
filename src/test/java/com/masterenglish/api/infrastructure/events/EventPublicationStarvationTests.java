@@ -192,7 +192,7 @@ class EventPublicationStarvationTests {
                         .id();
         doThrow(new DataAccessResourceFailureException("simulated outage"))
                 .when(mistakes)
-                .recordSubmittedAttempt(any(), any(), any(), any(), any());
+                .claim(any(), any(), any());
         attempts.submit(userId, attemptId);
         awaitStatus(attemptId, "FAILED");
         reset(mistakes);
