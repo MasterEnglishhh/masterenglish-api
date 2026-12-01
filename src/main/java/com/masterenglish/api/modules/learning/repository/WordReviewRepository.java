@@ -20,6 +20,9 @@ public interface WordReviewRepository extends JpaRepository<WordReview, UUID> {
 
     Page<WordReview> findByUserIdOrderByReviewedAtDescIdDesc(UUID userId, Pageable pageable);
 
+    Page<WordReview> findByUserIdAndWordSenseIdOrderByReviewedAtDescIdDesc(
+            UUID userId, UUID wordSenseId, Pageable pageable);
+
     long countByUserId(UUID userId);
 
     long countByUserIdAndReviewedAtGreaterThanEqual(UUID userId, Instant since);

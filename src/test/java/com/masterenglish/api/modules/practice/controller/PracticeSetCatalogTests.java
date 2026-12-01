@@ -33,6 +33,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
 @Import(TestcontainersConfiguration.class)
@@ -314,6 +315,97 @@ class PracticeSetCatalogTests {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.errors[0].field").value("partNumber"));
+    }
+
+    @Test
+    @Transactional
+    void vocabularySetsFilterByVisibleDeckBeforePagination() throws Exception {
+        UUID deckId = UUID.randomUUID();
+        UUID revisionId = UUID.randomUUID();
+        jdbc.update(
+                "INSERT INTO content_items (id, content_type, created_by) VALUES (?, 'DECK', ?)",
+                deckId,
+                SEED_USER);
+        jdbc.update(
+                """
+                INSERT INTO content_revisions (
+                    id, content_item_id, version_no, schema_version, snapshot, status,
+                    created_by, reviewed_by, reviewed_at
+                ) VALUES (?, ?, 1, 1, '{}'::jsonb, 'APPROVED', ?, ?, CURRENT_TIMESTAMP)
+                """,
+                revisionId,
+                deckId,
+                SEED_USER,
+                SEED_USER);
+        jdbc.update(
+                "UPDATE content_revisions SET status = 'PUBLISHED', published_at ="
+                        + " CURRENT_TIMESTAMP WHERE id = ?",
+                revisionId);
+        jdbc.update(
+                "UPDATE content_items SET published_revision_id = ? WHERE id = ?",
+                revisionId,
+                deckId);
+        jdbc.update(
+                "INSERT INTO decks (id, published_revision_id, title, level) VALUES (?, ?,"
+                        + " 'Vocabulary test deck', 'B2')",
+                deckId,
+                revisionId);
+        jdbc.update("UPDATE practice_sets SET deck_id = ? WHERE id = ?", deckId, S02);
+
+        mockMvc.perform(
+                        get("/api/v1/practice-sets")
+                                .param("category", "VOCABULARY")
+                                .param("deckId", deckId.toString())
+                                .param("size", "1")
+                                .with(user(learner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(S02.toString()))
+                .andExpect(jsonPath("$.items[0].questionCount").value(3))
+                .andExpect(jsonPath("$.totalItems").value(1));
+
+        mockMvc.perform(
+                        get("/api/v1/practice-sets")
+                                .param("category", "VOCABULARY")
+                                .param("deckId", deckId.toString())
+                                .param("page", "99")
+                                .with(user(learner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.totalItems").value(1));
+
+        jdbc.update(
+                "UPDATE content_items SET is_archived = TRUE, archived_at = CURRENT_TIMESTAMP WHERE"
+                        + " id = ?",
+                deckId);
+        mockMvc.perform(
+                        get("/api/v1/practice-sets")
+                                .param("category", "VOCABULARY")
+                                .param("deckId", deckId.toString())
+                                .param("page", "99")
+                                .with(user(learner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.totalItems").value(0));
+    }
+
+    @Test
+    void deckFilterRequiresVocabularyCategoryAndUuid() throws Exception {
+        mockMvc.perform(
+                        get("/api/v1/practice-sets")
+                                .param("category", "TOEIC")
+                                .param("deckId", UUID.randomUUID().toString())
+                                .with(user(learner)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errors[0].field").value("deckId"));
+
+        mockMvc.perform(
+                        get("/api/v1/practice-sets")
+                                .param("category", "VOCABULARY")
+                                .param("deckId", "not-a-uuid")
+                                .with(user(learner)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 
     @Test

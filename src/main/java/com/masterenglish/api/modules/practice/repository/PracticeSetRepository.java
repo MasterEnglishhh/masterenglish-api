@@ -43,6 +43,8 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
         String getDescription();
 
         String getSelectionConfig();
+
+        UUID getDeckId();
     }
 
     interface PartBreakdownRow {
@@ -139,6 +141,12 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                         WHERE si.set_id = ps.id
                     ) c ON TRUE
                     WHERE (CAST(:category AS varchar) IS NULL OR ps.category = CAST(:category AS varchar))
+                      AND (CAST(:deckId AS uuid) IS NULL OR (
+                          ps.deck_id = :deckId AND EXISTS (
+                              SELECT 1 FROM catalog_visible_items vd
+                              WHERE vd.id = ps.deck_id AND vd.published_revision_id IS NOT NULL
+                          )
+                      ))
                       AND (CAST(:partMode AS varchar) = 'ANY'
                            OR (CAST(:partMode AS varchar) = 'MULTI' AND ps.part_number IS NULL)
                            OR (CAST(:partMode AS varchar) = 'EXACT' AND ps.part_number = :partNumber))
@@ -155,6 +163,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
             @Param("partNumber") Integer partNumber,
             @Param("difficulty") String difficulty,
             @Param("pattern") String pattern,
+            @Param("deckId") UUID deckId,
             @Param("limit") Integer limit,
             @Param("offset") long offset);
 
@@ -166,6 +175,12 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     JOIN catalog_visible_items ci
                         ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
                     WHERE (CAST(:category AS varchar) IS NULL OR ps.category = CAST(:category AS varchar))
+                      AND (CAST(:deckId AS uuid) IS NULL OR (
+                          ps.deck_id = :deckId AND EXISTS (
+                              SELECT 1 FROM catalog_visible_items vd
+                              WHERE vd.id = ps.deck_id AND vd.published_revision_id IS NOT NULL
+                          )
+                      ))
                       AND (CAST(:partMode AS varchar) = 'ANY'
                            OR (CAST(:partMode AS varchar) = 'MULTI' AND ps.part_number IS NULL)
                            OR (CAST(:partMode AS varchar) = 'EXACT' AND ps.part_number = :partNumber))
@@ -223,7 +238,8 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
             @Param("partMode") String partMode,
             @Param("partNumber") Integer partNumber,
             @Param("difficulty") String difficulty,
-            @Param("pattern") String pattern);
+            @Param("pattern") String pattern,
+            @Param("deckId") UUID deckId);
 
     default Page<CatalogSummaryRow> findCatalogPage(
             String category,
@@ -231,16 +247,19 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
             Integer partNumber,
             String difficulty,
             String pattern,
+            UUID deckId,
             Pageable pageable) {
         Integer limit = pageable.isPaged() ? pageable.getPageSize() : null;
         long offset = pageable.isPaged() ? pageable.getOffset() : 0L;
         List<CatalogPageRow> rows =
-                findCatalogRows(category, partMode, partNumber, difficulty, pattern, limit, offset);
+                findCatalogRows(
+                        category, partMode, partNumber, difficulty, pattern, deckId, limit, offset);
         long total;
         if (rows.isEmpty()) {
             total =
                     pageable.isPaged() && pageable.getPageNumber() > 0
-                            ? countCatalog(category, partMode, partNumber, difficulty, pattern)
+                            ? countCatalog(
+                                    category, partMode, partNumber, difficulty, pattern, deckId)
                             : 0L;
         } else {
             total = rows.get(0).getTotalCount();
@@ -255,7 +274,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     SELECT ps.id AS id, ps.category AS category, ps.title AS title,
                            ps.description AS description, ps.part_number AS partNumber,
                            ps.difficulty AS difficulty, ps.selection_mode AS selectionMode,
-                           ps.selection_config::text AS selectionConfig,
+                           ps.selection_config::text AS selectionConfig, ps.deck_id AS deckId,
                            ps.time_limit_seconds AS timeLimitSeconds,
                            CASE WHEN ps.selection_mode = 'FIXED' THEN COALESCE(c.question_count, 0)
                                 ELSE (ps.selection_config->>'questionCount')::int END AS questionCount,

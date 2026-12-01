@@ -59,7 +59,7 @@ public class ApplicationWarmupRunner implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         try {
-            PracticeSetQuery catalogQuery = new PracticeSetQuery("TOEIC", null, null, null);
+            PracticeSetQuery catalogQuery = new PracticeSetQuery("TOEIC", null, null, null, null);
             PageRequest pageRequest = PageRequest.of(0, 20);
             for (int i = 0; i < 3; i++) {
                 practiceCatalogService.list(catalogQuery, pageRequest);

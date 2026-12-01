@@ -117,7 +117,20 @@ class TutorContextService {
         context.set("optionTranscripts", optionsSpoken);
         if ((part == 1 || part == 2) && optionsSpoken.isEmpty())
             limitations.add("Thiếu transcript các phương án.");
-        context.set("questionMaterials", materials(question.path("materials")));
+        ArrayNode questionMaterials = materials(question.path("materials"));
+        context.set("questionMaterials", questionMaterials);
+        if ("VOCABULARY".equals(row.getCategory())) {
+            String practiceMode = text(question, "practice_mode");
+            putNullable(context, "practiceMode", practiceMode);
+            if ("LISTEN_AND_CHOOSE".equals(practiceMode)) {
+                limitations.add(
+                        "AI không nghe audio. Phần giải thích chỉ dựa vào dữ liệu chữ đã lưu.");
+                if (promptTranscript.isNull()
+                        && !containsMaterial(questionMaterials, "TRANSCRIPT")) {
+                    limitations.add("Snapshot không có transcript của câu nghe.");
+                }
+            }
+        }
         ArrayNode group = groupMaterials(row);
         context.set("groupMaterials", group);
         if ((part == 3 || part == 4) && !containsMaterial(group, "TRANSCRIPT"))

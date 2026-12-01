@@ -67,6 +67,10 @@ public class LearningEvents {
         return events.request(reply -> new DueDecksCountRequested(userId, asOf, reply));
     }
 
+    public boolean hasStudiedDeck(UUID userId, UUID deckId) {
+        return events.request(reply -> new DeckStudyRequested(userId, deckId, reply));
+    }
+
     public Set<LocalDate> findActivityLocalDays(UUID userId, String timezone) {
         return events.request(reply -> new LearningActivityDaysRequested(userId, timezone, reply));
     }
@@ -104,6 +108,8 @@ public class LearningEvents {
 
     public record DueDecksCountRequested(
             UUID userId, Instant asOf, EventReply<List<DueDeckCountView>> reply) {}
+
+    public record DeckStudyRequested(UUID userId, UUID deckId, EventReply<Boolean> reply) {}
 
     public record LearningActivityDaysRequested(
             UUID userId, String timezone, EventReply<Set<LocalDate>> reply) {}

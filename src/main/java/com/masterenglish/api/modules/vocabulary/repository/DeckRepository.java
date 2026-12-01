@@ -53,13 +53,15 @@ public interface DeckRepository extends JpaRepository<Deck, UUID> {
     @Query(
             value =
                     """
-                    SELECT DISTINCT d.*
+                    SELECT d.*
                     FROM decks d
-                    JOIN catalog_visible_items visible ON visible.id = d.id
-                    JOIN deck_words membership ON membership.deck_id = d.id
-                    JOIN word_senses sense ON sense.word_id = membership.word_id
-                    JOIN catalog_visible_items word_visible ON word_visible.id = sense.word_id
-                    WHERE sense.id IN :senseIds AND sense.is_archived = false
+                    WHERE EXISTS (
+                        SELECT 1
+                        FROM catalog_visible_deck_senses membership
+                        JOIN catalog_visible_senses sense
+                          ON sense.word_sense_id = membership.word_sense_id
+                        WHERE membership.deck_id = d.id AND sense.word_sense_id IN :senseIds
+                    )
                     ORDER BY d.title, d.id
                     LIMIT 10
                     """,

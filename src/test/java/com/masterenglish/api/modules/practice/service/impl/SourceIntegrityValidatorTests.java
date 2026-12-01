@@ -587,11 +587,12 @@ class SourceIntegrityValidatorTests {
 
         RawUnit vocabListenNullPrompt =
                 standaloneCategoryUnit("VOCABULARY", "LISTEN_AND_CHOOSE", null, twoOptions(null));
-        assertThat(validator.validateUnit(vocabListenNullPrompt, validMedia())).isEmpty();
+        assertThat(validator.validateUnit(vocabListenNullPrompt, validMedia()))
+                .containsExactly("V-14");
     }
 
     @Test
-    void v14GrammarAndVocabularyNeedAtLeastTwoOptions() {
+    void v14GrammarAndStandardVocabularyNeedAtLeastTwoOptions() {
         List<RawOption> singleOption =
                 List.of(new RawOption(UUID.randomUUID(), 1, "Only", null, true));
         assertThat(
@@ -603,9 +604,29 @@ class SourceIntegrityValidatorTests {
         assertThat(
                         validator.validateUnit(
                                 standaloneCategoryUnit(
-                                        "VOCABULARY", "TRANSLATE_EN_VI", "Word", singleOption),
+                                        "VOCABULARY", "STANDARD", "Word", singleOption),
                                 validMedia()))
                 .contains("V-14");
+    }
+
+    @Test
+    void vocabularyTranslationRequiresFourOptionsInBothDirections() {
+        List<RawOption> four = new ArrayList<>(twoOptions(null));
+        four.add(new RawOption(UUID.randomUUID(), 3, "Third", null, false));
+        four.add(new RawOption(UUID.randomUUID(), 4, "Fourth", null, false));
+        for (String mode : List.of("TRANSLATE_EN_VI", "TRANSLATE_VI_EN")) {
+            assertThat(
+                            validator.validateUnit(
+                                    standaloneCategoryUnit(
+                                            "VOCABULARY", mode, "Word", twoOptions(null)),
+                                    validMedia()))
+                    .contains("V-14");
+            assertThat(
+                            validator.validateUnit(
+                                    standaloneCategoryUnit("VOCABULARY", mode, "Word", four),
+                                    validMedia()))
+                    .isEmpty();
+        }
     }
 
     private RawUnit p3TwoSpeakerValidUnit() {

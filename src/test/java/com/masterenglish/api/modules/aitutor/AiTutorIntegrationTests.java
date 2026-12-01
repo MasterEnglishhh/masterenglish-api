@@ -334,6 +334,373 @@ class AiTutorIntegrationTests {
     }
 
     @Test
+    void explainsSubmittedSelectableVocabularyWithoutChangingLearningData() throws Exception {
+        UUID word = UUID.randomUUID();
+        UUID sense = UUID.randomUUID();
+        UUID otherSense = UUID.randomUUID();
+        publish(
+                word,
+                "WORD",
+                Map.of(
+                        "lemma",
+                        "recover-" + word.toString().substring(0, 8),
+                        "language_code",
+                        "en",
+                        "senses",
+                        List.of(
+                                vocabularySense(sense, 1, "phục hồi"),
+                                vocabularySense(otherSense, 2, "thu hồi"))),
+                publisher);
+        UUID wordRevision =
+                revisions.findByContentItemIdOrderByVersionNoDesc(word).getFirst().getId();
+        UUID deck = publishVocabularyDeck("Recover vocabulary", word, wordRevision, sense);
+        UUID archivedDeck = publishVocabularyDeck("Archived vocabulary", word, wordRevision, sense);
+        UUID revokedDeck = publishVocabularyDeck("Revoked vocabulary", word, wordRevision, sense);
+        publishVocabularyDeck("Another sense of the same word", word, wordRevision, otherSense);
+        authoring.archiveItem(archivedDeck, "Archive fixture", publisher);
+        authoring.unpublishItem(revokedDeck, "Revoke fixture", publisher);
+
+        UUID media = UUID.randomUUID();
+        db.update(
+                """
+                INSERT INTO media_assets
+                  (id,media_type,purpose,bucket,object_key,original_filename,mime_type,
+                   file_size_bytes,duration_ms,checksum_sha256,source_id,uploaded_by,status)
+                VALUES (?,'AUDIO','CONTENT','synthetic-media',?,'fixture.mp3','audio/mpeg',
+                        1024,1200,?,?,?,'READY')
+                """,
+                media,
+                media + ".mp3",
+                "1".repeat(64),
+                source,
+                publisher);
+
+        publishVocabularyQuestion(
+                sense,
+                "TRANSLATE_EN_VI",
+                "recover",
+                List.of("phục hồi", "phá vỡ", "lắng nghe", "tạm dừng"),
+                null);
+        publishVocabularyQuestion(
+                sense,
+                "TRANSLATE_VI_EN",
+                "phục hồi",
+                List.of("recover", "break", "listen", "pause"),
+                null);
+        publishVocabularyQuestion(
+                sense,
+                "STANDARD",
+                "The system will ___ after the outage.",
+                List.of("recover", "recovery", "recovering", "recovered"),
+                null);
+        publishVocabularyQuestion(
+                sense,
+                "LISTEN_AND_CHOOSE",
+                null,
+                List.of("recover", "record", "recount", "recur"),
+                media);
+
+        UUID set = UUID.randomUUID();
+        publish(
+                set,
+                "PRACTICE_SET",
+                Map.of(
+                        "title",
+                        "Vocabulary Tutor integration fixture",
+                        "category",
+                        "VOCABULARY",
+                        "deck_id",
+                        deck,
+                        "selection_mode",
+                        "DYNAMIC",
+                        "selection_config",
+                        Map.of("questionCount", 4, "learnerSelectsQuestionCount", true)),
+                publisher);
+        var availability = get("/api/v1/practice-sets/{id}/availability", set);
+        assertThat(
+                        body(mvc.perform(availability.with(user(learner))).andReturn())
+                                .path("status")
+                                .asText())
+                .isEqualTo("DECK_NOT_STUDIED");
+        var start = new LinkedHashMap<String, Object>();
+        start.put("source", Map.of("type", "PRACTICE_SET", "practiceSetId", set));
+        start.put("questionCount", 4);
+        var locked = practice.start(learner, start, UUID.randomUUID());
+        assertThat(locked.getResponse().getStatus()).isEqualTo(409);
+        assertThat(body(locked).path("code").asText()).isEqualTo("DECK_NOT_STUDIED");
+
+        UUID deckRevision =
+                revisions.findByContentItemIdOrderByVersionNoDesc(deck).getFirst().getId();
+        var study =
+                mvc.perform(
+                                post("/api/v1/vocabulary/reviews")
+                                        .with(user(learner))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                mapper.writeValueAsString(
+                                                        Map.of(
+                                                                "wordSenseId",
+                                                                sense,
+                                                                "sourceWordId",
+                                                                word,
+                                                                "sourceRevisionId",
+                                                                wordRevision,
+                                                                "deckId",
+                                                                deck,
+                                                                "deckRevisionId",
+                                                                deckRevision,
+                                                                "rating",
+                                                                "GOOD",
+                                                                "reviewRequestId",
+                                                                UUID.randomUUID()))))
+                        .andReturn();
+        assertThat(study.getResponse().getStatus()).as(body(study).toString()).isEqualTo(201);
+        var ready =
+                body(
+                        mvc.perform(
+                                        get("/api/v1/practice-sets/{id}/availability", set)
+                                                .with(user(learner)))
+                                .andReturn());
+        assertThat(ready.path("status").asText()).isEqualTo("READY");
+        assertThat(ready.path("maxQuestionCount").asInt()).isEqualTo(4);
+
+        UUID startKey = UUID.randomUUID();
+        var created = practice.start(learner, start, startKey);
+        assertThat(created.getResponse().getStatus()).as(body(created).toString()).isEqualTo(201);
+        var active = body(created);
+        attempt = UUID.fromString(active.path("id").asText());
+        var questions = active.path("questions");
+        assertThat(questions).hasSize(4);
+        assertThat(questions.toString())
+                .doesNotContain("correctOption", "explanation", "transcript");
+        assertThat(active.path("totalCount").asInt()).isEqualTo(4);
+        assertThat(body(practice.start(learner, start, startKey)).path("id"))
+                .isEqualTo(active.path("id"));
+        start.put("questionCount", 3);
+        assertThat(body(practice.start(learner, start, startKey)).path("code").asText())
+                .isEqualTo("IDEMPOTENCY_CONFLICT");
+
+        snapshot = UUID.fromString(questions.get(0).path("snapshotId").asText());
+        assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                .isEqualTo("ATTEMPT_NOT_SUBMITTED");
+        for (JsonNode question : questions) {
+            UUID questionId = UUID.fromString(question.path("snapshotId").asText());
+            UUID incorrect = UUID.fromString(question.at("/options/1/optionId").asText());
+            var saved = practice.put(learner, attempt, questionId, incorrect, 0, UUID.randomUUID());
+            assertThat(saved.getResponse().getStatus()).as(body(saved).toString()).isEqualTo(200);
+        }
+        submit();
+        org.awaitility.Awaitility.await()
+                .atMost(java.time.Duration.ofSeconds(15))
+                .untilAsserted(
+                        () ->
+                                assertThat(
+                                                db.queryForObject(
+                                                        "SELECT count(*) FROM mistake_processed_attempts WHERE attempt_id=?",
+                                                        Integer.class,
+                                                        attempt))
+                                        .isOne());
+        verifyNoInteractions(provider);
+        assertThat(
+                        db.queryForObject(
+                                "SELECT count(*) FROM ai_requests WHERE attempt_id=?",
+                                Integer.class,
+                                attempt))
+                .isZero();
+        var resultsBefore = body(practice.results(learner, attempt));
+        var learningBefore = vocabularyLearningState();
+        assertThat(
+                        explain(other, UUID.randomUUID(), "EXPLAIN_MISTAKE", snapshot)
+                                .getResponse()
+                                .getStatus())
+                .isEqualTo(404);
+        license(false);
+        assertThat(body(ask(UUID.randomUUID())).path("code").asText())
+                .isEqualTo("AI_CONTENT_NOT_ALLOWED");
+        verifyNoInteractions(provider);
+        license(true);
+
+        var listening =
+                questions.findValues("materials").stream()
+                        .filter(m -> !m.isEmpty())
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(listening.at("/0/mediaUrl").asText()).isNotBlank();
+        var injected =
+                mvc.perform(
+                                post("/api/v1/ai/explain-question")
+                                        .with(user(learner))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", UUID.randomUUID())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                mapper.writeValueAsString(
+                                                        Map.of(
+                                                                "attemptId",
+                                                                attempt,
+                                                                "snapshotId",
+                                                                snapshot,
+                                                                "intent",
+                                                                "EXPLAIN_MISTAKE",
+                                                                "language",
+                                                                "vi",
+                                                                "correctOptionLabel",
+                                                                "SPOOFED_CLIENT_ANSWER"))))
+                        .andReturn();
+        assertThat(injected.getResponse().getStatus()).isEqualTo(400);
+        assertThat(body(injected).path("code").asText()).isEqualTo("VALIDATION_ERROR");
+        verifyNoInteractions(provider);
+
+        for (JsonNode question : questions) {
+            UUID questionId = UUID.fromString(question.path("snapshotId").asText());
+            var response = explain(learner, UUID.randomUUID(), "EXPLAIN_MISTAKE", questionId);
+            JsonNode answer = body(response);
+            assertThat(response.getResponse().getStatus()).as(answer.toString()).isEqualTo(200);
+            assertThat(answer.path("status").asText()).as(answer.toString()).isEqualTo("SUCCEEDED");
+            assertThat(answer.path("relatedDecks")).hasSize(1);
+            assertThat(answer.at("/relatedDecks/0/id").asText()).isEqualTo(deck.toString());
+            if (!question.path("materials").isEmpty()) {
+                assertThat(answer.at("/answer/limitations").toString())
+                        .contains("AI không nghe audio", "không có transcript");
+            }
+            assertThat(feedback(learner, answer.path("id").asText())).isEqualTo(204);
+        }
+        var prompts = org.mockito.ArgumentCaptor.forClass(JsonNode.class);
+        verify(provider, times(4)).generate(prompts.capture(), any(), any());
+        var modes = new HashSet<String>();
+        for (JsonNode prompt : prompts.getAllValues()) {
+            assertThat(prompt.toString())
+                    .doesNotContain(
+                            "SPOOFED_CLIENT_ANSWER",
+                            sense.toString(),
+                            media.toString(),
+                            "mediaUrl",
+                            "objectKey",
+                            ".mp3");
+            assertThat(prompt.at("/trustedContext/correctOptionLabel").asText()).isEqualTo("A");
+            assertThat(prompt.at("/trustedContext/selectedOptionLabel").asText()).isEqualTo("B");
+            modes.add(prompt.at("/trustedContext/practiceMode").asText());
+        }
+        assertThat(modes)
+                .containsExactlyInAnyOrder(
+                        "TRANSLATE_EN_VI", "TRANSLATE_VI_EN", "STANDARD", "LISTEN_AND_CHOOSE");
+        assertThat(body(practice.results(learner, attempt))).isEqualTo(resultsBefore);
+        assertThat(vocabularyLearningState()).isEqualTo(learningBefore);
+    }
+
+    private Map<String, List<String>> vocabularyLearningState() {
+        return Map.of(
+                "reviews",
+                        db.queryForList(
+                                "SELECT to_jsonb(r)::text FROM word_reviews r WHERE user_id=? ORDER BY id",
+                                String.class,
+                                learner.getId()),
+                "srs",
+                        db.queryForList(
+                                "SELECT to_jsonb(p)::text FROM user_word_progress p WHERE user_id=? ORDER BY word_sense_id",
+                                String.class,
+                                learner.getId()),
+                "mistakes",
+                        db.queryForList(
+                                "SELECT to_jsonb(m)::text FROM mistake_records m WHERE user_id=? ORDER BY id",
+                                String.class,
+                                learner.getId()),
+                "snapshots",
+                        db.queryForList(
+                                "SELECT to_jsonb(s)::text FROM attempt_question_snapshots s WHERE attempt_id=? ORDER BY position",
+                                String.class,
+                                attempt));
+    }
+
+    private static Map<String, Object> vocabularySense(UUID id, int index, String meaning) {
+        return Map.of(
+                "id",
+                id,
+                "sense_no",
+                index,
+                "part_of_speech",
+                "VERB",
+                "cefr_level",
+                "B1",
+                "meaning_vi",
+                meaning);
+    }
+
+    private UUID publishVocabularyDeck(String title, UUID word, UUID wordRevision, UUID sense)
+            throws Exception {
+        UUID deck = UUID.randomUUID();
+        publish(
+                deck,
+                "DECK",
+                Map.of(
+                        "title",
+                        title,
+                        "level",
+                        "B1",
+                        "members",
+                        List.of(
+                                Map.of(
+                                        "word_id",
+                                        word,
+                                        "pinned_word_revision_id",
+                                        wordRevision,
+                                        "word_sense_id",
+                                        sense,
+                                        "position",
+                                        1))),
+                publisher);
+        return deck;
+    }
+
+    private void publishVocabularyQuestion(
+            UUID sense, String mode, String prompt, List<String> options, UUID media)
+            throws Exception {
+        var data = new LinkedHashMap<String, Object>();
+        data.put("category", "VOCABULARY");
+        data.put("question_type_code", "SINGLE_CHOICE");
+        data.put("practice_mode", mode);
+        data.put("difficulty", "MEDIUM");
+        data.put("option_order", "FIXED");
+        data.put("prompt", prompt);
+        data.put("explanation", "Recover describes returning to a normal condition.");
+        data.put("word_sense_ids", List.of(sense));
+        UUID correct = UUID.randomUUID();
+        data.put("answer_key", Map.of("correctOptionId", correct));
+        var choices = new ArrayList<Map<String, Object>>();
+        for (int i = 0; i < options.size(); i++) {
+            choices.add(
+                    Map.of(
+                            "id",
+                            i == 0 ? correct : UUID.randomUUID(),
+                            "position",
+                            i + 1,
+                            "body",
+                            options.get(i)));
+        }
+        data.put("options", choices);
+        if (media != null) {
+            data.put(
+                    "materials",
+                    List.of(
+                            Map.of(
+                                    "material_key",
+                                    "audio",
+                                    "material_type",
+                                    "AUDIO",
+                                    "visibility",
+                                    "BEFORE_SUBMIT",
+                                    "position",
+                                    1,
+                                    "body",
+                                    Map.of("duration_seconds", 1),
+                                    "media_asset_id",
+                                    media)));
+        }
+        publish(UUID.randomUUID(), "QUESTION", data, publisher);
+    }
+
+    @Test
     void usesSealedQuestionAfterRepublishWithoutChangingAttemptOrMistakes() throws Exception {
         assertThat(mvc.perform(get("/api/v1/ai/status")).andReturn().getResponse().getStatus())
                 .isEqualTo(401);

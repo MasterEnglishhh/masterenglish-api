@@ -56,7 +56,7 @@ class BusinessErrorContractTests {
     }
 
     @Test
-    void errorCodeNamesAndStatusesAreUnchanged() {
+    void errorCodeNamesAndStatusesMatchContract() {
         assertThat(
                         Arrays.stream(ErrorCode.values())
                                 .map(code -> code.name() + ":" + code.getHttpStatus().value())
@@ -76,6 +76,7 @@ class BusinessErrorContractTests {
                         "RESET_TOKEN_INVALID:400",
                         "SERVICE_UNAVAILABLE:503",
                         "INTERNAL_ERROR:500",
+                        "DECK_NOT_STUDIED:409",
                         "NO_ELIGIBLE_QUESTIONS:409",
                         "INSUFFICIENT_QUESTIONS:409",
                         "AI_DISABLED:503",

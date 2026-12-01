@@ -303,3 +303,8 @@ A	src/test/resources/db/m06/m06_history_scale.sql
 ## Backend remediation R1–R5
 
 Bằng chứng của working tree remediation tính từ baseline `35204d268f24c9095e448a6e284c3ad7744f2f2e` được lưu tại [R5 Backend Verification](remediation/R5-backend-verification.md). Các kết quả bên trên thuộc các đợt kiểm thử trước.
+
+## Đồng bộ Backend M03 vào M07
+
+- Backend `m7` ở `7c651fcd` đã nhận `origin/dev` `b8ff69ca` vào index của bản merge. Ca tích hợp mới kiểm tra Vocabulary Practice ở đủ bốn mode, giới hạn cho câu nghe, gợi ý theo `wordSenseId`, và bảo toàn dữ liệu học tập.
+- Quality gate backend ngày 02/12/2026 đạt trong 33 phút 34 giây. Trong 1.222 ca có 1.214 đạt, 0 lỗi và 8 skip theo cấu hình có sẵn. Xem SHA, Git, kết quả kiểm thử và danh sách tệp tại [R6](remediation/R6-m03-integration-sync.md).

@@ -11,6 +11,7 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.util.UUID;
 
 @PracticeSetQuery.ValidQuery
 public record PracticeSetQuery(
@@ -23,7 +24,8 @@ public record PracticeSetQuery(
                 Integer partNumber,
         @Pattern(regexp = "EASY|MEDIUM|HARD", message = "Difficulty must be EASY, MEDIUM, or HARD.")
                 String difficulty,
-        String q) {
+        String q,
+        UUID deckId) {
 
     @Target(ElementType.TYPE)
     @Retention(RetentionPolicy.RUNTIME)
@@ -50,6 +52,14 @@ public record PracticeSetQuery(
                 context.buildConstraintViolationWithTemplate(
                                 "Part number is only allowed when category is TOEIC.")
                         .addPropertyNode("partNumber")
+                        .addConstraintViolation();
+                valid = false;
+            }
+            if (query.deckId() != null && !"VOCABULARY".equals(query.category())) {
+                context.disableDefaultConstraintViolation();
+                context.buildConstraintViolationWithTemplate(
+                                "Deck is only allowed when category is VOCABULARY.")
+                        .addPropertyNode("deckId")
                         .addConstraintViolation();
                 valid = false;
             }

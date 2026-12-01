@@ -129,10 +129,11 @@ Quy tắc phụ thuộc:
 | GET | `/api/v1/attempts?status=&sourceType=&category=&page=&size=` (khôi phục sau merge `main`) | results | Tham số lọc tùy chọn `status`, `sourceType`, `category`; phân trang `page`, `size` | 200 `PageResponse<AttemptSummaryResponse>` (`score` `%` với GRAMMAR/VOCABULARY, `null` với TOEIC theo ADR-11) | 400 |
 | GET | `/api/v1/grammar/topics/{topicId}/exercises` | practice | — | 200 `{topicId, availableQuestions}` | 404 |
 | GET | `/api/v1/attempts/statistics/topics?category=GRAMMAR&view=allocation` | results | — | 200 danh sách theo chủ điểm, `view` cố định `allocation` | 400 nếu category hoặc view không hợp lệ |
-| POST | `/api/v1/attempts` (bổ sung T0) | results | Ngoài hai nguồn Grammar còn có `{source:{type:"PRACTICE_SET", practiceSetId}, mode?}`. `questionCount` bị cấm với `PRACTICE_SET`. `mode` mặc định `PRACTICE`; `EXAM` → 400 ở MVP. | 201 / 200 replay | Brief T0 §5.1 |
+| POST | `/api/v1/attempts` (bổ sung T0) | results | Ngoài hai nguồn Grammar còn có `{source:{type:"PRACTICE_SET", practiceSetId}, mode?}`. M03.12 cho gửi `questionCount` khi set hỗ trợ chọn số câu. `mode` mặc định `PRACTICE`; `EXAM` → 400 ở MVP. | 201 / 200 replay | Brief T0 §5.1 và hợp đồng M03.12 |
 | PUT | `/api/v1/attempts/{attemptId}/answers/{snapshotId}` (bổ sung T0) | results | Thêm header `Idempotency-Key` (UUID, bắt buộc) | 200 / 200 replay | Brief T0 §5.1 |
-| GET | `/api/v1/practice-sets?category=&partNumber=&page=&size=` (T0) | practice | `partNumber=0` là bộ nhiều Part. Tham số đầy đủ (`category`, `partNumber`, `difficulty`, `q`, `page`, `size`) theo brief T2 §5.1. | 200 `PageResponse<PracticeSetSummary>` | 400, 404 |
+| GET | `/api/v1/practice-sets?category=&partNumber=&page=&size=` (T0) | practice | `partNumber=0` là bộ nhiều Part. Tham số còn lại gồm `difficulty`, `q` và `deckId`. Dùng `category=VOCABULARY&deckId=<uuid>` để tìm bộ luyện gắn với một deck đã công bố và còn hiển thị. Deck không tồn tại hoặc đã ẩn trả trang rỗng. `deckId` với category khác hoặc không có category trả 400. | 200 `PageResponse<PracticeSetSummary>` | 400 |
 | GET | `/api/v1/practice-sets/{practiceSetId}` (T0) | practice | — | 200 `PracticeSetSummary` + `description`, `partBreakdown` | 404 |
+| GET | `/api/v1/practice-sets/{practiceSetId}/availability` (M03.12) | practice | Trạng thái cá nhân và số câu tối đa có thể chọn. | 200 `{status, maxQuestionCount}`, `Cache-Control: no-store` | 401, 403, 404 |
 
 ~~Endpoint cũ trong code (`POST /api/v1/grammar/topics/{topicId}/attempts`, `POST /api/v1/grammar/attempts/mixed`, `GET /api/v1/grammar/statistics/topics`, `PUT /api/v1/attempts/{id}/answers/{position}`) bị **DEPRECATED** từ T0 và được gỡ trong task phát hành API v1.~~ (thay bởi T3 O3) Các endpoint cũ này được **gỡ hẳn** ở T3, không giữ `@Deprecated`. Frontend không gọi chúng. Thay thế: `POST /api/v1/attempts` với `GRAMMAR_TOPIC`/`MIXED_GRAMMAR`, và `GET /api/v1/attempts/statistics/topics?category=GRAMMAR&view=allocation`.
 
@@ -206,6 +207,7 @@ Thay đổi so với bản trước:
 |---|---|---|---|
 | `VALIDATION_ERROR` (có sẵn) | 400 | Body sai định dạng; `questionCount` ngoài 1–100 hoặc thiếu; MIXED với ít hơn 2 hoặc hơn 10 topic; topic trùng; thiếu `Idempotency-Key` | `errors` |
 | `RESOURCE_NOT_FOUND` (có sẵn) | 404 | Chủ điểm không hiển thị; attempt không tồn tại hoặc không thuộc người gọi; snapshot không thuộc attempt | — |
+| `DECK_NOT_STUDIED` (M03.12) | 409 | Learner chưa ôn nghĩa còn hiển thị nào trong deck của bộ luyện bật chọn số câu | — |
 | `NO_ELIGIBLE_QUESTIONS` (mới) | 409 | Chủ điểm hiển thị nhưng không có câu đủ điều kiện (`availableCount = 0`) | `requestedCount`, `availableCount` |
 | `INSUFFICIENT_QUESTIONS` (mới) | 409 | `0 < availableCount < requestedCount` | `requestedCount`, `availableCount` |
 | `IDEMPOTENCY_CONFLICT` (mới) | 409 | Cùng `Idempotency-Key` nhưng khác hash | — |
@@ -229,6 +231,13 @@ Phân biệt rõ:
 - **Xung đột idempotency:** `IDEMPOTENCY_CONFLICT` (409). Cùng key, khác nội dung.
 - **Giới hạn bài đang mở:** `OPEN_ATTEMPT_LIMIT_REACHED` (409). Không phải lỗi dữ liệu. Người dùng cần nộp hoặc chờ bài bỏ dở được xử lý.
 - **Thứ tự kiểm tra start:** mục 5.1. Thứ tự này quyết định mã nào được trả khi nhiều điều kiện cùng sai.
+
+**Chọn số câu từ vựng (M03.12).** Với bộ `DYNAMIC` thuộc `VOCABULARY` gắn `deck_id`, cấu hình công bố có thể bật `selection_config.learnerSelectsQuestionCount=true` và đặt `selection_config.questionCount` từ 1 đến 20. Số công bố vừa là trần, vừa là mặc định nếu request bỏ trống. Các bộ luyện hiện có giữ hợp đồng cũ khi chưa bật cờ.
+
+- Learner phải có ít nhất một nghĩa còn hiển thị trong deck đã được đánh giá trước đó. Cả ba mức SRS đều tính. Tiến độ tính theo nghĩa từ của learner và không phụ thuộc deck đã dùng để ôn nghĩa chung đó.
+- `GET /practice-sets/{id}/availability` trả `READY` và `maxQuestionCount` bằng số nhỏ hơn giữa trần của set và số câu hợp lệ hiện tại. Nếu chưa thể bắt đầu, trạng thái là `DECK_NOT_STUDIED`, `NO_ELIGIBLE_QUESTIONS` hoặc `NOT_SELECTABLE` với `maxQuestionCount=0`.
+- Khi bắt đầu, backend kiểm tra lại quyền và nguồn câu. Dùng `409 DECK_NOT_STUDIED` nếu chưa học, `400 VALIDATION_ERROR` nếu số câu nằm ngoài trần set hoặc set không hỗ trợ chọn số câu. Với ngân hàng thiếu câu, giữ `409 INSUFFICIENT_QUESTIONS` hoặc `NO_ELIGIBLE_QUESTIONS` gồm `requestedCount` và `availableCount`. Chỉ trả 201 khi seal được đúng số câu yêu cầu. Cùng khóa idempotency và số câu sẽ replay đúng attempt; đổi số câu với cùng khóa trả 409.
+- M03.13 yêu cầu đúng bốn lựa chọn cho `TRANSLATE_EN_VI` và `TRANSLATE_VI_EN`. M03.15 yêu cầu có học liệu audio hợp lệ cho `LISTEN_AND_CHOOSE`. Validator dùng chung kiểm tra khi công bố và khi chọn câu. `availableCount` chỉ tính câu qua được các kiểm tra này.
 
 ### 4.4. Ví dụ response thiếu câu
 

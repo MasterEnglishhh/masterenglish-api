@@ -340,4 +340,61 @@ class VocabularyReviewIntegrationTests {
         assertThat(progressRepository.findByIdUserIdAndIdWordSenseId(learner2.getId(), senseId))
                 .isEmpty();
     }
+
+    @Test
+    void filtersReviewHistoryBySenseAndLearnerBeforePagination() throws Exception {
+        UUID first = UUID.fromString("20000000-0000-0000-0000-000000000001");
+        UUID second = UUID.fromString("20000000-0000-0000-0000-000000000002");
+        String firstReview = reviewForHistory(learner1, first);
+        reviewForHistory(learner1, second);
+        reviewForHistory(learner2, first);
+
+        mockMvc.perform(
+                        get("/api/v1/vocabulary/reviews/history")
+                                .param("wordSenseId", first.toString())
+                                .param("size", "1")
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                UserPrincipal.create(learner1))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].wordSenseId").value(first.toString()))
+                .andExpect(jsonPath("$.items[0].reviewId").value(firstReview));
+
+        mockMvc.perform(
+                        get("/api/v1/vocabulary/reviews/history")
+                                .param("size", "1")
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                UserPrincipal.create(learner1))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(2));
+    }
+
+    private String reviewForHistory(User learner, UUID senseId) throws Exception {
+        WordSenseCardDto card = vocabularyQueryService.getCardBySenseId(senseId).orElseThrow();
+        ReviewRequest request =
+                new ReviewRequest(
+                        senseId,
+                        card.wordId(),
+                        card.wordRevisionId(),
+                        null,
+                        null,
+                        "GOOD",
+                        UUID.randomUUID(),
+                        null);
+        var response =
+                mockMvc.perform(
+                                post("/api/v1/vocabulary/reviews")
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(objectMapper.writeValueAsString(request))
+                                        .with(SecurityMockMvcRequestPostProcessors.csrf())
+                                        .with(
+                                                SecurityMockMvcRequestPostProcessors.user(
+                                                        UserPrincipal.create(learner))))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse();
+        return objectMapper.readTree(response.getContentAsString()).path("reviewId").asText();
+    }
 }
