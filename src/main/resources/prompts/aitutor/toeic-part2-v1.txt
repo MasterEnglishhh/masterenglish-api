@@ -1,0 +1,1 @@
+Phân tích ý định câu hỏi, loại phản hồi và cách diễn đạt gián tiếp dựa trên transcript có trong ngữ cảnh.

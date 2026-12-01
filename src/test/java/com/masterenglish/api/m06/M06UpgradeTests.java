@@ -54,7 +54,7 @@ class M06UpgradeTests {
             var answers =
                     jdbc.queryForList(
                             "SELECT attempt_id,snapshot_id,selected_option_id,is_correct FROM attempt_answers ORDER BY attempt_id,question_position");
-            Flyway.configure().dataSource(data).load().migrate();
+            Flyway.configure().dataSource(data).target("32").load().migrate();
             assertThat(jdbc.queryForList("SELECT status FROM mistake_records", String.class))
                     .containsExactlyInAnyOrder("RESOLVED", "RESOLVED");
             assertThat(
@@ -73,6 +73,27 @@ class M06UpgradeTests {
                             jdbc.queryForList(
                                     "SELECT attempt_id,snapshot_id,selected_option_id,is_correct FROM attempt_answers ORDER BY attempt_id,question_position"))
                     .isEqualTo(answers);
+            String projectionRows = "SELECT to_jsonb(m)::text FROM mistake_records m ORDER BY id";
+            var mistakesAtV32 = jdbc.queryForList(projectionRows, String.class);
+            var processedAtV32 =
+                    jdbc.queryForList(
+                            "SELECT * FROM mistake_processed_attempts ORDER BY attempt_id");
+            var upgrade = Flyway.configure().dataSource(data).load();
+            assertThat(upgrade.migrate().migrationsExecuted).isOne();
+            upgrade.validate();
+            assertThat(upgrade.info().current().getVersion().getVersion()).isEqualTo("33");
+            assertThat(jdbc.queryForList(projectionRows, String.class)).isEqualTo(mistakesAtV32);
+            assertThat(
+                            jdbc.queryForList(
+                                    "SELECT * FROM mistake_processed_attempts ORDER BY attempt_id"))
+                    .isEqualTo(processedAtV32);
+            assertThat(jdbc.queryForList("SELECT id,request_hash,score FROM attempts ORDER BY id"))
+                    .isEqualTo(before);
+            assertThat(
+                            jdbc.queryForObject(
+                                    "SELECT enabled FROM feature_flags WHERE key='ai_tutor_chat'",
+                                    Boolean.class))
+                    .isFalse();
         }
     }
 

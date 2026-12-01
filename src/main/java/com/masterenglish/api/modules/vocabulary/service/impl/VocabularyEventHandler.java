@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.vocabulary.service.impl;
 
 import com.masterenglish.api.common.events.VocabularyEvents.ActiveDecksByIdsRequested;
+import com.masterenglish.api.common.events.VocabularyEvents.AiTutorDecksRequested;
 import com.masterenglish.api.common.events.VocabularyEvents.DeckCardsRequested;
 import com.masterenglish.api.common.events.VocabularyEvents.ReviewCardValidationRequested;
 import com.masterenglish.api.common.events.VocabularyEvents.SenseCardRequested;
@@ -47,5 +48,10 @@ class VocabularyEventHandler {
     @EventListener
     void on(ActiveDecksByIdsRequested event) {
         event.reply().complete(vocabulary.findActiveDecksByIds(event.deckIds()));
+    }
+
+    @EventListener
+    void on(AiTutorDecksRequested event) {
+        event.reply().complete(vocabulary.findAiTutorDecks(event.senseIds()));
     }
 }

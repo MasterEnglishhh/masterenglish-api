@@ -1,5 +1,6 @@
 package com.masterenglish.api.common.events;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -60,6 +61,15 @@ public class ResultsEvents {
                 reply -> new PracticeSummaryRequested(userId, weaknessSince, timezone, reply));
     }
 
+    /**
+     * Returns a minimized context from sealed snapshots for one submitted question. The provider
+     * context deliberately contains no learner, attempt, snapshot, revision, or content ids.
+     */
+    public TutorQuestionContext getTutorContext(UUID userId, UUID attemptId, UUID snapshotId) {
+        return events.request(
+                reply -> new TutorContextRequested(userId, attemptId, snapshotId, reply));
+    }
+
     public record OwnedAttemptRequested(UUID userId, UUID attemptId, EventReply<Boolean> reply) {}
 
     public record AttemptSummaryView(
@@ -90,6 +100,22 @@ public class ResultsEvents {
             Instant weaknessSince,
             String timezone,
             EventReply<PracticeSummaryView> reply) {}
+
+    public record TutorQuestionContext(
+            JsonNode providerContext,
+            List<UUID> sourceRevisionIds,
+            List<UUID> topicIds,
+            List<UUID> wordSenseIds) {
+        public TutorQuestionContext {
+            providerContext = providerContext.deepCopy();
+            sourceRevisionIds = List.copyOf(sourceRevisionIds);
+            topicIds = List.copyOf(topicIds);
+            wordSenseIds = List.copyOf(wordSenseIds);
+        }
+    }
+
+    public record TutorContextRequested(
+            UUID userId, UUID attemptId, UUID snapshotId, EventReply<TutorQuestionContext> reply) {}
 
     /**
      * Published once, when an attempt moves from IN_PROGRESS to SUBMITTED. Consumers must be

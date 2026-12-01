@@ -5,6 +5,8 @@ Các quy tắc dưới đây cụ thể hóa D01–D29/B01–B37, không thêm t
 
 **Runtime M06 (30/11/2026):** Flyway V31/V32 mở rộng `mistake_records`, thêm `attempt_source_mistakes`, backfill lifecycle từ snapshot đã nộp và seed guard. Hợp đồng runtime mới tại [spec M06](../m06/00-spec.md), [API](../m06/01-api-contract.md) và [bằng chứng](../m06/02-acceptance-evidence.md). Các phần SQL thiết kế bên dưới vẫn là tài liệu reference, không thay cho migration thực thi.
 
+**Runtime M07 (V33):** Migration AI Tutor cấp quyền xử lý học liệu qua nguồn, tạo sổ yêu cầu, chính sách hạn mức và feedback sau V31/V32 của M06. Khóa ngoại giữ ranh giới chủ sở hữu và snapshot đã lưu. Xem [hợp đồng M07](../m07/CONTRACT.md) và [hướng dẫn nâng cấp](../m07/DEPLOYMENT.md).
+
 ## 1. Phân chia trách nhiệm
 
 SQL tham chiếu có FK/unique/CHECK, một số deferred constraint/trigger và hàm giao
@@ -384,3 +386,7 @@ Không mặc nhiên bật CASCADE trên user/content để giảm công việc c
 [Báo cáo kiểm thử](SCHEMA_VALIDATION.md) ghi đúng những ca đã chạy; API/FE,
 throttle, JSON validator, file scanning, SRS, worker, migration dữ liệu thực và
 restore là các kiểm thử của bước triển khai tiếp theo.
+
+## Runtime M07 remediation
+
+V33 giữ nguyên checksum, grant mặc định false và sử dụng audit hiện có. Ledger V33 tiếp tục dùng khóa duy nhất `(user_id,idempotency_key)` cùng FK tới attempt và snapshot. Preflight xác định không tạo hàng trong `ai_requests`. Usage trả về hợp lệ được ghi đầy đủ khi lớn hơn reservation, kể cả output rớt kiểm tra.

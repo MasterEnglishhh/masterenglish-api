@@ -29,6 +29,13 @@ public enum ErrorCode {
             HttpStatus.CONFLICT,
             DetailKey.count("requestedCount"),
             DetailKey.count("availableCount")),
+    AI_DISABLED(HttpStatus.SERVICE_UNAVAILABLE),
+    AI_QUOTA_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS),
+    AI_CONTEXT_UNAVAILABLE(HttpStatus.CONFLICT),
+    AI_CONTENT_NOT_ALLOWED(HttpStatus.FORBIDDEN),
+    AI_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE),
+    AI_PROVIDER_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT),
+    AI_INVALID_OUTPUT(HttpStatus.BAD_GATEWAY),
     IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT),
     OPEN_ATTEMPT_LIMIT_REACHED(
             HttpStatus.CONFLICT,

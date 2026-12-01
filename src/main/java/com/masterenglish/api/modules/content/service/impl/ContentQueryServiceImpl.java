@@ -10,6 +10,7 @@ import com.masterenglish.api.modules.content.service.ContentQueryService;
 import java.net.URI;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -53,6 +54,28 @@ public class ContentQueryServiceImpl implements ContentQueryService {
     public Optional<String> snapshot(UUID itemId, UUID revisionId, String type, boolean lock) {
         log.debug("Reading content snapshot {} with locking={}", revisionId, lock);
         return revisionRepository.snapshot(itemId, revisionId, type, lock);
+    }
+
+    @Override
+    @Transactional
+    public boolean isTutorProcessingAllowed(List<UUID> revisionIds, boolean lock) {
+        if (revisionIds == null || revisionIds.isEmpty()) {
+            return false;
+        }
+        UUID[] uniqueIds =
+                revisionIds.stream()
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .toArray(UUID[]::new);
+        if (uniqueIds.length != revisionIds.size()) {
+            return false;
+        }
+        if (lock) {
+            revisionRepository.lockTutorItems(uniqueIds);
+            revisionRepository.lockTutorMedia(uniqueIds);
+            revisionRepository.lockTutorSources(uniqueIds);
+        }
+        return revisionRepository.areAllTutorProcessingAllowed(uniqueIds);
     }
 
     @Override

@@ -167,18 +167,26 @@ class AdminServiceUnitTests {
         when(r2ProviderMock.getIfAvailable())
                 .thenReturn(new R2Properties(false, null, null, "test-bucket", null, null));
         AdminSystemService systemService =
-                new AdminSystemServiceImpl(flagRepoMock, contentAdminMock, r2ProviderMock);
+                new AdminSystemServiceImpl(
+                        flagRepoMock,
+                        contentAdminMock,
+                        r2ProviderMock,
+                        mock(com.masterenglish.api.common.events.AiTutorEvents.class));
 
         UUID actorId = UUID.randomUUID();
         FeatureFlag flag =
-                new FeatureFlag("ai_tutor_chat", "AI Tutor", "AI chat", true, "AI", actorId);
-        when(flagRepoMock.findById("ai_tutor_chat")).thenReturn(Optional.of(flag));
+                new FeatureFlag(
+                        "srs_spaced_repetition", "AI Tutor", "AI chat", true, "AI", actorId);
+        when(flagRepoMock.findById("srs_spaced_repetition")).thenReturn(Optional.of(flag));
         when(flagRepoMock.save(any())).thenReturn(flag);
         when(contentAdminMock.getStorageReadyBytes()).thenReturn(10737418240L); // 10 GB
         when(contentAdminMock.getStorageReadyCount()).thenReturn(500L);
 
         // Update feature flag (known key -> 409 CONFLICT, no mutation, no audit)
-        assertThatThrownBy(() -> systemService.updateFeatureFlag("ai_tutor_chat", false, actorId))
+        assertThatThrownBy(
+                        () ->
+                                systemService.updateFeatureFlag(
+                                        "srs_spaced_repetition", false, actorId))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(
                         e -> {

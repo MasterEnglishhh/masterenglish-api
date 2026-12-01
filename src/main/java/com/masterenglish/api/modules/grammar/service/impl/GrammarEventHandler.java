@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.grammar.service.impl;
 
+import com.masterenglish.api.common.events.GrammarEvents.AiTutorLessonsRequested;
 import com.masterenglish.api.common.events.GrammarEvents.PublishedLessonRequested;
 import com.masterenglish.api.common.events.GrammarEvents.TopicVisibilityRequested;
 import com.masterenglish.api.common.events.GrammarEvents.VisibleCatalogRequested;
@@ -41,5 +42,10 @@ class GrammarEventHandler {
     @EventListener
     void on(VisibleCatalogRequested event) {
         event.reply().complete(grammar.visibleCatalog());
+    }
+
+    @EventListener
+    void on(AiTutorLessonsRequested event) {
+        event.reply().complete(grammar.findAiTutorLessons(event.topicIds()));
     }
 }

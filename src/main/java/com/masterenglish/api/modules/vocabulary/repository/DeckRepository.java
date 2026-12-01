@@ -49,4 +49,22 @@ public interface DeckRepository extends JpaRepository<Deck, UUID> {
                     + "JOIN CatalogVisibleItem i ON i.id = d.id "
                     + "WHERE d.id IN :ids")
     List<Deck> findAllActiveByIds(@Param("ids") Collection<UUID> ids);
+
+    @Query(
+            value =
+                    """
+                    SELECT d.*
+                    FROM decks d
+                    WHERE EXISTS (
+                        SELECT 1
+                        FROM catalog_visible_deck_senses membership
+                        JOIN catalog_visible_senses sense
+                          ON sense.word_sense_id = membership.word_sense_id
+                        WHERE membership.deck_id = d.id AND sense.word_sense_id IN :senseIds
+                    )
+                    ORDER BY d.title, d.id
+                    LIMIT 10
+                    """,
+            nativeQuery = true)
+    List<Deck> findActiveByWordSenseIds(@Param("senseIds") Collection<UUID> senseIds);
 }

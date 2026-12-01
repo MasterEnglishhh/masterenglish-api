@@ -6,6 +6,7 @@ import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.api.WordSenseCardDto;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.AiTutorEvents.Resource;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.VocabularyEvents.DeckSummaryView;
 import com.masterenglish.api.modules.vocabulary.dto.response.DeckDetailDto;
@@ -316,6 +317,19 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
         }
         return deckRepository.findAllActiveByIds(deckIds).stream()
                 .map(d -> new DeckSummaryView(d.getId(), d.getTitle(), d.getLevel()))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Resource> findAiTutorDecks(List<UUID> senseIds) {
+        if (senseIds == null || senseIds.isEmpty()) {
+            return List.of();
+        }
+        return deckRepository
+                .findActiveByWordSenseIds(senseIds.stream().distinct().toList())
+                .stream()
+                .map(deck -> new Resource(deck.getId(), deck.getTitle()))
                 .toList();
     }
 

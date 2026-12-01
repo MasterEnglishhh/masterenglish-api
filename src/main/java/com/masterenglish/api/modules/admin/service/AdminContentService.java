@@ -73,4 +73,6 @@ public interface AdminContentService {
     ContentSourceDto createSource(CreateContentSourceRequest request, UUID actorId);
 
     ContentSourceDto updateSource(UUID sourceId, UpdateContentSourceRequest request, UUID actorId);
+
+    void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId);
 }
