@@ -16,8 +16,8 @@ import lombok.NoArgsConstructor;
 /**
  * One delivery per notification and channel. The OTP ciphertext columns of the approved baseline
  * stay unmapped until security mail moves to this outbox. recipientAddress is read only by the
- * delivery worker and must never be logged. Claims hold a fixed-duration {@code leaseUntil} without
- * heartbeat renewal; once expired, another worker may reclaim the delivery.
+ * delivery worker and must never be logged. The lease is refreshed once when dispatch starts. An
+ * expired lease allows another worker to reclaim the delivery.
  */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -115,7 +115,8 @@ public class NotificationDelivery {
         this.updatedAt = now;
     }
 
-    public void startDispatch(Instant now) {
+    public void startDispatch(Instant leaseUntil, Instant now) {
+        this.leaseUntil = Objects.requireNonNull(leaseUntil);
         this.dispatchStarted = true;
         this.attemptCount++;
         this.updatedAt = now;

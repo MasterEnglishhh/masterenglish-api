@@ -102,7 +102,7 @@ class AdminNotificationControllerIntegrationTests {
         var emailDelivery =
                 NotificationDelivery.emailPending(n1.getId(), "secret-learner@example.test", BASE);
         emailDelivery.claim(UUID.randomUUID(), BASE.plusSeconds(60), BASE);
-        emailDelivery.startDispatch(BASE);
+        emailDelivery.startDispatch(BASE.plusSeconds(60), BASE);
         emailDelivery.markFailed("MAIL_SEND_FAILED", BASE.plusSeconds(10));
         deliveries.saveAndFlush(emailDelivery);
         deliveries.saveAndFlush(NotificationDelivery.inAppDelivered(n1.getId(), BASE));

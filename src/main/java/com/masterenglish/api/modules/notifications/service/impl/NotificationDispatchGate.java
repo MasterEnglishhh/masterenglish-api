@@ -5,11 +5,15 @@ import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.time.TimeZones;
 import com.masterenglish.api.modules.notifications.entity.Notification;
 import com.masterenglish.api.modules.notifications.entity.NotificationDelivery;
+import com.masterenglish.api.modules.notifications.entity.NotificationPreference;
 import com.masterenglish.api.modules.notifications.entity.NotificationType;
 import com.masterenglish.api.modules.notifications.repository.NotificationPreferenceRepository;
 import com.masterenglish.api.modules.notifications.repository.ReminderRuleRepository;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -23,15 +27,23 @@ class NotificationDispatchGate {
     private final IdentityEvents identity;
     private final ContentEvents content;
     private final NotificationQuotaService quota;
+    private final Clock clock;
 
-    boolean authorize(Notification notice, NotificationDelivery delivery, Instant now) {
+    enum Decision {
+        AUTHORIZED,
+        DENIED,
+        RECLAIM_AFTER_EXPIRY
+    }
+
+    Decision authorize(Notification notice, NotificationDelivery delivery) {
         var type = notice.getType();
-        if (type == NotificationType.SYSTEM || type == NotificationType.SECURITY) return true;
+        if (type == NotificationType.SYSTEM || type == NotificationType.SECURITY)
+            return Decision.AUTHORIZED;
         var preference = preferences.findForUpdate(notice.getUserId()).orElse(null);
         if (preference == null || !preference.isEmailEnabled())
-            return fail(delivery, "EMAIL_OPTED_OUT", now);
+            return deny(delivery, "EMAIL_OPTED_OUT");
         if (type == NotificationType.CONTENT_NEW && !preference.isContentNotificationsEnabled()) {
-            return fail(delivery, "CONTENT_OPTED_OUT", now);
+            return deny(delivery, "CONTENT_OPTED_OUT");
         }
         identity.verifyAndLockUser(notice.getUserId());
         String current =
@@ -39,23 +51,48 @@ class NotificationDispatchGate {
                                 ? identity.findActiveLearnerEmails(Set.of(notice.getUserId()))
                                 : identity.findActiveEmails(Set.of(notice.getUserId())))
                         .get(notice.getUserId());
-        if (current == null) return fail(delivery, "USER_INACTIVE", now);
+        if (current == null) return deny(delivery, "USER_INACTIVE");
         if (!current.equalsIgnoreCase(delivery.getRecipientAddress())) {
-            return fail(delivery, "RECIPIENT_CHANGED", now);
+            return deny(delivery, "RECIPIENT_CHANGED");
         }
         if (type == NotificationType.CONTENT_NEW) {
-            if (!contentPublished(notice)) return fail(delivery, "CONTENT_UNAVAILABLE", now);
+            if (!contentPublished(notice)) return deny(delivery, "CONTENT_UNAVAILABLE");
         } else if (notice.getReminderRuleId() == null
                 || !rules.findForDispatch(notice.getReminderRuleId())
                         .map(rule -> rule.isEnabled())
                         .orElse(false)) {
-            return fail(delivery, "RULE_DISABLED", now);
+            return deny(delivery, "RULE_DISABLED");
         }
         var zone = TimeZones.resolveCanonicalZone(preference.getTimezone()).orElse(null);
-        if (zone == null) return fail(delivery, "INVALID_TIMEZONE", now);
+        if (zone == null) return deny(delivery, "INVALID_TIMEZONE");
+
+        Instant checkedAt = clock.instant();
+        if (!withinSendWindow(notice, delivery, preference, zone, checkedAt))
+            return Decision.DENIED;
+        boolean reserved = quota.reserveEmail(notice.getUserId());
+
+        Instant reservedAt = clock.instant();
+        // A quota lock can span a UTC day boundary or the start of quiet hours.
+        if (!checkedAt
+                .truncatedTo(ChronoUnit.DAYS)
+                .equals(reservedAt.truncatedTo(ChronoUnit.DAYS))) {
+            return Decision.RECLAIM_AFTER_EXPIRY;
+        }
+        if (!withinSendWindow(notice, delivery, preference, zone, reservedAt)) {
+            return reserved ? Decision.RECLAIM_AFTER_EXPIRY : Decision.DENIED;
+        }
+        return reserved ? Decision.AUTHORIZED : deny(delivery, "EMAIL_QUOTA_EXCEEDED");
+    }
+
+    private boolean withinSendWindow(
+            Notification notice,
+            NotificationDelivery delivery,
+            NotificationPreference preference,
+            ZoneId zone,
+            Instant now) {
         var local = now.atZone(zone);
         Instant expiry =
-                type == NotificationType.CONTENT_NEW
+                notice.getType() == NotificationType.CONTENT_NEW
                         ? notice.getCreatedAt().plus(Duration.ofHours(24))
                         : notice.getCreatedAt()
                                 .atZone(zone)
@@ -63,18 +100,23 @@ class NotificationDispatchGate {
                                 .plusDays(1)
                                 .atStartOfDay(zone)
                                 .toInstant();
-        if (!now.isBefore(expiry)) return fail(delivery, "STALE_NOTIFICATION", now);
+        if (!now.isBefore(expiry)) {
+            delivery.markFailed("STALE_NOTIFICATION", now);
+            return false;
+        }
         if (ReminderPlannerImpl.inQuietHours(
                 local.toLocalTime(),
                 preference.getQuietHoursStart(),
                 preference.getQuietHoursEnd())) {
             Instant next = now.plus(Duration.ofMinutes(15));
-            if (!next.isBefore(expiry)) return fail(delivery, "QUIET_HOURS_EXPIRED", now);
-            delivery.scheduleRetry("QUIET_HOURS", next, now);
+            if (next.isBefore(expiry)) {
+                delivery.scheduleRetry("QUIET_HOURS", next, now);
+            } else {
+                delivery.markFailed("QUIET_HOURS_EXPIRED", now);
+            }
             return false;
         }
-        return quota.reserveEmail(notice.getUserId())
-                || fail(delivery, "EMAIL_QUOTA_EXCEEDED", now);
+        return true;
     }
 
     private boolean contentPublished(Notification notice) {
@@ -89,8 +131,8 @@ class NotificationDispatchGate {
         }
     }
 
-    private boolean fail(NotificationDelivery delivery, String code, Instant now) {
-        delivery.markFailed(code, now);
-        return false;
+    private Decision deny(NotificationDelivery delivery, String code) {
+        delivery.markFailed(code, clock.instant());
+        return Decision.DENIED;
     }
 }

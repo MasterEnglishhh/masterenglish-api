@@ -7,6 +7,7 @@ import com.masterenglish.api.modules.notifications.entity.NotificationDelivery;
 import com.masterenglish.api.modules.notifications.entity.NotificationType;
 import com.masterenglish.api.modules.notifications.repository.NotificationDeliveryRepository;
 import com.masterenglish.api.modules.notifications.repository.NotificationRepository;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -17,6 +18,7 @@ import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 /**
  * Short transactions around the email outbox. A claim commits before the email is sent, and a
@@ -33,16 +35,19 @@ class DeliveryClaimStore {
     private final NotificationRepository notifications;
     private final NotificationProperties properties;
     private final NotificationDispatchGate dispatchGate;
+    private final Clock clock;
 
     DeliveryClaimStore(
             NotificationDeliveryRepository deliveries,
             NotificationRepository notifications,
             NotificationProperties properties,
-            NotificationDispatchGate dispatchGate) {
+            NotificationDispatchGate dispatchGate,
+            Clock clock) {
         this.deliveries = deliveries;
         this.notifications = notifications;
         this.properties = properties;
         this.dispatchGate = dispatchGate;
+        this.clock = clock;
     }
 
     /**
@@ -96,14 +101,23 @@ class DeliveryClaimStore {
     }
 
     @Transactional
-    public boolean authorizeDispatch(UUID deliveryId, UUID token, Instant now) {
+    public boolean authorizeDispatch(UUID deliveryId, UUID token) {
         var delivery = held(deliveryId, token).orElse(null);
-        if (delivery == null
-                || !now.isBefore(delivery.getLeaseUntil())
-                || delivery.isDispatchStarted()) return false;
+        if (delivery == null || delivery.isDispatchStarted()) return false;
+        Instant claimExpiry = delivery.getLeaseUntil();
+        if (!clock.instant().isBefore(claimExpiry)) return false;
+
         var notice = notifications.findById(delivery.getNotificationId()).orElseThrow();
-        if (!dispatchGate.authorize(notice, delivery, now)) return false;
-        delivery.startDispatch(now);
+        var decision = dispatchGate.authorize(notice, delivery);
+        Instant dispatchAt = clock.instant();
+        if (!dispatchAt.isBefore(claimExpiry)
+                || decision == NotificationDispatchGate.Decision.RECLAIM_AFTER_EXPIRY) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return false;
+        }
+        if (decision == NotificationDispatchGate.Decision.DENIED) return false;
+
+        delivery.startDispatch(dispatchAt.plus(properties.lease()), dispatchAt);
         return true;
     }
 

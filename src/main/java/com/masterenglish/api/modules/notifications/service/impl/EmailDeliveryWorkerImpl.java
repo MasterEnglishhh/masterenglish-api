@@ -18,10 +18,10 @@ import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Service;
 
 /**
- * Claims one delivery at a time so each email gets a fresh lease, and sends it outside any database
- * transaction. Provides at-least-once delivery semantics (if SMTP succeeds but persisting SENT
- * fails or the lease expires mid-send, another worker may reclaim and re-send). A failed email
- * never touches the in-app notification.
+ * Renews each lease when authorizing dispatch and sends outside the database transaction. Provides
+ * at-least-once delivery semantics (if SMTP succeeds but persisting SENT fails or the lease expires
+ * mid-send, another worker may reclaim and re-send). A failed email never touches the in-app
+ * notification.
  */
 @Slf4j
 @Service
@@ -89,8 +89,7 @@ public class EmailDeliveryWorkerImpl implements EmailDeliveryWorker {
             safeRecordPermanentFailure(delivery.deliveryId(), delivery.claimToken(), USER_INACTIVE);
             return;
         }
-        if (!store.authorizeDispatch(delivery.deliveryId(), delivery.claimToken(), clock.instant()))
-            return;
+        if (!store.authorizeDispatch(delivery.deliveryId(), delivery.claimToken())) return;
         String providerId;
         try {
             providerId =
