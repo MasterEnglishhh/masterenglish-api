@@ -45,6 +45,7 @@ class EmailDeliveryWorkerImplTests {
 
     @BeforeEach
     void setUp() {
+        when(store.authorizeDispatch(any(), any(), any())).thenReturn(true);
         var props =
                 new NotificationProperties(
                         "Asia/Ho_Chi_Minh",

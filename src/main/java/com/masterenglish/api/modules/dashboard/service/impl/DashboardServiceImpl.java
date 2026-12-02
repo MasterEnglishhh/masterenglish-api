@@ -10,7 +10,9 @@ import com.masterenglish.api.common.events.LearningEvents.DueDeckCountView;
 import com.masterenglish.api.common.events.LearningEvents.LessonProgressSummaryView;
 import com.masterenglish.api.common.events.LearningEvents.VocabularyProgressView;
 import com.masterenglish.api.common.events.NotificationEvents;
+import com.masterenglish.api.common.events.PracticeEvents;
 import com.masterenglish.api.common.events.ResultsEvents;
+import com.masterenglish.api.common.events.ResultsEvents.DashboardCountView;
 import com.masterenglish.api.common.events.ResultsEvents.PracticeSummaryView;
 import com.masterenglish.api.common.events.ResultsEvents.TopicAccuracyView;
 import com.masterenglish.api.common.events.VocabularyEvents;
@@ -18,7 +20,9 @@ import com.masterenglish.api.common.events.VocabularyEvents.DeckSummaryView;
 import com.masterenglish.api.common.time.TimeZones;
 import com.masterenglish.api.config.DashboardProperties;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse;
+import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.CategoryPracticeSummary;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.DueDeckItem;
+import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.GoalProgress;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.GrammarLessonProgressSummary;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.GrammarPracticeProgressSummary;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.GrammarWeaknessScopeSummary;
@@ -26,6 +30,7 @@ import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.Le
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.NotificationSummary;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.OverviewSummary;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.PracticeStatisticsSummary;
+import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.PracticeTrend;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.RecentAttemptItem;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.RecommendationItem;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.StudyGoalSummary;
@@ -37,6 +42,7 @@ import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.To
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.ToeicTargetSummary;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.ToeicWeaknessScopeSummary;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.VocabularyProgressSummary;
+import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.WeakPartItem;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.WeakTopicItem;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.WeaknessAnalysisSummary;
 import com.masterenglish.api.modules.dashboard.service.DashboardService;
@@ -77,6 +83,7 @@ public class DashboardServiceImpl implements DashboardService {
     private final VocabularyEvents vocabulary;
     private final GrammarEvents grammar;
     private final ResultsEvents results;
+    private final PracticeEvents practice;
     private final NotificationEvents notifications;
     private final DashboardProperties properties;
     private final Clock clock;
@@ -87,6 +94,7 @@ public class DashboardServiceImpl implements DashboardService {
             VocabularyEvents vocabulary,
             GrammarEvents grammar,
             ResultsEvents results,
+            PracticeEvents practice,
             NotificationEvents notifications,
             DashboardProperties properties,
             Clock clock) {
@@ -95,6 +103,7 @@ public class DashboardServiceImpl implements DashboardService {
         this.vocabulary = Objects.requireNonNull(vocabulary);
         this.grammar = Objects.requireNonNull(grammar);
         this.results = Objects.requireNonNull(results);
+        this.practice = Objects.requireNonNull(practice);
         this.notifications = Objects.requireNonNull(notifications);
         this.properties = Objects.requireNonNull(properties);
         this.clock = Objects.requireNonNull(clock);
@@ -133,8 +142,25 @@ public class DashboardServiceImpl implements DashboardService {
         int streakDays = calculateStreak(activityDays, todayLocal);
 
         List<DueDeckItem> dueDecks = resolveDueDecks(rawDueDecks);
+        Map<String, DashboardCountView> counts =
+                practiceSummary.dashboardCounts().stream()
+                        .collect(Collectors.toMap(DashboardCountView::scope, Function.identity()));
         WeaknessAnalysisSummary weaknessAnalysis =
-                buildWeaknessAnalysis(practiceSummary.topicStatsSince(), visibleTopics);
+                buildWeaknessAnalysis(practiceSummary.topicStatsSince(), visibleTopics, counts);
+        var weakPartNumbers =
+                java.util.stream.Stream.concat(
+                                weaknessAnalysis.toeicListening().weakToeicParts().stream(),
+                                weaknessAnalysis.toeicReading().weakToeicParts().stream())
+                        .sorted(
+                                Comparator.comparingInt(WeakPartItem::accuracyPercent)
+                                        .thenComparing(
+                                                Comparator.comparingLong(
+                                                                WeakPartItem::questionCount)
+                                                        .reversed())
+                                        .thenComparingInt(WeakPartItem::partNumber))
+                        .map(WeakPartItem::partNumber)
+                        .toList();
+        var practiceTargets = safePracticeTargets(userId, weakPartNumbers);
         List<RecommendationItem> recommendations =
                 DashboardRecommendationBuilder.build(
                         vocab,
@@ -142,16 +168,25 @@ public class DashboardServiceImpl implements DashboardService {
                         weaknessAnalysis.weakTopics(),
                         visibleLessons,
                         lessonProgress,
-                        properties.recommendations().grammarDeepLinksEnabled());
+                        properties.recommendations().grammarDeepLinksEnabled(),
+                        practiceTargets,
+                        safeMistakeRetry(userId));
 
         Integer plannedDailyMinutes = goal.map(LearningGoalView::dailyMinutes).orElse(null);
         long todayStudySeconds = learning.getDailyStudySeconds(userId, todayLocal);
         int todayActualMinutes = (int) Math.floorDiv(todayStudySeconds, 60L);
+        PracticeStatisticsSummary practiceStatistics =
+                buildPracticeStatistics(
+                        lessonProgress, visibleLessons.size(), practiceSummary, counts);
         StudyPlanSummary studyPlan =
                 buildStudyPlan(
-                        goal, plannedDailyMinutes, todayActualMinutes, streakDays, activeToday);
-        PracticeStatisticsSummary practiceStatistics =
-                buildPracticeStatistics(lessonProgress, visibleLessons.size(), practiceSummary);
+                        goal,
+                        plannedDailyMinutes,
+                        todayActualMinutes,
+                        streakDays,
+                        activeToday,
+                        goalProgress(
+                                goal, todayLocal, activityDays.size(), practiceStatistics, counts));
 
         return new DashboardResponse(
                 new OverviewSummary(
@@ -205,6 +240,28 @@ public class DashboardServiceImpl implements DashboardService {
                         });
     }
 
+    private PracticeEvents.DashboardPracticeTargets safePracticeTargets(
+            UUID userId, List<Integer> parts) {
+        try {
+            return practice.dashboardPracticeTargets(userId, parts);
+        } catch (RuntimeException exception) {
+            log.warn(
+                    "Practice recommendations unavailable: {}",
+                    exception.getClass().getSimpleName());
+            return new PracticeEvents.DashboardPracticeTargets(null, false);
+        }
+    }
+
+    private boolean safeMistakeRetry(UUID userId) {
+        try {
+            return learning.hasDashboardMistakeRetry(userId);
+        } catch (RuntimeException exception) {
+            log.warn(
+                    "Mistake recommendation unavailable: {}", exception.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     private NotificationSummary safeNotificationSummary(UUID userId) {
         try {
             return new NotificationSummary(notifications.countUnreadInFeed(userId), true, "READY");
@@ -221,7 +278,8 @@ public class DashboardServiceImpl implements DashboardService {
             Integer plannedDailyMinutes,
             int todayActualMinutes,
             int streakDays,
-            boolean activeToday) {
+            boolean activeToday,
+            GoalProgress goalProgress) {
         StudyGoalSummary studyGoal =
                 new StudyGoalSummary(
                         goal.isPresent(),
@@ -254,13 +312,15 @@ public class DashboardServiceImpl implements DashboardService {
                         dailyGoalCompleted,
                         streakDays,
                         activeToday);
-        return new StudyPlanSummary(studyGoal, toeicTarget, studySchedule, studySession);
+        return new StudyPlanSummary(
+                studyGoal, toeicTarget, studySchedule, studySession, goalProgress);
     }
 
     private static PracticeStatisticsSummary buildPracticeStatistics(
             LessonProgressSummaryView lessonProgress,
             int totalVisibleLessons,
-            PracticeSummaryView practiceSummary) {
+            PracticeSummaryView practiceSummary,
+            Map<String, DashboardCountView> counts) {
         String lessonStatus =
                 (lessonProgress.completedCount() == 0 && lessonProgress.inProgressCount() == 0)
                         ? "NO_DATA"
@@ -280,7 +340,11 @@ public class DashboardServiceImpl implements DashboardService {
                                                 a.totalCount(),
                                                 a.correctCount(),
                                                 a.score(),
-                                                a.submittedAt()))
+                                                a.submittedAt(),
+                                                a.category(),
+                                                a.partNumbers(),
+                                                a.accuracyPercent(),
+                                                a.effectiveFinishedAt()))
                         .toList();
         return new PracticeStatisticsSummary(
                 lessonProgress.completedCount(),
@@ -289,7 +353,7 @@ public class DashboardServiceImpl implements DashboardService {
                 practiceSummary.submittedAttemptCount(),
                 practiceSummary.inProgressAttemptCount(),
                 practiceSummary.averageScorePercent(),
-                false,
+                true,
                 new GrammarLessonProgressSummary(
                         true,
                         lessonStatus,
@@ -302,15 +366,135 @@ public class DashboardServiceImpl implements DashboardService {
                         practiceSummary.submittedAttemptCount(),
                         practiceSummary.inProgressAttemptCount(),
                         practiceSummary.averageScorePercent()),
-                new ToeicSkillProgressSummary(
-                        false,
-                        STATUS_UNAVAILABLE_PENDING_MIGRATION,
-                        TOEIC_LISTENING_PARTS,
-                        0,
-                        null),
-                new ToeicSkillProgressSummary(
-                        false, STATUS_UNAVAILABLE_PENDING_MIGRATION, TOEIC_READING_PARTS, 0, null),
-                recentItems);
+                skill(counts, "LISTENING", TOEIC_LISTENING_PARTS),
+                skill(counts, "READING", TOEIC_READING_PARTS),
+                recentItems.stream().limit(5).toList(),
+                List.of("VOCABULARY", "GRAMMAR", "TOEIC").stream()
+                        .map(
+                                category -> {
+                                    var count = count(counts, category);
+                                    return new CategoryPracticeSummary(
+                                            category,
+                                            count.attemptCount(),
+                                            count.inProgressCount(),
+                                            count.questionCount(),
+                                            count.correctCount(),
+                                            count.wrongCount(),
+                                            count.unansweredCount(),
+                                            count.accuracyPercent(),
+                                            count.questionCount(),
+                                            count.questionCount() > 0 || count.inProgressCount() > 0
+                                                    ? "READY"
+                                                    : "NO_DATA",
+                                            recentItems.stream()
+                                                    .filter(a -> category.equals(a.category()))
+                                                    .toList());
+                                })
+                        .toList());
+    }
+
+    private static GoalProgress goalProgress(
+            Optional<LearningGoalView> goal,
+            LocalDate today,
+            long activityDays,
+            PracticeStatisticsSummary practice,
+            Map<String, DashboardCountView> counts) {
+        var current = count(counts, "CURRENT_PERIOD");
+        var previous = count(counts, "PREVIOUS_PERIOD");
+        Integer cur = current.accuracyPercent(), prev = previous.accuracyPercent();
+        Long days =
+                goal.map(LearningGoalView::targetDate)
+                        .map(
+                                date ->
+                                        Math.max(
+                                                0,
+                                                java.time.temporal.ChronoUnit.DAYS.between(
+                                                        today, date)))
+                        .orElse(null);
+        return new GoalProgress(
+                activityDays,
+                days,
+                practice.categories().stream()
+                        .mapToLong(CategoryPracticeSummary::submittedAttempts)
+                        .sum(),
+                practice.toeicListening().accuracyPercent(),
+                practice.toeicReading().accuracyPercent(),
+                new PracticeTrend(
+                        WEAKNESS_PERIOD_DAYS,
+                        current.questionCount(),
+                        previous.questionCount(),
+                        cur,
+                        prev,
+                        cur == null || prev == null ? null : cur - prev));
+    }
+
+    private static DashboardCountView count(Map<String, DashboardCountView> counts, String scope) {
+        return counts.getOrDefault(scope, new DashboardCountView(scope, 0, 0, 0, 0, 0, 0, null));
+    }
+
+    private static ToeicSkillProgressSummary skill(
+            Map<String, DashboardCountView> counts, String scope, List<Integer> parts) {
+        var count = count(counts, scope);
+        long size = count.questionCount();
+        String status =
+                size == 0 ? "NO_DATA" : size < WEAKNESS_MIN_SAMPLE ? "INSUFFICIENT_DATA" : "READY";
+        return new ToeicSkillProgressSummary(
+                true,
+                status,
+                parts,
+                count.attemptCount(),
+                count.accuracyPercent(),
+                size,
+                count.correctCount(),
+                count.wrongCount(),
+                count.unansweredCount(),
+                count.accuracyPercent(),
+                size,
+                size > 0 && size < WEAKNESS_MIN_SAMPLE);
+    }
+
+    private static ToeicWeaknessScopeSummary weakParts(
+            Map<String, DashboardCountView> counts, List<Integer> parts) {
+        var evaluated = parts.stream().map(part -> count(counts, "PART_" + part)).toList();
+        var weak =
+                parts.stream()
+                        .filter(
+                                part -> {
+                                    var stat = count(counts, "PART_" + part);
+                                    return stat.questionCount() >= WEAKNESS_MIN_SAMPLE
+                                            && stat.correctCount() * 100
+                                                    < stat.questionCount()
+                                                            * WEAKNESS_THRESHOLD_PERCENT;
+                                })
+                        .map(
+                                part -> {
+                                    var stat = count(counts, "PART_" + part);
+                                    return new WeakPartItem(
+                                            part,
+                                            stat.questionCount(),
+                                            stat.correctCount(),
+                                            stat.accuracyPercent(),
+                                            WEAKNESS_PERIOD_DAYS);
+                                })
+                        .sorted(
+                                Comparator.comparingInt(WeakPartItem::accuracyPercent)
+                                        .thenComparing(
+                                                Comparator.comparingLong(
+                                                                WeakPartItem::questionCount)
+                                                        .reversed())
+                                        .thenComparingInt(WeakPartItem::partNumber))
+                        .toList();
+        String status =
+                !weak.isEmpty()
+                        ? "READY"
+                        : evaluated.stream()
+                                        .anyMatch(
+                                                stat -> stat.questionCount() >= WEAKNESS_MIN_SAMPLE)
+                                ? "NO_WEAKNESS_DETECTED"
+                                : evaluated.stream().anyMatch(stat -> stat.questionCount() > 0)
+                                        ? "INSUFFICIENT_DATA"
+                                        : "NO_DATA";
+        return new ToeicWeaknessScopeSummary(true, status, parts, List.of(), weak);
     }
 
     private List<DueDeckItem> resolveDueDecks(List<DueDeckCountView> rawDueDecks) {
@@ -335,7 +519,9 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     private static WeaknessAnalysisSummary buildWeaknessAnalysis(
-            List<TopicAccuracyView> stats, List<VisibleTopicView> visibleTopics) {
+            List<TopicAccuracyView> stats,
+            List<VisibleTopicView> visibleTopics,
+            Map<String, DashboardCountView> counts) {
         Map<UUID, VisibleTopicView> topicById =
                 visibleTopics.stream()
                         .collect(Collectors.toMap(VisibleTopicView::id, Function.identity()));
@@ -400,19 +586,11 @@ public class DashboardServiceImpl implements DashboardService {
                 WEAKNESS_MIN_SAMPLE,
                 WEAKNESS_THRESHOLD_PERCENT,
                 totalQuestions,
-                false,
+                true,
                 new GrammarWeaknessScopeSummary(
                         true, status, evaluatedTopics, eligibleTopics, totalQuestions),
-                new ToeicWeaknessScopeSummary(
-                        false,
-                        STATUS_UNAVAILABLE_PENDING_MIGRATION,
-                        TOEIC_LISTENING_PARTS,
-                        List.of()),
-                new ToeicWeaknessScopeSummary(
-                        false,
-                        STATUS_UNAVAILABLE_PENDING_MIGRATION,
-                        TOEIC_READING_PARTS,
-                        List.of()),
+                weakParts(counts, TOEIC_LISTENING_PARTS),
+                weakParts(counts, TOEIC_READING_PARTS),
                 weakTopics);
     }
 

@@ -255,3 +255,7 @@ Sơ đồ SEQ-07 trong `EnglishMaster_SRS_SDD_v5_0` khác baseline đã duyệt.
 | Lease 5 phút | Lease 60 giây |
 | Chỉ quét người học có `email_enabled = true` | Quét cả kênh in-app; email là kênh tùy chọn |
 | Backoff lũy thừa không giới hạn rõ | 1/5/30 phút, tối đa 4 lần thử |
+
+## Hoàn thiện M10 trên baseline dev 2210371
+
+V34 bổ sung quota UTC cho REVIEW_DUE, DAILY_GOAL và CONTENT_NEW. Email kiểm tra lại opt-in, rule, nội dung và quota ở transaction ngay trước SMTP. CONTENT_NEW hỗ trợ Deck, Grammar Lesson và Practice Set. Các endpoint mới `GET /policy`, `PUT /policy` và `GET /usage` nằm dưới `/api/v1/admin/notifications`. Xem [API cập nhật](../m10/03-api-contract.md) và [policy](../m10/02-notification-quota-policy.md). Những mốc trên mô tả các bản triển khai trước.

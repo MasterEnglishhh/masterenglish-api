@@ -88,4 +88,27 @@ public class AdminNotificationController {
                 notificationService.findReminderHistory(
                         userId, type, status, ruleId, from, to, PageRequestUtils.of(page, size)));
     }
+
+    @GetMapping("/policy")
+    public ResponseEntity<com.masterenglish.api.common.events.NotificationEvents.QuotaPolicy>
+            getQuotaPolicy() {
+        return ResponseEntity.ok(notificationService.getQuotaPolicy());
+    }
+
+    @PutMapping("/policy")
+    public ResponseEntity<com.masterenglish.api.common.events.NotificationEvents.QuotaPolicy>
+            updateQuotaPolicy(
+                    @Valid @RequestBody
+                            com.masterenglish.api.modules.admin.dto.request
+                                            .UpdateNotificationQuotaRequest
+                                    request,
+                    @CurrentUser AuthenticatedUser user) {
+        return ResponseEntity.ok(notificationService.updateQuotaPolicy(request, user.getId()));
+    }
+
+    @GetMapping("/usage")
+    public ResponseEntity<com.masterenglish.api.common.events.NotificationEvents.QuotaUsage>
+            getQuotaUsage() {
+        return ResponseEntity.ok(notificationService.getQuotaUsage());
+    }
 }

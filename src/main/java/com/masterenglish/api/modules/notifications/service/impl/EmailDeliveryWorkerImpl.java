@@ -89,6 +89,8 @@ public class EmailDeliveryWorkerImpl implements EmailDeliveryWorker {
             safeRecordPermanentFailure(delivery.deliveryId(), delivery.claimToken(), USER_INACTIVE);
             return;
         }
+        if (!store.authorizeDispatch(delivery.deliveryId(), delivery.claimToken(), clock.instant()))
+            return;
         String providerId;
         try {
             providerId =

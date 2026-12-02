@@ -148,4 +148,13 @@ class ContentEventHandler {
             throw new UncheckedIOException(exception);
         }
     }
+
+    @EventListener
+    void on(
+            com.masterenglish.api.common.events.ContentEvents.NotificationPublicationRequested
+                    event) {
+        event.reply()
+                .complete(
+                        queries.lockPublishedForNotification(event.itemId(), event.contentType()));
+    }
 }

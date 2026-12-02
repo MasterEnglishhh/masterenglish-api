@@ -78,7 +78,41 @@ public class ResultsEvents {
             int totalCount,
             Integer correctCount,
             Integer score,
-            Instant submittedAt) {}
+            Instant submittedAt,
+            String category,
+            List<Integer> partNumbers,
+            Integer accuracyPercent,
+            Instant effectiveFinishedAt) {
+        public AttemptSummaryView(
+                UUID id,
+                String sourceType,
+                int totalCount,
+                Integer correctCount,
+                Integer score,
+                Instant submittedAt) {
+            this(
+                    id,
+                    sourceType,
+                    totalCount,
+                    correctCount,
+                    score,
+                    submittedAt,
+                    "GRAMMAR",
+                    List.of(),
+                    null,
+                    submittedAt);
+        }
+    }
+
+    public record DashboardCountView(
+            String scope,
+            long attemptCount,
+            long inProgressCount,
+            long questionCount,
+            long correctCount,
+            long wrongCount,
+            long unansweredCount,
+            Integer accuracyPercent) {}
 
     public record TopicAccuracyView(
             UUID topicId,
@@ -93,7 +127,25 @@ public class ResultsEvents {
             Integer averageScorePercent,
             List<AttemptSummaryView> recentSubmittedAttempts,
             List<TopicAccuracyView> topicStatsSince,
-            Set<LocalDate> activityLocalDays) {}
+            Set<LocalDate> activityLocalDays,
+            List<DashboardCountView> dashboardCounts) {
+        public PracticeSummaryView(
+                long submittedAttemptCount,
+                long inProgressAttemptCount,
+                Integer averageScorePercent,
+                List<AttemptSummaryView> recentSubmittedAttempts,
+                List<TopicAccuracyView> topicStatsSince,
+                Set<LocalDate> activityLocalDays) {
+            this(
+                    submittedAttemptCount,
+                    inProgressAttemptCount,
+                    averageScorePercent,
+                    recentSubmittedAttempts,
+                    topicStatsSince,
+                    activityLocalDays,
+                    List.of());
+        }
+    }
 
     public record PracticeSummaryRequested(
             UUID userId,

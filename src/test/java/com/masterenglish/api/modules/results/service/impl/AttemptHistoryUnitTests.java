@@ -57,6 +57,9 @@ class AttemptHistoryUnitTests {
                 new AttemptStatisticsServiceImpl(
                         attempts,
                         mock(
+                                com.masterenglish.api.modules.results.repository
+                                        .ResultsReportRepository.class),
+                        mock(
                                 com.masterenglish.api.modules.results.service.ResultsReportService
                                         .class));
     }

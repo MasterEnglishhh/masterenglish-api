@@ -75,6 +75,10 @@ class EmailDeliveryWorkerIntegrationTests {
     void reset() {
         mailer.reset();
         clock.set(T);
+        jdbc.update("DELETE FROM notification_global_email_usage");
+        jdbc.update("DELETE FROM notification_user_quota_usage");
+        jdbc.update(
+                "UPDATE notification_quota_policy SET user_daily_email_limit=10, global_daily_email_limit=1000 WHERE id=1");
     }
 
     @AfterEach
@@ -84,6 +88,8 @@ class EmailDeliveryWorkerIntegrationTests {
                     "DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE user_id=?)",
                     user);
             jdbc.update("DELETE FROM notifications WHERE user_id=?", user);
+            jdbc.update("DELETE FROM notification_preferences WHERE user_id=?", user);
+            jdbc.update("DELETE FROM user_roles WHERE user_id=?", user);
             jdbc.update("DELETE FROM users WHERE id=?", user);
         }
         users.clear();
@@ -114,10 +120,11 @@ class EmailDeliveryWorkerIntegrationTests {
     @Test
     @DisplayName("Hai worker chạy song song không gửi trùng email nào")
     void parallelWorkersNeverDoubleSend() throws Exception {
-        UUID user = user("ACTIVE");
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < 12; i++) {
-            ids.add(pendingEmail(reminder(user), "parallel-" + i + "@example.test").getId());
+            ids.add(
+                    pendingEmail(reminder(user("ACTIVE")), "parallel-" + i + "@example.test")
+                            .getId());
         }
         mailer.delayMillis = 40;
 
@@ -259,7 +266,12 @@ class EmailDeliveryWorkerIntegrationTests {
     void staleClaimCannotOverwrite() {
         NotificationDelivery email = pendingEmail(reminder(user("ACTIVE")), "stale@example.test");
         var first = store.claimNext(T).orElseThrow();
+        assertThat(store.authorizeDispatch(first.deliveryId(), first.claimToken(), T)).isTrue();
         var second = store.claimNext(T.plusSeconds(61)).orElseThrow();
+        assertThat(
+                        store.authorizeDispatch(
+                                second.deliveryId(), second.claimToken(), T.plusSeconds(61)))
+                .isTrue();
         assertThat(second.deliveryId()).isEqualTo(first.deliveryId());
 
         store.recordSent(first.deliveryId(), first.claimToken(), null, T.plusSeconds(62));
@@ -352,11 +364,7 @@ class EmailDeliveryWorkerIntegrationTests {
     void singleBatchNeverReclaimsSameDeliveryEvenIfRetryIsImmediatelyDue() {
         // Ensure deterministic FIFO ordering (ORDER BY created_at, id) so d1 is claimed first.
         NotificationDelivery d1 =
-                deliveries.save(
-                        NotificationDelivery.emailPending(
-                                reminder(user("ACTIVE")),
-                                "batch-1@example.test",
-                                T.minusSeconds(10)));
+                pendingEmail(reminder(user("ACTIVE")), "batch-1@example.test", T.minusSeconds(10));
         NotificationDelivery d2 = pendingEmail(reminder(user("ACTIVE")), "batch-2@example.test");
         mailer.failuresRemaining.set(1);
         org.mockito.Mockito.doAnswer(
@@ -435,19 +443,35 @@ class EmailDeliveryWorkerIntegrationTests {
     }
 
     private NotificationDelivery pendingEmail(UUID notification, String recipient) {
-        return deliveries.save(NotificationDelivery.emailPending(notification, recipient, T));
+        return pendingEmail(notification, recipient, T);
+    }
+
+    private NotificationDelivery pendingEmail(
+            UUID notification, String recipient, Instant created) {
+        matchAddress(notification, recipient);
+        return deliveries.save(NotificationDelivery.emailPending(notification, recipient, created));
+    }
+
+    private void matchAddress(UUID notification, String recipient) {
+        jdbc.update(
+                "UPDATE users SET email=? WHERE id=(SELECT user_id FROM notifications WHERE id=?)",
+                recipient,
+                notification);
     }
 
     /** A PROCESSING row after {@code attempts} claims, the last one leased until leaseUntil. */
     private NotificationDelivery processing(
             UUID notification, String recipient, int attempts, Instant leaseUntil) {
+        matchAddress(notification, recipient);
         NotificationDelivery delivery =
                 NotificationDelivery.emailPending(notification, recipient, T.minusSeconds(7200));
         for (int i = 1; i < attempts; i++) {
             delivery.claim(UUID.randomUUID(), T.minusSeconds(7000), T.minusSeconds(7100));
+            delivery.startDispatch(T.minusSeconds(7100));
             delivery.scheduleRetry("MAIL_SEND_FAILED", T.minusSeconds(6000), T.minusSeconds(7000));
         }
         delivery.claim(UUID.randomUUID(), leaseUntil, leaseUntil.minusSeconds(60));
+        delivery.startDispatch(leaseUntil.minusSeconds(60));
         return deliveries.save(delivery);
     }
 
@@ -456,7 +480,9 @@ class EmailDeliveryWorkerIntegrationTests {
                 notifications.save(
                         new Notification(
                                 user,
-                                null,
+                                jdbc.queryForObject(
+                                        "SELECT id FROM reminder_rules WHERE code='REVIEW_DUE'",
+                                        UUID.class),
                                 NotificationType.REVIEW_DUE,
                                 NotificationVisibility.USER,
                                 "Bạn có 4 thẻ cần ôn hôm nay",
@@ -475,6 +501,16 @@ class EmailDeliveryWorkerIntegrationTests {
                 id,
                 id + "@example.test",
                 status);
+        jdbc.update(
+                "INSERT INTO user_roles(user_id,role_id) SELECT ?,id FROM roles WHERE code='LEARNER'",
+                id);
+        jdbc.update(
+                """
+                INSERT INTO notification_preferences(user_id,in_app_enabled,email_enabled,timezone)
+                VALUES (?,true,true,'Asia/Ho_Chi_Minh')
+                ON CONFLICT (user_id) DO UPDATE SET email_enabled=true
+                """,
+                id);
         users.add(id);
         return id;
     }
@@ -564,5 +600,190 @@ class EmailDeliveryWorkerIntegrationTests {
         public Instant instant() {
             return instant;
         }
+    }
+
+    @Test
+    void optOutAndQuotaAreAppliedAfterTheDeliveryWasQueuedWithoutConsumingItsAttemptBudget() {
+        UUID optedOut = user("ACTIVE");
+        var first = pendingEmail(reminder(optedOut), "opt-out@example.test");
+        jdbc.update(
+                "UPDATE notification_preferences SET email_enabled=false WHERE user_id=?",
+                optedOut);
+        UUID quotaLimited = user("ACTIVE");
+        var second = pendingEmail(reminder(quotaLimited), "zero-quota@example.test");
+        jdbc.update("UPDATE notification_quota_policy SET global_daily_email_limit=0 WHERE id=1");
+        assertThat(worker.deliverDueEmails()).isEqualTo(2);
+        assertThat(reload(first.getId()).getLastFailureCode()).isEqualTo("EMAIL_OPTED_OUT");
+        assertThat(reload(second.getId()).getLastFailureCode()).isEqualTo("EMAIL_QUOTA_EXCEEDED");
+        assertThat(reload(first.getId()).getAttemptCount()).isZero();
+        assertThat(reload(second.getId()).getAttemptCount()).isZero();
+        assertThat(mailer.sends("opt-out@example.test")).isZero();
+        assertThat(mailer.sends("zero-quota@example.test")).isZero();
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT count(*) FROM notification_global_email_usage", Long.class))
+                .isZero();
+    }
+
+    @Test
+    void retryCanBeSuppressedByUserQuotaAndKeepsTheOriginalDispatchCharged() {
+        jdbc.update("UPDATE notification_quota_policy SET user_daily_email_limit=1 WHERE id=1");
+        var delivery = pendingEmail(reminder(user("ACTIVE")), "quota-retry@example.test");
+        mailer.failuresRemaining.set(1);
+        assertThat(worker.deliverDueEmails()).isOne();
+        clock.set(T.plusSeconds(61));
+        assertThat(worker.deliverDueEmails()).isOne();
+        var failed = reload(delivery.getId());
+        assertThat(failed.getLastFailureCode()).isEqualTo("EMAIL_QUOTA_EXCEEDED");
+        assertThat(failed.getAttemptCount()).isEqualTo((short) 1);
+        assertThat(mailer.sends("quota-retry@example.test")).isOne();
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT email_count FROM notification_global_email_usage",
+                                Integer.class))
+                .isOne();
+    }
+
+    @Test
+    void parallelWorkersCannotExceedTheGlobalDispatchLimit() throws Exception {
+        jdbc.update("UPDATE notification_quota_policy SET global_daily_email_limit=2 WHERE id=1");
+        List<UUID> ids = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            ids.add(
+                    pendingEmail(reminder(user("ACTIVE")), "global-limit-" + i + "@example.test")
+                            .getId());
+        }
+        CountDownLatch go = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            var first =
+                    pool.submit(
+                            () -> {
+                                go.await();
+                                return worker.deliverDueEmails();
+                            });
+            var second =
+                    pool.submit(
+                            () -> {
+                                go.await();
+                                return worker.deliverDueEmails();
+                            });
+            go.countDown();
+            assertThat(first.get(60, TimeUnit.SECONDS) + second.get(60, TimeUnit.SECONDS))
+                    .isEqualTo(5);
+        }
+        assertThat(
+                        ids.stream()
+                                .map(this::reload)
+                                .filter(d -> d.getStatus() == DeliveryStatus.SENT)
+                                .count())
+                .isEqualTo(2);
+        assertThat(
+                        ids.stream()
+                                .map(this::reload)
+                                .filter(d -> "EMAIL_QUOTA_EXCEEDED".equals(d.getLastFailureCode()))
+                                .count())
+                .isEqualTo(3);
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT email_count FROM notification_global_email_usage",
+                                Integer.class))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void quotaRollsOverAtUtcMidnightDuringTheSameLocalReminderDay() {
+        jdbc.update("UPDATE notification_quota_policy SET global_daily_email_limit=1 WHERE id=1");
+        Instant late = Instant.parse("2026-11-19T23:59:00Z");
+        UUID learner = user("ACTIVE");
+        UUID firstNotice = reminder(learner);
+        UUID nextNotice = reminder(learner);
+        jdbc.update(
+                "UPDATE notifications SET created_at=? WHERE id IN (?,?)",
+                java.sql.Timestamp.from(late),
+                firstNotice,
+                nextNotice);
+        var first = pendingEmail(firstNotice, "rollover@example.test", late);
+        clock.set(late);
+        assertThat(worker.deliverDueEmails()).isOne();
+        var second = pendingEmail(nextNotice, "rollover@example.test", late.plusSeconds(121));
+        clock.set(late.plusSeconds(121));
+        assertThat(worker.deliverDueEmails()).isOne();
+        assertThat(reload(first.getId()).getStatus()).isEqualTo(DeliveryStatus.SENT);
+        assertThat(reload(second.getId()).getStatus()).isEqualTo(DeliveryStatus.SENT);
+        assertThat(
+                        jdbc.queryForList(
+                                "SELECT email_count FROM notification_global_email_usage ORDER BY quota_day",
+                                Integer.class))
+                .containsExactly(1, 1);
+    }
+
+    @Test
+    void disabledRuleAndChangedAddressAreRejectedBeforeSmtp() {
+        var removedAddress = pendingEmail(reminder(user("ACTIVE")), "old-address@example.test");
+        matchAddress(removedAddress.getNotificationId(), "current-address@example.test");
+        var disabledRule = pendingEmail(reminder(user("ACTIVE")), "disabled-rule@example.test");
+        jdbc.update("UPDATE reminder_rules SET enabled=false WHERE code='REVIEW_DUE'");
+        try {
+            assertThat(worker.deliverDueEmails()).isEqualTo(2);
+        } finally {
+            jdbc.update("UPDATE reminder_rules SET enabled=true WHERE code='REVIEW_DUE'");
+        }
+        assertThat(reload(removedAddress.getId()).getLastFailureCode())
+                .isEqualTo("RECIPIENT_CHANGED");
+        assertThat(reload(disabledRule.getId()).getLastFailureCode()).isEqualTo("RULE_DISABLED");
+        assertThat(mailer.sends("old-address@example.test")).isZero();
+        assertThat(mailer.sends("disabled-rule@example.test")).isZero();
+    }
+
+    @Test
+    void quietHoursCrossingMidnightDefersWithoutQuotaOrAttempt() {
+        UUID learner = user("ACTIVE");
+        Instant inQuietHours = Instant.parse("2026-11-19T17:10:00Z");
+        UUID notice = reminder(learner);
+        jdbc.update(
+                "UPDATE notifications SET created_at=? WHERE id=?",
+                java.sql.Timestamp.from(inQuietHours),
+                notice);
+        jdbc.update(
+                "UPDATE notification_preferences SET quiet_hours_start='22:00',quiet_hours_end='06:00' WHERE user_id=?",
+                learner);
+        var delivery = pendingEmail(notice, "quiet-hours@example.test", inQuietHours);
+        clock.set(inQuietHours);
+        assertThat(worker.deliverDueEmails()).isOne();
+        var deferred = reload(delivery.getId());
+        assertThat(deferred.getStatus()).isEqualTo(DeliveryStatus.PENDING);
+        assertThat(deferred.getLastFailureCode()).isEqualTo("QUIET_HOURS");
+        assertThat(deferred.getAttemptCount()).isZero();
+        assertThat(deferred.getNextRetryAt()).isEqualTo(inQuietHours.plusSeconds(900));
+        assertThat(mailer.sends("quiet-hours@example.test")).isZero();
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT count(*) FROM notification_global_email_usage", Long.class))
+                .isZero();
+    }
+
+    @Test
+    void contentDeliveryWithNoPublishedItemCannotDispatch() {
+        UUID learner = user("ACTIVE");
+        jdbc.update(
+                "UPDATE notification_preferences SET content_notifications_enabled=true WHERE user_id=?",
+                learner);
+        var notice =
+                notifications.save(
+                        new Notification(
+                                learner,
+                                null,
+                                NotificationType.CONTENT_NEW,
+                                NotificationVisibility.USER,
+                                "Published fixture",
+                                "Fixture body",
+                                "/learn/toeic",
+                                "CONTENT_NEW:" + learner + ":PRACTICE_SET:" + UUID.randomUUID(),
+                                T));
+        var delivery = pendingEmail(notice.getId(), "missing-content@example.test");
+        assertThat(worker.deliverDueEmails()).isOne();
+        assertThat(reload(delivery.getId()).getLastFailureCode()).isEqualTo("CONTENT_UNAVAILABLE");
+        assertThat(reload(delivery.getId()).getAttemptCount()).isZero();
+        assertThat(mailer.sends("missing-content@example.test")).isZero();
     }
 }

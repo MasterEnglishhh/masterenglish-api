@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.notifications.service.impl;
 
+import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.modules.notifications.entity.NotificationDelivery;
 import com.masterenglish.api.modules.notifications.entity.NotificationType;
 import com.masterenglish.api.modules.notifications.repository.NotificationDeliveryRepository;
@@ -25,14 +26,20 @@ class ReminderWriter {
     private final NotificationRepository notifications;
     private final NotificationDeliveryRepository deliveries;
     private final NotificationPreferenceRepository preferences;
+    private final NotificationQuotaService quota;
+    private final ContentEvents content;
 
     ReminderWriter(
             NotificationRepository notifications,
             NotificationDeliveryRepository deliveries,
-            NotificationPreferenceRepository preferences) {
+            NotificationPreferenceRepository preferences,
+            NotificationQuotaService quota,
+            ContentEvents content) {
         this.notifications = notifications;
         this.deliveries = deliveries;
         this.preferences = preferences;
+        this.quota = quota;
+        this.content = content;
     }
 
     static String reviewDueKey(UUID userId, LocalDate localDay) {
@@ -43,8 +50,8 @@ class ReminderWriter {
         return "DAILY_GOAL:" + userId + ":" + localDay;
     }
 
-    static String contentNewDeckKey(UUID userId, UUID deckId) {
-        return "CONTENT_NEW:" + userId + ":DECK:" + deckId;
+    static String contentNewKey(UUID userId, String type, UUID itemId) {
+        return "CONTENT_NEW:" + userId + ":" + type + ":" + itemId;
     }
 
     static String reviewDueTitle(long dueCards) {
@@ -146,25 +153,60 @@ class ReminderWriter {
      * Creates one CONTENT_NEW announcement per opted-in learner without reminder_rules (ADR-04).
      */
     @Transactional
-    public boolean createContentNewDeck(
+    public boolean createContentNew(
             UUID userId,
-            UUID deckId,
-            String deckTitle,
-            String level,
+            UUID itemId,
+            String type,
+            String title,
+            String category,
             boolean inApp,
             String emailRecipient,
             Instant now) {
+        var preference = preferences.findForUpdate(userId).orElse(null);
+        if (preference == null
+                || !preference.isContentNotificationsEnabled()
+                || !content.lockPublishedForNotification(itemId, type)) return false;
+        String target =
+                switch (type) {
+                    case "DECK" -> contentNewDeckTarget(itemId);
+                    case "GRAMMAR_LESSON" -> "/learn/grammar?lesson=" + itemId;
+                    case "PRACTICE_SET" ->
+                            switch (category) {
+                                case "TOEIC" -> "/learn/toeic";
+                                case "VOCABULARY" -> "/learn/vocabulary";
+                                case "GRAMMAR" -> "/learn/grammar";
+                                default -> null;
+                            };
+                    default -> null;
+                };
+        if (target == null) return false;
+        String heading =
+                switch (type) {
+                    case "DECK" -> contentNewDeckTitle(title);
+                    case "GRAMMAR_LESSON" -> boundedTitle("Bài ngữ pháp mới: " + title);
+                    default -> boundedTitle("Bài luyện mới: " + title);
+                };
+        String body =
+                "DECK".equals(type)
+                        ? contentNewDeckBody(title, category)
+                        : heading + " vừa được phát hành.";
         return insertNotificationAndDeliveries(
                 userId,
                 null,
                 NotificationType.CONTENT_NEW,
-                contentNewDeckTitle(deckTitle),
-                contentNewDeckBody(deckTitle, level),
-                contentNewDeckTarget(deckId),
-                contentNewDeckKey(userId, deckId),
-                inApp,
-                emailRecipient,
+                heading,
+                body,
+                target,
+                contentNewKey(userId, type, itemId),
+                inApp && preference.isInAppEnabled(),
+                preference.isEmailEnabled() ? emailRecipient : null,
                 now);
+    }
+
+    private static String boundedTitle(String value) {
+        return value.length() <= MAX_TITLE_LENGTH
+                ? value
+                : value.substring(0, MAX_TITLE_LENGTH - 3) + "...";
     }
 
     private boolean createRuleReminder(
@@ -181,9 +223,8 @@ class ReminderWriter {
             Instant now) {
         // Lock the learner's preference row so concurrent schedulers racing across midnight
         // serialize and observe committed reminders when enforcing minimum_gap_minutes.
-        if (preferences.findForUpdate(userId).isEmpty()) {
-            return false;
-        }
+        var preference = preferences.findForUpdate(userId).orElse(null);
+        if (preference == null) return false;
         Instant gapStart = now.minus(Duration.ofMinutes(minimumGapMinutes));
         boolean withinMinimumGap =
                 notifications.findLastReminders(ruleId, List.of(userId)).stream()
@@ -199,8 +240,8 @@ class ReminderWriter {
                 body,
                 targetUrl,
                 dedupeKey,
-                inApp,
-                emailRecipient,
+                inApp && preference.isInAppEnabled(),
+                preference.isEmailEnabled() ? emailRecipient : null,
                 now);
     }
 
@@ -215,6 +256,7 @@ class ReminderWriter {
             boolean inApp,
             String emailRecipient,
             Instant now) {
+        if (!inApp && emailRecipient == null) return false;
         UUID id = UUID.randomUUID();
         int inserted =
                 notifications.insertIfAbsent(
@@ -222,7 +264,12 @@ class ReminderWriter {
         if (inserted == 0) {
             return false;
         }
-        if (inApp) {
+        boolean inAppReserved = inApp && quota.reserveInApp(userId);
+        if (!inAppReserved && emailRecipient == null) {
+            notifications.deleteById(id);
+            return false;
+        }
+        if (inAppReserved) {
             deliveries.saveAndFlush(NotificationDelivery.inAppDelivered(id, now));
         }
         if (emailRecipient != null) {

@@ -502,4 +502,48 @@ class UnifiedEngineRegressionTests {
                         actor)
                 .getId();
     }
+
+    @Test
+    void dashboardReadsSealedFullToeicAndVocabularyWithoutChangingAttemptState() throws Exception {
+        var toeic =
+                mapper.readTree(
+                        api.startPracticeSet(learner, S01, null, UUID.randomUUID())
+                                .getResponse()
+                                .getContentAsString());
+        UUID full = UUID.fromString(toeic.path("id").asText());
+        var vocabulary =
+                mapper.readTree(
+                        api.startPracticeSet(learner, S02, null, UUID.randomUUID())
+                                .getResponse()
+                                .getContentAsString());
+        UUID vocab = UUID.fromString(vocabulary.path("id").asText());
+        assertThat(api.submit(learner, full).getResponse().getStatus()).isEqualTo(200);
+        assertThat(api.submit(learner, vocab).getResponse().getStatus()).isEqualTo(200);
+        var active =
+                mapper.readTree(
+                        api.startPracticeSet(learner, S01, null, UUID.randomUUID())
+                                .getResponse()
+                                .getContentAsString());
+        UUID unfinished = UUID.fromString(active.path("id").asText());
+        var response =
+                mockMvc.perform(get("/api/v1/dashboard").with(user(learner)))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        var dashboard = mapper.readTree(response.getResponse().getContentAsString());
+        var practice = dashboard.path("practiceStatistics");
+        assertThat(practice.path("toeicListening").path("submittedAttempts").asLong()).isOne();
+        assertThat(practice.path("toeicReading").path("submittedAttempts").asLong()).isOne();
+        assertThat(practice.path("toeicListening").path("questionCount").asLong()).isPositive();
+        assertThat(practice.path("toeicReading").path("unansweredCount").asLong()).isPositive();
+        assertThat(practice.at("/categories/0/category").asText()).isEqualTo("VOCABULARY");
+        assertThat(practice.at("/categories/0/submittedAttempts").asLong()).isOne();
+        assertThat(practice.at("/categories/2/category").asText()).isEqualTo("TOEIC");
+        assertThat(practice.at("/categories/2/submittedAttempts").asLong()).isOne();
+        assertThat(practice.at("/categories/2/inProgressAttempts").asLong()).isOne();
+        assertThat(practice.path("submittedPracticeAttempts").asLong()).isZero();
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT status FROM attempts WHERE id=?", String.class, unfinished))
+                .isEqualTo("IN_PROGRESS");
+    }
 }

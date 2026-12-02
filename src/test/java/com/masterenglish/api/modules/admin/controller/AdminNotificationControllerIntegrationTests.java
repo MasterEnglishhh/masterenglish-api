@@ -102,6 +102,7 @@ class AdminNotificationControllerIntegrationTests {
         var emailDelivery =
                 NotificationDelivery.emailPending(n1.getId(), "secret-learner@example.test", BASE);
         emailDelivery.claim(UUID.randomUUID(), BASE.plusSeconds(60), BASE);
+        emailDelivery.startDispatch(BASE);
         emailDelivery.markFailed("MAIL_SEND_FAILED", BASE.plusSeconds(10));
         deliveries.saveAndFlush(emailDelivery);
         deliveries.saveAndFlush(NotificationDelivery.inAppDelivered(n1.getId(), BASE));
@@ -225,5 +226,39 @@ class AdminNotificationControllerIntegrationTests {
 
     private static RequestPostProcessor as(User account) {
         return user(UserPrincipal.create(account));
+    }
+
+    @Test
+    void managesNotificationQuotaWithSystemAdminCsrfAndAudit() throws Exception {
+        String path = "/api/v1/admin/notifications/policy";
+        String limits =
+                "{\"userDailyEmailLimit\":0,\"userDailyInAppLimit\":5,\"globalDailyEmailLimit\":20}";
+        mockMvc.perform(get(path).with(as(contentAdmin))).andExpect(status().isForbidden());
+        mockMvc.perform(
+                        put(path)
+                                .with(as(systemAdmin))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(limits))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(
+                        put(path)
+                                .with(as(systemAdmin))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(limits.replace(":0", ":-1")))
+                .andExpect(status().isBadRequest());
+        long before = auditLogs.count();
+        mockMvc.perform(
+                        put(path)
+                                .with(as(systemAdmin))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(limits))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userDailyEmailLimit").value(0));
+        mockMvc.perform(get("/api/v1/admin/notifications/usage").with(as(systemAdmin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.emailDispatches").isNumber());
+        assertThat(auditLogs.count()).isEqualTo(before + 1);
     }
 }

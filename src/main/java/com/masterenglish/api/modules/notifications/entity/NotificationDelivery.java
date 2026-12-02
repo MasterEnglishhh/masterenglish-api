@@ -46,6 +46,9 @@ public class NotificationDelivery {
     @Column(name = "attempt_count", nullable = false)
     private short attemptCount;
 
+    @Column(name = "dispatch_started", nullable = false)
+    private boolean dispatchStarted;
+
     @Column(name = "next_retry_at")
     private Instant nextRetryAt;
 
@@ -102,12 +105,18 @@ public class NotificationDelivery {
                 now);
     }
 
-    /** Starts one attempt; the caller only claims rows whose attempt budget is not exhausted. */
+    /** Acquires a lease. The dispatch transaction consumes the attempt budget. */
     public void claim(UUID token, Instant leaseUntil, Instant now) {
         this.status = DeliveryStatus.PROCESSING;
         this.claimToken = Objects.requireNonNull(token);
         this.leaseUntil = Objects.requireNonNull(leaseUntil);
         this.nextRetryAt = null;
+        this.dispatchStarted = false;
+        this.updatedAt = now;
+    }
+
+    public void startDispatch(Instant now) {
+        this.dispatchStarted = true;
         this.attemptCount++;
         this.updatedAt = now;
     }

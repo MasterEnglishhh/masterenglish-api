@@ -32,14 +32,17 @@ class DeliveryClaimStore {
     private final NotificationDeliveryRepository deliveries;
     private final NotificationRepository notifications;
     private final NotificationProperties properties;
+    private final NotificationDispatchGate dispatchGate;
 
     DeliveryClaimStore(
             NotificationDeliveryRepository deliveries,
             NotificationRepository notifications,
-            NotificationProperties properties) {
+            NotificationProperties properties,
+            NotificationDispatchGate dispatchGate) {
         this.deliveries = deliveries;
         this.notifications = notifications;
         this.properties = properties;
+        this.dispatchGate = dispatchGate;
     }
 
     /**
@@ -93,6 +96,18 @@ class DeliveryClaimStore {
     }
 
     @Transactional
+    public boolean authorizeDispatch(UUID deliveryId, UUID token, Instant now) {
+        var delivery = held(deliveryId, token).orElse(null);
+        if (delivery == null
+                || !now.isBefore(delivery.getLeaseUntil())
+                || delivery.isDispatchStarted()) return false;
+        var notice = notifications.findById(delivery.getNotificationId()).orElseThrow();
+        if (!dispatchGate.authorize(notice, delivery, now)) return false;
+        delivery.startDispatch(now);
+        return true;
+    }
+
+    @Transactional
     public void recordSent(UUID deliveryId, UUID token, String providerMessageId, Instant now) {
         held(deliveryId, token).ifPresent(delivery -> delivery.markSent(providerMessageId, now));
     }
@@ -104,12 +119,15 @@ class DeliveryClaimStore {
                 .ifPresent(
                         delivery -> {
                             int attempts = delivery.getAttemptCount();
-                            if (attempts >= properties.maxAttempts()) {
+                            if (attempts >= properties.maxAttempts()
+                                    || !now.isBefore(
+                                            delivery.getCreatedAt().plus(Duration.ofDays(1)))) {
                                 delivery.markFailed(failureCode, now);
                                 log.warn("Delivery {} failed: {}", deliveryId, failureCode);
                                 return;
                             }
-                            Duration backoff = properties.retryBackoff().get(attempts - 1);
+                            Duration backoff =
+                                    properties.retryBackoff().get(Math.max(0, attempts - 1));
                             delivery.scheduleRetry(failureCode, now.plus(backoff), now);
                         });
     }

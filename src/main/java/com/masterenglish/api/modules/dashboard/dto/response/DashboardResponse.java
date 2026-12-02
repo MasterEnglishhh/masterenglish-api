@@ -61,7 +61,32 @@ public record DashboardResponse(
             StudyGoalSummary studyGoal,
             ToeicTargetSummary toeicTarget,
             StudyScheduleSummary studySchedule,
-            StudySessionSummary studySession) {}
+            StudySessionSummary studySession,
+            GoalProgress goalProgress) {
+        public StudyPlanSummary(
+                StudyGoalSummary studyGoal,
+                ToeicTargetSummary toeicTarget,
+                StudyScheduleSummary studySchedule,
+                StudySessionSummary studySession) {
+            this(studyGoal, toeicTarget, studySchedule, studySession, null);
+        }
+    }
+
+    public record GoalProgress(
+            long activityDays,
+            Long daysRemaining,
+            long completedPracticeAttempts,
+            Integer listeningAccuracyPercent,
+            Integer readingAccuracyPercent,
+            PracticeTrend trend) {}
+
+    public record PracticeTrend(
+            int periodDays,
+            long currentQuestions,
+            long previousQuestions,
+            Integer currentAccuracyPercent,
+            Integer previousAccuracyPercent,
+            Integer changePercentagePoints) {}
 
     public record StudyGoalSummary(
             boolean configured, Integer plannedDailyMinutes, Instant updatedAt) {}
@@ -97,7 +122,31 @@ public record DashboardResponse(
             int totalCount,
             Integer correctCount,
             Integer score,
-            Instant submittedAt) {}
+            Instant submittedAt,
+            String category,
+            List<Integer> partNumbers,
+            Integer accuracyPercent,
+            Instant effectiveFinishedAt) {
+        public RecentAttemptItem(
+                UUID attemptId,
+                String sourceType,
+                int totalCount,
+                Integer correctCount,
+                Integer score,
+                Instant submittedAt) {
+            this(
+                    attemptId,
+                    sourceType,
+                    totalCount,
+                    correctCount,
+                    score,
+                    submittedAt,
+                    "GRAMMAR",
+                    List.of(),
+                    null,
+                    submittedAt);
+        }
+    }
 
     public record GrammarLessonProgressSummary(
             boolean available,
@@ -118,12 +167,52 @@ public record DashboardResponse(
             String status,
             List<Integer> parts,
             long submittedAttempts,
-            Integer averageAccuracyPercent) {}
+            Integer averageAccuracyPercent,
+            long questionCount,
+            long correctCount,
+            long wrongCount,
+            long unansweredCount,
+            Integer accuracyPercent,
+            long sampleSize,
+            boolean insufficientData) {
+        public ToeicSkillProgressSummary(
+                boolean available,
+                String status,
+                List<Integer> parts,
+                long submittedAttempts,
+                Integer averageAccuracyPercent) {
+            this(
+                    available,
+                    status,
+                    parts,
+                    submittedAttempts,
+                    averageAccuracyPercent,
+                    0,
+                    0,
+                    0,
+                    0,
+                    averageAccuracyPercent,
+                    0,
+                    false);
+        }
+    }
+
+    public record CategoryPracticeSummary(
+            String category,
+            long submittedAttempts,
+            long inProgressAttempts,
+            long questionCount,
+            long correctCount,
+            long wrongCount,
+            long unansweredCount,
+            Integer accuracyPercent,
+            long sampleSize,
+            String status,
+            List<RecentAttemptItem> recentAttempts) {}
 
     /**
      * Progress across Grammar lessons, Grammar practice, TOEIC Listening (Parts 1–4), and TOEIC
-     * Reading (Parts 5–7) (M02.02). TOEIC skill metrics remain explicitly unavailable until V14
-     * migration is approved.
+     * Reading (Parts 5–7) (M02.02). Legacy top-level counters remain scoped to Grammar.
      */
     public record PracticeStatisticsSummary(
             long completedGrammarLessons,
@@ -137,7 +226,37 @@ public record DashboardResponse(
             GrammarPracticeProgressSummary grammarPractice,
             ToeicSkillProgressSummary toeicListening,
             ToeicSkillProgressSummary toeicReading,
-            List<RecentAttemptItem> recentAttempts) {}
+            List<RecentAttemptItem> recentAttempts,
+            List<CategoryPracticeSummary> categories) {
+        public PracticeStatisticsSummary(
+                long completedGrammarLessons,
+                long inProgressGrammarLessons,
+                long totalVisibleGrammarLessons,
+                long submittedPracticeAttempts,
+                long inProgressPracticeAttempts,
+                Integer averagePracticeScorePercent,
+                boolean toeicPracticeAvailable,
+                GrammarLessonProgressSummary grammarLessons,
+                GrammarPracticeProgressSummary grammarPractice,
+                ToeicSkillProgressSummary toeicListening,
+                ToeicSkillProgressSummary toeicReading,
+                List<RecentAttemptItem> recentAttempts) {
+            this(
+                    completedGrammarLessons,
+                    inProgressGrammarLessons,
+                    totalVisibleGrammarLessons,
+                    submittedPracticeAttempts,
+                    inProgressPracticeAttempts,
+                    averagePracticeScorePercent,
+                    toeicPracticeAvailable,
+                    grammarLessons,
+                    grammarPractice,
+                    toeicListening,
+                    toeicReading,
+                    recentAttempts,
+                    List.of());
+        }
+    }
 
     public record WeakTopicItem(
             UUID topicId,
@@ -157,13 +276,31 @@ public record DashboardResponse(
             long gradedQuestions) {}
 
     public record ToeicWeaknessScopeSummary(
-            boolean available, String status, List<Integer> parts, List<WeakTopicItem> weakParts) {}
+            boolean available,
+            String status,
+            List<Integer> parts,
+            List<WeakTopicItem> weakParts,
+            List<WeakPartItem> weakToeicParts) {
+        public ToeicWeaknessScopeSummary(
+                boolean available,
+                String status,
+                List<Integer> parts,
+                List<WeakTopicItem> weakParts) {
+            this(available, status, parts, weakParts, List.of());
+        }
+    }
+
+    public record WeakPartItem(
+            int partNumber,
+            long questionCount,
+            long correctCount,
+            int accuracyPercent,
+            int periodDays) {}
 
     /**
      * Weakness ranking (M02.04): distinguishes NO_DATA (0 graded questions), INSUFFICIENT_DATA
      * (some questions but no topic >= 20 in 30 days), NO_WEAKNESS_DETECTED, and READY (< 70%).
-     * TOEIC Listening Parts 1–4 and Reading Parts 5–7 are reported separately as pending schema
-     * migration.
+     * TOEIC parts are evaluated independently in each skill scope.
      */
     public record WeaknessAnalysisSummary(
             String status,

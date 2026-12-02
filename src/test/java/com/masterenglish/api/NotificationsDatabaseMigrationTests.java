@@ -126,10 +126,13 @@ class NotificationsDatabaseMigrationTests {
                                 notification.getId(), "learner@example.test", NOW));
 
         email.claim(UUID.randomUUID(), NOW.plusSeconds(60), NOW);
+
+        email.startDispatch(NOW);
         deliveries.saveAndFlush(email);
         email.scheduleRetry("SMTP_UNAVAILABLE", NOW.plus(1, ChronoUnit.MINUTES), NOW);
         deliveries.saveAndFlush(email);
         email.claim(UUID.randomUUID(), NOW.plusSeconds(120), NOW.plusSeconds(60));
+        email.startDispatch(NOW);
         deliveries.saveAndFlush(email);
         email.markSent(null, NOW.plusSeconds(61));
         deliveries.saveAndFlush(email);
@@ -164,6 +167,7 @@ class NotificationsDatabaseMigrationTests {
                         NotificationDelivery.emailPending(notification, "x@example.test", NOW));
         for (int attempt = 0; attempt < 4; attempt++) {
             email.claim(UUID.randomUUID(), NOW.plusSeconds(60), NOW);
+            email.startDispatch(NOW);
             deliveries.saveAndFlush(email);
             if (attempt < 3) {
                 email.scheduleRetry("SMTP_UNAVAILABLE", NOW.plusSeconds(60), NOW);

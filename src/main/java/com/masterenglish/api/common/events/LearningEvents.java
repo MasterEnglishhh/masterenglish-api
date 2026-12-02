@@ -113,4 +113,10 @@ public class LearningEvents {
 
     public record LearningActivityDaysRequested(
             UUID userId, String timezone, EventReply<Set<LocalDate>> reply) {}
+
+    public boolean hasDashboardMistakeRetry(UUID userId) {
+        return events.request(reply -> new DashboardMistakeRetryRequested(userId, reply));
+    }
+
+    public record DashboardMistakeRetryRequested(UUID userId, EventReply<Boolean> reply) {}
 }

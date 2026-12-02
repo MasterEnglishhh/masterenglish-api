@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
+import com.masterenglish.api.common.events.ContentEvents.ContentFirstPublished;
 import com.masterenglish.api.common.events.ContentEvents.DeckFirstPublished;
 import com.masterenglish.api.common.events.ContentEvents.RevisionPublished;
 import com.masterenglish.api.modules.content.entity.ContentItem;
@@ -233,14 +234,26 @@ class ContentPublication {
                         item.getContentType(),
                         revision.getSnapshot()));
         if (firstManualPublication
-                && "DECK".equals(item.getContentType())
                 && item.allowsRevisionChanges()
                 && isManualNamespace(item.getImportNamespace())) {
             JsonNode data = snapshots.data(revision.getSnapshot());
             String title = data.path("title").asText("");
             String level = data.hasNonNull("level") ? data.path("level").asText(null) : null;
-            contentEvents.deckFirstPublished(
-                    new DeckFirstPublished(item.getId(), revision.getId(), title, level));
+            switch (item.getContentType()) {
+                case "DECK" ->
+                        contentEvents.deckFirstPublished(
+                                new DeckFirstPublished(
+                                        item.getId(), revision.getId(), title, level));
+                case "GRAMMAR_LESSON", "PRACTICE_SET" ->
+                        contentEvents.contentFirstPublished(
+                                new ContentFirstPublished(
+                                        item.getId(),
+                                        revision.getId(),
+                                        item.getContentType(),
+                                        title,
+                                        data.path("category").asText("")));
+                default -> {}
+            }
         }
     }
 
