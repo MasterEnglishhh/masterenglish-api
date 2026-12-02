@@ -123,4 +123,10 @@ public class ContentQueryServiceImpl implements ContentQueryService {
                 .filter(asset -> !mediaAssetRepository.isMediaAccessRevoked(asset.getId()))
                 .map(asset -> backend.signGet(asset.getObjectKey()));
     }
+
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean lockPublishedForNotification(UUID itemId, String type) {
+        return revisionRepository.findPublishedRevisionForShare(itemId, type).isPresent();
+    }
 }

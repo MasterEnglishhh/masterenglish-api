@@ -153,6 +153,19 @@ public class M06ReportBudgetTests {
                                                 .andReturn()));
         assertThat(overview.path("totals").path("questionCount").asInt()).isEqualTo(100_000);
         assertThat(overview.path("totals").path("correctCount").asInt()).isEqualTo(50_000);
+        JsonNode dashboard =
+                measured(
+                        "dashboard100k",
+                        40,
+                        () ->
+                                read(
+                                        mvc.perform(get("/api/v1/dashboard").with(user(owner)))
+                                                .andReturn()));
+        assertThat(dashboard.at("/practiceStatistics/categories/2/questionCount").asLong())
+                .isEqualTo(100_000L);
+        assertThat(dashboard.at("/practiceStatistics/categories/2/correctCount").asLong())
+                .isEqualTo(50_000L);
+        assertThat(dashboard.at("/practiceStatistics/recentAttempts")).hasSize(5);
         String planSql =
                 (com.masterenglish.api.modules.results.repository.ResultsReportRepository.FACTS
                                 + " SELECT "

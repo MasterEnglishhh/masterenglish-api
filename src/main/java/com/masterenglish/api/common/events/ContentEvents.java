@@ -818,4 +818,19 @@ public class ContentEvents {
 
     public record AdminSetAiPermission(
             UUID id, boolean allowed, String reason, UUID actorId, EventReply<Boolean> reply) {}
+
+    public void contentFirstPublished(ContentFirstPublished event) {
+        events.publish(event);
+    }
+
+    public record ContentFirstPublished(
+            UUID itemId, UUID revisionId, String contentType, String title, String category) {}
+
+    public boolean lockPublishedForNotification(UUID itemId, String contentType) {
+        return events.request(
+                reply -> new NotificationPublicationRequested(itemId, contentType, reply));
+    }
+
+    public record NotificationPublicationRequested(
+            UUID itemId, String contentType, EventReply<Boolean> reply) {}
 }

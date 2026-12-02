@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 class PracticeEventsSurfaceTests {
 
     @Test
-    void exposesOnlyApprovedSealAndMistakeContracts() throws NoSuchMethodException {
+    void exposesOnlyApprovedSealMistakeAndDashboardContracts() throws NoSuchMethodException {
         List<Method> publicMethods =
                 Arrays.stream(PracticeEvents.class.getDeclaredMethods())
                         .filter(m -> Modifier.isPublic(m.getModifiers()) && !m.isSynthetic())
@@ -24,7 +24,10 @@ class PracticeEventsSurfaceTests {
         assertThat(publicMethods)
                 .extracting(Method::getName)
                 .containsExactlyInAnyOrder(
-                        "prepareSeal", "assessMistakeSources", "prepareMistakeSeal");
+                        "prepareSeal",
+                        "assessMistakeSources",
+                        "prepareMistakeSeal",
+                        "dashboardPracticeTargets");
         assertThat(
                         PracticeEvents.class
                                 .getMethod("prepareSeal", UUID.class, SealRequest.class)
@@ -41,5 +44,10 @@ class PracticeEventsSurfaceTests {
                                         "prepareMistakeSeal", UUID.class, String.class, List.class)
                                 .getReturnType())
                 .isEqualTo(PracticeEvents.MistakeSealResult.class);
+        assertThat(
+                        PracticeEvents.class
+                                .getMethod("dashboardPracticeTargets", UUID.class, List.class)
+                                .getReturnType())
+                .isEqualTo(PracticeEvents.DashboardPracticeTargets.class);
     }
 }

@@ -18,4 +18,6 @@ public interface ContentQueryService {
     Map<UUID, ContentEvents.MediaDescriptor> describeMedia(Set<UUID> ids);
 
     Optional<URI> mediaPlaybackLocation(UUID mediaId);
+
+    boolean lockPublishedForNotification(UUID itemId, String type);
 }

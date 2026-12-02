@@ -134,4 +134,95 @@ public interface ResultsReportRepository extends JpaRepository<Attempt, UUID> {
             @Param("hasTopic") boolean hasTopic,
             @Param("topicId") UUID topicId,
             @Param("timezone") String timezone);
+
+    interface DashboardRow extends CountRow {
+        String getScope();
+
+        long getInProgressCount();
+    }
+
+    @Query(
+            value =
+                    """
+        WITH owned AS (
+          SELECT id, category, status, COALESCE(effective_finished_at,submitted_at) AS finished_at
+          FROM attempts WHERE user_id=:userId AND status IN ('SUBMITTED','IN_PROGRESS')
+        ), facts AS (
+          SELECT a.id AS attempt_id, a.category, a.finished_at, s.part_number,
+                 (ans.selected_option_id IS NOT NULL AND ans.is_correct IS TRUE) AS correct,
+                 (ans.selected_option_id IS NULL) AS unanswered
+          FROM owned a JOIN attempt_question_snapshots s ON s.attempt_id=a.id
+          LEFT JOIN attempt_answers ans ON ans.attempt_id=s.attempt_id AND ans.question_position=s.position
+          WHERE a.status='SUBMITTED'
+        ), attempts_by_category AS (
+          SELECT category, count(*) FILTER (WHERE status='SUBMITTED') AS submitted,
+                 count(*) FILTER (WHERE status='IN_PROGRESS') AS in_progress
+          FROM owned GROUP BY category
+        ), summaries AS (
+          SELECT category AS scope, """
+                            + COUNTS
+                            + """
+          FROM facts GROUP BY category
+          UNION ALL
+          SELECT CASE WHEN part_number BETWEEN 1 AND 4 THEN 'LISTENING' ELSE 'READING' END, """
+                            + COUNTS
+                            + """
+          FROM facts WHERE category='TOEIC' AND part_number BETWEEN 1 AND 7 GROUP BY 1
+          UNION ALL
+          SELECT 'PART_' || part_number, """
+                            + COUNTS
+                            + """
+          FROM facts WHERE category='TOEIC' AND part_number BETWEEN 1 AND 7 AND finished_at>=:since GROUP BY 1
+          UNION ALL
+          SELECT CASE WHEN finished_at>=:since THEN 'CURRENT_PERIOD' ELSE 'PREVIOUS_PERIOD' END, """
+                            + COUNTS
+                            + """
+          FROM facts WHERE finished_at>=:previousSince GROUP BY 1
+        )
+        SELECT COALESCE(s.scope,a.category) AS scope, COALESCE(a.submitted,s.attemptCount,0) AS attemptCount,
+               COALESCE(a.in_progress,0) AS inProgressCount, COALESCE(s.questionCount,0) AS questionCount,
+               COALESCE(s.correctCount,0) AS correctCount, COALESCE(s.wrongCount,0) AS wrongCount,
+               COALESCE(s.unansweredCount,0) AS unansweredCount
+        FROM summaries s FULL JOIN attempts_by_category a ON a.category=s.scope
+        """,
+            nativeQuery = true)
+    List<DashboardRow> dashboardCounts(UUID userId, Instant since, Instant previousSince);
+
+    interface DashboardAttemptRow {
+        UUID getId();
+
+        String getCategory();
+
+        String getSourceType();
+
+        int getTotalCount();
+
+        Integer getCorrectCount();
+
+        Integer getScore();
+
+        Instant getSubmittedAt();
+
+        Instant getEffectiveFinishedAt();
+
+        String getParts();
+    }
+
+    @Query(
+            value =
+                    """
+        SELECT a.id,a.category,a.source_type AS sourceType,a.total_count AS totalCount,
+               a.correct_count AS correctCount,a.score,a.submitted_at AS submittedAt,
+               COALESCE(a.effective_finished_at,a.submitted_at) AS effectiveFinishedAt,
+               (SELECT string_agg(DISTINCT s.part_number::text, ',' ORDER BY s.part_number::text)
+                FROM attempt_question_snapshots s WHERE s.attempt_id=a.id) AS parts
+        FROM (VALUES ('VOCABULARY'), ('GRAMMAR'), ('TOEIC')) AS categories(category)
+        CROSS JOIN LATERAL (
+            SELECT * FROM attempts a WHERE a.user_id=:userId AND a.status='SUBMITTED'
+            AND a.category=categories.category
+            ORDER BY COALESCE(a.effective_finished_at,a.submitted_at) DESC,a.id DESC LIMIT 5
+        ) a ORDER BY effectiveFinishedAt DESC,a.id DESC
+        """,
+            nativeQuery = true)
+    List<DashboardAttemptRow> dashboardRecentAttempts(UUID userId);
 }

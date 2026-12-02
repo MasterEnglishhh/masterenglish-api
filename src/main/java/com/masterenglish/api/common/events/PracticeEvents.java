@@ -181,4 +181,14 @@ public class PracticeEvents {
 
     /** PRIVATE spoken prompt transcript (TOEIC Part 2 only). */
     public record SealSpoken(String speaker, String text) {}
+
+    public DashboardPracticeTargets dashboardPracticeTargets(UUID user, List<Integer> rankedParts) {
+        return events.request(
+                reply -> new DashboardPracticeRequested(user, List.copyOf(rankedParts), reply));
+    }
+
+    public record DashboardPracticeTargets(Integer toeicPart, boolean vocabularyAvailable) {}
+
+    public record DashboardPracticeRequested(
+            UUID user, List<Integer> rankedParts, EventReply<DashboardPracticeTargets> reply) {}
 }

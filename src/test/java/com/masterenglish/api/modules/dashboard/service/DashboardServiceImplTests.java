@@ -61,6 +61,7 @@ class DashboardServiceImplTests {
                         vocabulary,
                         grammar,
                         results,
+                        mock(com.masterenglish.api.common.events.PracticeEvents.class),
                         notifications,
                         new DashboardProperties(new Recommendations(true)),
                         Clock.fixed(NOW, ZoneOffset.UTC));
@@ -102,16 +103,14 @@ class DashboardServiceImplTests {
         assertThat(result.studyPlan().studySession().todayActualMinutes()).isZero();
         assertThat(result.practiceStatistics().grammarLessons().status()).isEqualTo("NO_DATA");
         assertThat(result.practiceStatistics().grammarPractice().status()).isEqualTo("NO_DATA");
-        assertThat(result.practiceStatistics().toeicListening().available()).isFalse();
-        assertThat(result.practiceStatistics().toeicListening().status())
-                .isEqualTo("UNAVAILABLE_PENDING_MIGRATION");
-        assertThat(result.practiceStatistics().toeicReading().available()).isFalse();
-        assertThat(result.practiceStatistics().toeicReading().status())
-                .isEqualTo("UNAVAILABLE_PENDING_MIGRATION");
+        assertThat(result.practiceStatistics().toeicListening().available()).isTrue();
+        assertThat(result.practiceStatistics().toeicListening().status()).isEqualTo("NO_DATA");
+        assertThat(result.practiceStatistics().toeicReading().available()).isTrue();
+        assertThat(result.practiceStatistics().toeicReading().status()).isEqualTo("NO_DATA");
         assertThat(result.weaknessAnalysis().status()).isEqualTo("NO_DATA");
         assertThat(result.weaknessAnalysis().grammar().status()).isEqualTo("NO_DATA");
-        assertThat(result.weaknessAnalysis().toeicListening().available()).isFalse();
-        assertThat(result.weaknessAnalysis().toeicReading().available()).isFalse();
+        assertThat(result.weaknessAnalysis().toeicListening().available()).isTrue();
+        assertThat(result.weaknessAnalysis().toeicReading().available()).isTrue();
         assertThat(result.weaknessAnalysis().weakTopics()).isEmpty();
         assertThat(result.recommendations()).isEmpty();
     }
@@ -363,6 +362,7 @@ class DashboardServiceImplTests {
                         vocabulary,
                         grammar,
                         results,
+                        mock(com.masterenglish.api.common.events.PracticeEvents.class),
                         notifications,
                         DashboardProperties.defaults(),
                         Clock.fixed(Instant.parse("2026-03-09T12:00:00Z"), ZoneOffset.UTC));
@@ -492,6 +492,7 @@ class DashboardServiceImplTests {
                         vocabulary,
                         grammar,
                         results,
+                        mock(com.masterenglish.api.common.events.PracticeEvents.class),
                         notifications,
                         DashboardProperties.defaults(),
                         Clock.fixed(NOW, ZoneOffset.UTC));
@@ -516,5 +517,52 @@ class DashboardServiceImplTests {
         assertThat(result.learningGoal().todayActiveMinutes()).isEqualTo(20);
         assertThat(result.studyPlan().studySession().todayActualMinutes()).isEqualTo(20);
         assertThat(result.studyPlan().studySession().dailyGoalCompleted()).isTrue();
+    }
+
+    @Test
+    void countsScopesIndependentlyAndRanksPartsAtTheSampleAndAccuracyBoundaries() {
+        when(results.getPracticeSummary(eq(userId), any(), eq(TZ)))
+                .thenReturn(
+                        new PracticeSummaryView(
+                                0,
+                                0,
+                                null,
+                                List.of(),
+                                List.of(),
+                                Set.of(),
+                                List.of(
+                                        new ResultsEvents.DashboardCountView(
+                                                "TOEIC", 1, 1, 98, 59, 37, 2, 60),
+                                        new ResultsEvents.DashboardCountView(
+                                                "GRAMMAR", 1, 0, 1, 1, 0, 0, 100),
+                                        new ResultsEvents.DashboardCountView(
+                                                "VOCABULARY", 1, 0, 2, 1, 0, 1, 50),
+                                        new ResultsEvents.DashboardCountView(
+                                                "LISTENING", 1, 0, 59, 33, 24, 2, 56),
+                                        new ResultsEvents.DashboardCountView(
+                                                "READING", 1, 0, 39, 26, 13, 0, 67),
+                                        new ResultsEvents.DashboardCountView(
+                                                "PART_1", 19, 0, 19, 9, 10, 0, 47),
+                                        new ResultsEvents.DashboardCountView(
+                                                "PART_2", 20, 0, 20, 12, 8, 0, 60),
+                                        new ResultsEvents.DashboardCountView(
+                                                "PART_3", 20, 0, 20, 12, 6, 2, 60),
+                                        new ResultsEvents.DashboardCountView(
+                                                "PART_5", 20, 0, 20, 14, 6, 0, 70),
+                                        new ResultsEvents.DashboardCountView(
+                                                "PART_6", 19, 0, 19, 12, 7, 0, 63))));
+        var result = service.getLearnerDashboard(userId);
+        assertThat(result.weaknessAnalysis().grammar().status()).isEqualTo("NO_DATA");
+        assertThat(result.weaknessAnalysis().toeicListening().weakToeicParts())
+                .extracting(part -> part.partNumber())
+                .containsExactly(2, 3);
+        assertThat(result.weaknessAnalysis().toeicReading().status())
+                .isEqualTo("NO_WEAKNESS_DETECTED");
+        assertThat(result.practiceStatistics().toeicListening().submittedAttempts()).isOne();
+        assertThat(result.practiceStatistics().toeicReading().submittedAttempts()).isOne();
+        assertThat(result.practiceStatistics().toeicListening().unansweredCount()).isEqualTo(2);
+        assertThat(result.practiceStatistics().categories()).hasSize(3);
+        assertThat(result.studyPlan().goalProgress().completedPracticeAttempts()).isEqualTo(3);
+        assertThat(result.studyPlan().toeicTarget().currentScore()).isNull();
     }
 }

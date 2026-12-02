@@ -77,3 +77,87 @@ flowchart LR
 ## 10. Giới hạn chưa thể hoàn thiện & Cam kết an toàn
 - Do không có quyền truy cập kết nối DB staging/EC2 và không chạy Docker Desktop trên máy local Windows, mọi thay đổi đòi hỏi migration (`V14`/`V16`) đều đã dừng đúng quy tắc mục 8 để bảo toàn database dùng chung.
 - **Xác nhận:** Không merge PR #16 hay PR #17, không deploy bất kỳ môi trường nào, không push trực tiếp lên `main`, không force-push, không sửa checksum migration đã phát hành, và giữ nguyên worktree `wt-thong-bao`.
+
+## Bổ sung sau M07 trên dev 2210371
+
+Hai module được mở rộng theo mặt dữ liệu snapshot và outbox hiện có. [Nghiệm thu M02](../m02/02-acceptance-evidence.md) · [Nghiệm thu M10](../m10/04-acceptance-evidence.md).
+
+### Quality gate local
+
+- `gradlew.bat spotlessCheck check bootJar --no-daemon` trả mã 0 và tạo `build/libs/app.jar`. Gradle ghi `BUILD SUCCESSFUL in 30m 21s`.
+- Gradle XML ghi 193 suite, **1.234 test, 1.226 pass, 0 fail, 0 error, 8 skip**. Suite gồm kiểm tra architecture, Dashboard, Notifications, hồi quy M03–M08, Identity, Admin và migration PostgreSQL.
+- Bảy ca `ProposedDatabaseSchemaTests` đã được vô hiệu hóa từ baseline khi migration V6 và `VocabularyDatabaseMigrationTests` thay thế schema đề xuất. Một ca `AiTutorIntegrationTests.actualBrowserThroughPagesProxy` yêu cầu bật `M07_BROWSER_SMOKE`. Harness M07 chạy riêng với Mock Provider.
+- Fetch cuối xác nhận `HEAD` và `origin/dev` cùng ở `22103717630fa316bca42ffb06c36b9cc80f3288`. `origin/main` ở `599ea0883c72918d653cb78a0f5cea2490d4d086`. Working tree của `feat/m02-m10-completion` có 45 tệp tracked đã sửa và 17 tệp mới, chưa stage. `git diff --check` đạt, không có conflict. Migration bổ sung là V34.
+- Staging còn cần xác minh SMTP thật, độ trễ Dashboard, tải fan-out, scheduler và cách Web hiển thị các trường API mới.
+
+### Tệp thay đổi trên feat/m02-m10-completion
+
+<details>
+<summary>62 tệp so với baseline 2210371</summary>
+
+```text
+.env.example
+docs/database/DATA_DICTIONARY.md
+docs/database/SCHEMA_CONTRACTS.md
+docs/m02/00-completion-plan.md
+docs/m02/01-dashboard-api-contract.md
+docs/m02/02-acceptance-evidence.md
+docs/m10/00-completion-plan.md
+docs/m10/01-content-notification-adr.md
+docs/m10/02-notification-quota-policy.md
+docs/m10/03-api-contract.md
+docs/m10/04-acceptance-evidence.md
+docs/notifications/CONTRACT.md
+docs/reports/M10_IMPLEMENTATION_REPORT.md
+docs/reports/M10_M2_FINAL_REPORT.md
+docs/reports/M2_IMPLEMENTATION_REPORT.md
+src/main/java/com/masterenglish/api/common/events/ContentEvents.java
+src/main/java/com/masterenglish/api/common/events/LearningEvents.java
+src/main/java/com/masterenglish/api/common/events/NotificationEvents.java
+src/main/java/com/masterenglish/api/common/events/PracticeEvents.java
+src/main/java/com/masterenglish/api/common/events/ResultsEvents.java
+src/main/java/com/masterenglish/api/modules/admin/controller/AdminNotificationController.java
+src/main/java/com/masterenglish/api/modules/admin/dto/request/UpdateNotificationQuotaRequest.java
+src/main/java/com/masterenglish/api/modules/admin/service/AdminNotificationService.java
+src/main/java/com/masterenglish/api/modules/admin/service/impl/AdminNotificationServiceImpl.java
+src/main/java/com/masterenglish/api/modules/content/service/ContentQueryService.java
+src/main/java/com/masterenglish/api/modules/content/service/impl/ContentEventHandler.java
+src/main/java/com/masterenglish/api/modules/content/service/impl/ContentPublication.java
+src/main/java/com/masterenglish/api/modules/content/service/impl/ContentQueryServiceImpl.java
+src/main/java/com/masterenglish/api/modules/dashboard/dto/response/DashboardResponse.java
+src/main/java/com/masterenglish/api/modules/dashboard/service/impl/DashboardRecommendationBuilder.java
+src/main/java/com/masterenglish/api/modules/dashboard/service/impl/DashboardServiceImpl.java
+src/main/java/com/masterenglish/api/modules/learning/service/impl/DashboardMistakeEventHandler.java
+src/main/java/com/masterenglish/api/modules/notifications/entity/NotificationDelivery.java
+src/main/java/com/masterenglish/api/modules/notifications/entity/NotificationQuotaPolicy.java
+src/main/java/com/masterenglish/api/modules/notifications/repository/NotificationQuotaRepository.java
+src/main/java/com/masterenglish/api/modules/notifications/repository/ReminderRuleRepository.java
+src/main/java/com/masterenglish/api/modules/notifications/service/ContentNotificationService.java
+src/main/java/com/masterenglish/api/modules/notifications/service/impl/ContentNotificationServiceImpl.java
+src/main/java/com/masterenglish/api/modules/notifications/service/impl/DeliveryClaimStore.java
+src/main/java/com/masterenglish/api/modules/notifications/service/impl/EmailDeliveryWorkerImpl.java
+src/main/java/com/masterenglish/api/modules/notifications/service/impl/NotificationDispatchGate.java
+src/main/java/com/masterenglish/api/modules/notifications/service/impl/NotificationEventHandler.java
+src/main/java/com/masterenglish/api/modules/notifications/service/impl/NotificationQuotaService.java
+src/main/java/com/masterenglish/api/modules/notifications/service/impl/ReminderWriter.java
+src/main/java/com/masterenglish/api/modules/practice/service/impl/DashboardPracticeEventHandler.java
+src/main/java/com/masterenglish/api/modules/results/repository/ResultsReportRepository.java
+src/main/java/com/masterenglish/api/modules/results/service/impl/AttemptStatisticsServiceImpl.java
+src/main/resources/db/migration/V34__notification_quota_policy.sql
+src/test/java/com/masterenglish/api/MediaDatabaseMigrationTests.java
+src/test/java/com/masterenglish/api/NotificationQuotaUpgradeTests.java
+src/test/java/com/masterenglish/api/NotificationsDatabaseMigrationTests.java
+src/test/java/com/masterenglish/api/m05/PracticeEventsSurfaceTests.java
+src/test/java/com/masterenglish/api/m05/UnifiedEngineRegressionTests.java
+src/test/java/com/masterenglish/api/m06/M06ReportBudgetTests.java
+src/test/java/com/masterenglish/api/m06/M06UpgradeTests.java
+src/test/java/com/masterenglish/api/modules/admin/controller/AdminNotificationControllerIntegrationTests.java
+src/test/java/com/masterenglish/api/modules/dashboard/controller/DashboardControllerIntegrationTests.java
+src/test/java/com/masterenglish/api/modules/dashboard/service/DashboardServiceImplTests.java
+src/test/java/com/masterenglish/api/modules/notifications/service/ContentNewNotificationIntegrationTests.java
+src/test/java/com/masterenglish/api/modules/notifications/service/impl/EmailDeliveryWorkerImplTests.java
+src/test/java/com/masterenglish/api/modules/notifications/service/impl/EmailDeliveryWorkerIntegrationTests.java
+src/test/java/com/masterenglish/api/modules/results/service/impl/AttemptHistoryUnitTests.java
+```
+
+</details>

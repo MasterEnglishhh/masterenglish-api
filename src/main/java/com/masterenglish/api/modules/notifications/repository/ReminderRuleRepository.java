@@ -10,4 +10,9 @@ import org.springframework.stereotype.Repository;
 public interface ReminderRuleRepository extends JpaRepository<ReminderRule, UUID> {
 
     Optional<ReminderRule> findByCode(String code);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_READ)
+    @org.springframework.data.jpa.repository.Query(
+            "select rule from ReminderRule rule where rule.id=:id")
+    Optional<ReminderRule> findForDispatch(UUID id);
 }

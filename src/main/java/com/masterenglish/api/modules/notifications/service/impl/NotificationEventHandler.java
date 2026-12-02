@@ -91,4 +91,14 @@ class NotificationEventHandler {
                                 event.to(),
                                 event.pageable()));
     }
+
+    @ApplicationModuleListener(id = "notifications.content-first-published")
+    void on(com.masterenglish.api.common.events.ContentEvents.ContentFirstPublished event) {
+        contentNotifications.notifyFirstPublished(
+                event.itemId(),
+                event.revisionId(),
+                event.contentType(),
+                event.title(),
+                event.category());
+    }
 }

@@ -390,3 +390,7 @@ restore là các kiểm thử của bước triển khai tiếp theo.
 ## Runtime M07 remediation
 
 V33 giữ nguyên checksum, grant mặc định false và sử dụng audit hiện có. Ledger V33 tiếp tục dùng khóa duy nhất `(user_id,idempotency_key)` cùng FK tới attempt và snapshot. Preflight xác định không tạo hàng trong `ai_requests`. Usage trả về hợp lệ được ghi đầy đủ khi lớn hơn reservation, kể cả output rớt kiểm tra.
+
+## V34 · Notification quota
+
+V34 additive trên V33, giữ dữ liệu notification, outbox delivery và event publication. Các ràng buộc kiểm tra quota không âm, trần cấu hình và số usage không âm. Policy và usage không tham chiếu M01 OTP. [Policy và ranh giới dispatch](../m10/02-notification-quota-policy.md).

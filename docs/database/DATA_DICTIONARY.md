@@ -1904,3 +1904,7 @@ Không dùng SQL reference như migration nâng cấp. Kiểu/cột ở đây ph
 ## Vòng đời quyền xử lý AI M07
 
 Backend sử dụng cột `content_sources.ai_processing_allowed` của V33. `audit_logs` ghi `CONTENT_SOURCE_AI_GRANTED` và `CONTENT_SOURCE_AI_REVOKED` với `entity_type=CONTENT_SOURCE`, ID nguồn, `actor_user_id`, `created_at` và `reason`. Sửa căn cứ cấp phép và ghi audit tự thu hồi trong cùng transaction. Schema giữ nguyên V33.
+
+## V34 · Notification quota
+
+`notification_quota_policy` là singleton cấu hình ba giới hạn. `notification_user_quota_usage` khóa theo ngày UTC và learner, `notification_global_email_usage` khóa theo ngày UTC. `notification_deliveries.dispatch_started` đánh dấu dispatch của claim hiện tại. [Policy và nghĩa accounting](../m10/02-notification-quota-policy.md).

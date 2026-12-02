@@ -9,4 +9,7 @@ public interface ContentNotificationService {
      * @return number of CONTENT_NEW notifications inserted in this run
      */
     int notifyDeckFirstPublished(UUID deckId, UUID revisionId, String deckTitle, String level);
+
+    int notifyFirstPublished(
+            UUID itemId, UUID revisionId, String contentType, String title, String category);
 }

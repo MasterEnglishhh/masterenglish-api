@@ -16,8 +16,8 @@ import lombok.NoArgsConstructor;
 /**
  * One delivery per notification and channel. The OTP ciphertext columns of the approved baseline
  * stay unmapped until security mail moves to this outbox. recipientAddress is read only by the
- * delivery worker and must never be logged. Claims hold a fixed-duration {@code leaseUntil} without
- * heartbeat renewal; once expired, another worker may reclaim the delivery.
+ * delivery worker and must never be logged. The lease is refreshed once when dispatch starts. An
+ * expired lease allows another worker to reclaim the delivery.
  */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -45,6 +45,9 @@ public class NotificationDelivery {
 
     @Column(name = "attempt_count", nullable = false)
     private short attemptCount;
+
+    @Column(name = "dispatch_started", nullable = false)
+    private boolean dispatchStarted;
 
     @Column(name = "next_retry_at")
     private Instant nextRetryAt;
@@ -102,12 +105,19 @@ public class NotificationDelivery {
                 now);
     }
 
-    /** Starts one attempt; the caller only claims rows whose attempt budget is not exhausted. */
+    /** Acquires a lease. The dispatch transaction consumes the attempt budget. */
     public void claim(UUID token, Instant leaseUntil, Instant now) {
         this.status = DeliveryStatus.PROCESSING;
         this.claimToken = Objects.requireNonNull(token);
         this.leaseUntil = Objects.requireNonNull(leaseUntil);
         this.nextRetryAt = null;
+        this.dispatchStarted = false;
+        this.updatedAt = now;
+    }
+
+    public void startDispatch(Instant leaseUntil, Instant now) {
+        this.leaseUntil = Objects.requireNonNull(leaseUntil);
+        this.dispatchStarted = true;
         this.attemptCount++;
         this.updatedAt = now;
     }

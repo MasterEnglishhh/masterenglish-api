@@ -20,6 +20,8 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
 @Service
@@ -53,11 +55,18 @@ public class ContentNotificationServiceImpl implements ContentNotificationServic
     }
 
     @Override
-    public int notifyDeckFirstPublished(
-            UUID deckId, UUID revisionId, String deckTitle, String level) {
-        Objects.requireNonNull(deckId, "deckId must not be null");
-        if (!content.isItemActive(deckId)) {
-            log.debug("Skipping CONTENT_NEW for inactive or revoked deck {}", deckId);
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public int notifyDeckFirstPublished(UUID deckId, UUID revisionId, String title, String level) {
+        return notifyFirstPublished(deckId, revisionId, "DECK", title, level);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public int notifyFirstPublished(
+            UUID itemId, UUID revisionId, String contentType, String title, String category) {
+        if (!Set.of("DECK", "GRAMMAR_LESSON", "PRACTICE_SET").contains(contentType)
+                || !content.isItemActive(itemId)
+                || content.snapshot(itemId, revisionId, contentType, false).isEmpty()) {
             return 0;
         }
 
@@ -73,19 +82,21 @@ public class ContentNotificationServiceImpl implements ContentNotificationServic
                 break;
             }
             after = page.getLast().getUserId();
-            created += dispatchPage(page, deckId, deckTitle, level, mailDeliverable, now);
+            created +=
+                    dispatchPage(page, itemId, contentType, title, category, mailDeliverable, now);
         }
         if (created > 0) {
-            log.info("Created {} CONTENT_NEW notifications for deck {}", created, deckId);
+            log.info("Created {} CONTENT_NEW notifications for content {}", created, itemId);
         }
         return created;
     }
 
     private int dispatchPage(
             List<NotificationPreference> page,
-            UUID deckId,
-            String deckTitle,
-            String level,
+            UUID itemId,
+            String contentType,
+            String title,
+            String category,
             boolean mailDeliverable,
             Instant now) {
         Map<UUID, NotificationPreference> deliverablePrefs = new HashMap<>();
@@ -96,7 +107,7 @@ public class ContentNotificationServiceImpl implements ContentNotificationServic
                 continue;
             }
             deliverablePrefs.put(pref.getUserId(), pref);
-            expectedKeys.add(ReminderWriter.contentNewDeckKey(pref.getUserId(), deckId));
+            expectedKeys.add(ReminderWriter.contentNewKey(pref.getUserId(), contentType, itemId));
         }
         if (deliverablePrefs.isEmpty()) {
             return 0;
@@ -123,11 +134,12 @@ public class ContentNotificationServiceImpl implements ContentNotificationServic
             }
             String emailRecipient =
                     pref.isEmailEnabled() && mailDeliverable ? recipient.getValue() : null;
-            if (writer.createContentNewDeck(
+            if (writer.createContentNew(
                     recipient.getKey(),
-                    deckId,
-                    deckTitle,
-                    level,
+                    itemId,
+                    contentType,
+                    title,
+                    category,
                     pref.isInAppEnabled(),
                     emailRecipient,
                     now)) {
