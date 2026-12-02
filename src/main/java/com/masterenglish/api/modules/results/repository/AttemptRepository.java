@@ -473,13 +473,40 @@ public interface AttemptRepository
             value =
                     """
                     SELECT EXISTS (
-                        SELECT 1 FROM attempt_media_refs
-                        WHERE attempt_id = :attemptId AND media_asset_id = :mediaAssetId
+                        SELECT 1
+                        FROM attempts a
+                        JOIN attempt_media_refs r ON r.attempt_id = a.id
+                        WHERE a.id = :attemptId
+                          AND a.user_id = :userId
+                          AND r.media_asset_id = :mediaAssetId
+                          AND (
+                              a.status = 'SUBMITTED'
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM attempt_group_snapshots g
+                                  WHERE g.attempt_id = a.id
+                                    AND g.public_snapshot -> 'materials'
+                                        @> jsonb_build_array(
+                                            jsonb_build_object(
+                                                'media_asset_id', CAST(:mediaAssetId AS text)))
+                              )
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM attempt_question_snapshots q
+                                  WHERE q.attempt_id = a.id
+                                    AND q.question_snapshot -> 'materials'
+                                        @> jsonb_build_array(
+                                            jsonb_build_object(
+                                                'media_asset_id', CAST(:mediaAssetId AS text)))
+                              )
+                          )
                     )
                     """,
             nativeQuery = true)
-    boolean hasMediaRef(
-            @Param("attemptId") UUID attemptId, @Param("mediaAssetId") UUID mediaAssetId);
+    boolean hasAccessibleMediaRef(
+            @Param("attemptId") UUID attemptId,
+            @Param("userId") UUID userId,
+            @Param("mediaAssetId") UUID mediaAssetId);
 
     @Query(
             value =

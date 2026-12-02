@@ -10,6 +10,7 @@ import com.masterenglish.api.common.events.GrammarEvents;
 import com.masterenglish.api.common.events.PracticeEvents.SealRef;
 import com.masterenglish.api.common.events.VocabularyEvents;
 import com.masterenglish.api.modules.practice.entity.GroupMaterial;
+import com.masterenglish.api.modules.practice.entity.Question;
 import com.masterenglish.api.modules.practice.entity.QuestionGroup;
 import com.masterenglish.api.modules.practice.repository.GroupMaterialRepository;
 import com.masterenglish.api.modules.practice.repository.QuestionGroupRepository;
@@ -79,18 +80,6 @@ public class QuestionSnapshotValidator {
                     "SENTENCE_INSERTION",
                     "INSERTION_POSITION",
                     "NOT_EXCEPT");
-    private static final Set<String> M08_MATERIAL_FIELDS =
-            Set.of(
-                    "id",
-                    "position",
-                    "material_type",
-                    "usage_role",
-                    "media_id",
-                    "body",
-                    "document_key");
-    private static final Set<String> M08_MATERIAL_TYPES = Set.of("TEXT", "IMAGE", "AUDIO");
-    private static final Set<String> M08_USAGE_ROLES =
-            Set.of("STIMULUS", "TRANSCRIPT", "EXPLANATION");
     private static final int MAX_PROMPT = 10_000;
     private static final int MAX_EXPLANATION = 20_000;
     private static final int MAX_OPTION_BODY = 2_000;
@@ -167,12 +156,20 @@ public class QuestionSnapshotValidator {
         String optionOrder = validateOptionOrder(data, category);
         String questionKind = validateQuestionKind(data, category, partNumber);
         String insertSentence = validateInsertSentence(data, questionKind);
-        String blankKey = validateBlankKey(data, category, partNumber);
+        // Membership a question keeps when its revision names no group (group publication owns it).
+        Question member =
+                questions
+                        .findById(questionId)
+                        .filter(Question::isGrouped)
+                        .filter(q -> !data.path("group").isObject())
+                        .orElse(null);
+        String blankKey = validateBlankKey(data, category, partNumber, member);
         String prompt = validatePrompt(data, category, partNumber, practiceMode);
         PromptTranscript promptTranscript = validatePromptTranscript(data, category, partNumber);
         plainText(data, "explanation", MAX_EXPLANATION);
 
-        GroupContext groupCtx = validateGroup(questionId, data, category, partNumber, blankKey);
+        GroupContext groupCtx =
+                validateGroup(questionId, data, category, partNumber, blankKey, member);
         Set<UUID> topicIds = validateTopics(data.path("topic_ids"), "GRAMMAR".equals(category));
         Set<UUID> wordSenseIds = validateWordSenses(data, category);
 
@@ -310,7 +307,7 @@ public class QuestionSnapshotValidator {
                     && !data.has("insert_sentence")
                     && !data.has("refs")
                     && !data.has("evidence")
-                    && !data.has("group")) {
+                    && !data.hasNonNull("group")) {
                 return "STANDARD";
             }
             throw fail("question_kind cho TOEIC không hợp lệ.");
@@ -338,12 +335,14 @@ public class QuestionSnapshotValidator {
         return null;
     }
 
-    private static String validateBlankKey(JsonNode data, String category, Integer partNumber) {
+    private static String validateBlankKey(
+            JsonNode data, String category, Integer partNumber, Question member) {
         if ("TOEIC".equals(category) && Integer.valueOf(6).equals(partNumber)) {
+            String stored = member != null ? member.getBlankKey() : null;
             if (!data.has("question_kind") && !data.has("blank_key")) {
-                return null;
+                return stored;
             }
-            String key = text(data, "blank_key");
+            String key = data.hasNonNull("blank_key") ? text(data, "blank_key") : stored;
             if (key == null || !BLANK_KEY_PATTERN.matcher(key).matches()) {
                 throw fail("blank_key phải có dạng b1..b4 cho TOEIC Part 6.");
             }
@@ -395,7 +394,12 @@ public class QuestionSnapshotValidator {
     private record GroupContext(RawGroup group, int groupPosition, Set<UUID> mediaIds) {}
 
     private GroupContext validateGroup(
-            UUID questionId, JsonNode data, String category, Integer partNumber, String blankKey) {
+            UUID questionId,
+            JsonNode data,
+            String category,
+            Integer partNumber,
+            String blankKey,
+            Question member) {
         boolean requiresGroup =
                 "TOEIC".equals(category)
                         && (partNumber == 3
@@ -407,19 +411,25 @@ public class QuestionSnapshotValidator {
             return null;
         }
         JsonNode groupNode = data.path("group");
-        if (!groupNode.isObject()) {
+        UUID groupId;
+        int groupPos;
+        if (groupNode.isObject()) {
+            rejectUnknown(groupNode, GROUP_REF_FIELDS, "group field");
+            groupId = uuid(groupNode.path("group_id"), "group.group_id phải là UUID.");
+            JsonNode posNode = groupNode.path("group_position");
+            if (!posNode.isInt() || posNode.asInt() < 1 || posNode.asInt() > 10) {
+                throw fail("group.group_position phải là số nguyên từ 1 đến 10.");
+            }
+            groupPos = posNode.asInt();
+        } else if (member != null) {
+            groupId = member.getGroupId();
+            groupPos = member.getGroupPosition();
+        } else {
             if ((groupNode.isMissingNode() || groupNode.isNull()) && !data.has("question_kind")) {
                 return null;
             }
             throw fail("TOEIC Part " + partNumber + " phải thuộc một question group.");
         }
-        rejectUnknown(groupNode, GROUP_REF_FIELDS, "group field");
-        UUID groupId = uuid(groupNode.path("group_id"), "group.group_id phải là UUID.");
-        JsonNode posNode = groupNode.path("group_position");
-        if (!posNode.isInt() || posNode.asInt() < 1 || posNode.asInt() > 10) {
-            throw fail("group.group_position phải là số nguyên từ 1 đến 10.");
-        }
-        int groupPos = posNode.asInt();
 
         QuestionGroup group =
                 questionGroups
@@ -429,11 +439,13 @@ public class QuestionSnapshotValidator {
                 || !Objects.equals(partNumber, group.getPartNumber())) {
             throw fail("group không khớp category hoặc part_number với câu hỏi.");
         }
-        if (questions.existsByGroupIdAndGroupPositionAndIdNot(groupId, groupPos, questionId)) {
+        if (questions.existsByGroupIdAndInCurrentGroupTrueAndGroupPositionAndIdNot(
+                groupId, groupPos, questionId)) {
             throw fail("group_position đã được sử dụng bởi câu hỏi khác trong nhóm.");
         }
         if (blankKey != null
-                && questions.existsByGroupIdAndBlankKeyAndIdNot(groupId, blankKey, questionId)) {
+                && questions.existsByGroupIdAndInCurrentGroupTrueAndBlankKeyAndIdNot(
+                        groupId, blankKey, questionId)) {
             throw fail("blank_key đã được sử dụng bởi câu hỏi khác trong nhóm.");
         }
 
@@ -532,77 +544,16 @@ public class QuestionSnapshotValidator {
                     "TOEIC Part " + partNumber + " không được có material cấp câu.");
             return new ParsedMaterials(List.of(), Map.of());
         }
-        if (materialsNode.isArray() && isM08Materials(materialsNode)) {
-            validateM08Materials(materialsNode);
-            return new ParsedMaterials(List.of(), Map.of());
-        }
         ParsedMaterials parsed =
-                parseAndValidateMaterials(materialsNode, contentEvents, "materials");
+                parseAndValidateMaterials(
+                        AuthoringContentAdapter.materials(
+                                materialsNode, contentEvents::describeMedia),
+                        contentEvents,
+                        "materials");
         if ("VOCABULARY".equals(category) && parsed.materials().size() > 2) {
             throw fail("VOCABULARY chỉ hỗ trợ tối đa 2 materials.");
         }
         return parsed;
-    }
-
-    private static boolean isM08Materials(JsonNode materials) {
-        for (JsonNode mat : materials) {
-            if (mat.isObject()
-                    && (mat.has("media_id")
-                            || mat.has("usage_role")
-                            || mat.has("document_key")
-                            || mat.has("id"))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void validateM08Materials(JsonNode materials) {
-        if (!materials.isArray() || materials.size() > 10) {
-            throw fail("materials phải là mảng tối đa 10 phần tử.");
-        }
-        Set<Integer> positions = new HashSet<>();
-        for (JsonNode mat : materials) {
-            if (!mat.isObject()) {
-                throw fail("Mỗi material phải là object.");
-            }
-            rejectUnknown(mat, M08_MATERIAL_FIELDS, "material field");
-            if (mat.hasNonNull("id")) {
-                uuid(mat.path("id"), "material.id phải là UUID.");
-            }
-            JsonNode posNode = mat.path("position");
-            if (!posNode.isInt() || posNode.asInt() < 1 || !positions.add(posNode.asInt())) {
-                throw fail("material.position phải là số nguyên dương duy nhất.");
-            }
-            requireText(mat, "material_type", "material_type là bắt buộc.");
-            String type = text(mat, "material_type");
-            if (!M08_MATERIAL_TYPES.contains(type)) {
-                throw fail("material_type chỉ nhận TEXT, IMAGE hoặc AUDIO.");
-            }
-            if (mat.hasNonNull("usage_role")) {
-                String role = text(mat, "usage_role");
-                if (!M08_USAGE_ROLES.contains(role)) {
-                    throw fail("usage_role chỉ nhận STIMULUS, TRANSCRIPT hoặc EXPLANATION.");
-                }
-            }
-            if ("TEXT".equals(type)) {
-                if (mat.hasNonNull("media_id")) {
-                    throw fail("material TEXT không được chứa media_id.");
-                }
-                plainText(mat, "body", MAX_MATERIAL_BODY);
-            } else {
-                if (mat.hasNonNull("body")) {
-                    throw fail("material IMAGE/AUDIO không được chứa body.");
-                }
-                uuid(mat.path("media_id"), "material.media_id phải là UUID.");
-            }
-            if (mat.hasNonNull("document_key")) {
-                String docKey = text(mat, "document_key");
-                if (docKey == null || docKey.length() > 80) {
-                    throw fail("document_key không được vượt quá 80 ký tự.");
-                }
-            }
-        }
     }
 
     /**

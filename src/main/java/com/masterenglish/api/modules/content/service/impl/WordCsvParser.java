@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.validation.NoHtmlValidator;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -74,8 +75,7 @@ public class WordCsvParser {
             CharBuffer decoded = decoder.decode(ByteBuffer.wrap(csvBytes));
             text = decoded.toString();
         } catch (CharacterCodingException e) {
-            throw new BusinessException(
-                    ErrorCode.VALIDATION_ERROR, "CSV file is not valid UTF-8: " + e.getMessage());
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "CSV file is not valid UTF-8.");
         }
         if (text.startsWith("\uFEFF")) {
             text = text.substring(1);
@@ -154,6 +154,13 @@ public class WordCsvParser {
             if (ipa != null && ipa.length() > 150) {
                 addError(errors, "ipa", "IPA must not exceed 150 characters.");
             }
+            rejectUnsafeCsvText(errors, "externalKey", externalKey);
+            rejectUnsafeCsvText(errors, "lemma", lemma);
+            rejectUnsafeCsvText(errors, "ipa", ipa);
+            rejectUnsafeCsvText(errors, "meaningVi", meaningVi);
+            rejectUnsafeCsvText(errors, "definitionEn", definitionEn);
+            rejectUnsafeCsvText(errors, "exampleEn", exampleEn);
+            rejectUnsafeCsvText(errors, "exampleVi", exampleVi);
 
             UUID sourceId = null;
             if (sourceIdStr != null && !sourceIdStr.isBlank()) {
@@ -233,6 +240,12 @@ public class WordCsvParser {
 
     private static void addError(ArrayNode errors, String field, String message) {
         errors.addObject().put("field", field).put("message", message);
+    }
+
+    private static void rejectUnsafeCsvText(ArrayNode errors, String field, String value) {
+        if (NoHtmlValidator.containsHtmlOrControlChars(value)) {
+            addError(errors, field, field + " contains unsupported HTML or control characters.");
+        }
     }
 
     private static String sha256Hex(String input) {

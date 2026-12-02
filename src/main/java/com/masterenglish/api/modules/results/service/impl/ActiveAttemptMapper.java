@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.results.service.impl;
 
+import com.masterenglish.api.common.api.BoundedCache;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.GroupResponse;
 import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse.MaterialResponse;
@@ -29,12 +30,12 @@ final class ActiveAttemptMapper {
 
     private static final SavedAnswerResponse EMPTY_SAVED_ANSWER = new SavedAnswerResponse(null, 0);
     private static final int TEMPLATE_CACHE_MAX_ENTRIES = 1024;
-    private static final BoundedTemplateCache<String, ParsedGroupPublic> GROUP_PUBLIC_CACHE =
-            new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
-    private static final BoundedTemplateCache<String, List<MaterialTemplate>> GROUP_PRIVATE_CACHE =
-            new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
-    private static final BoundedTemplateCache<String, ParsedQuestionPublic> QUESTION_PUBLIC_CACHE =
-            new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final BoundedCache<String, ParsedGroupPublic> GROUP_PUBLIC_CACHE =
+            new BoundedCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final BoundedCache<String, List<MaterialTemplate>> GROUP_PRIVATE_CACHE =
+            new BoundedCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final BoundedCache<String, ParsedQuestionPublic> QUESTION_PUBLIC_CACHE =
+            new BoundedCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
 
     record MaterialTemplate(
             String materialKey,
@@ -263,26 +264,6 @@ final class ActiveAttemptMapper {
             String key = textOrNull(ref, "material_key");
             String anchor = textOrNull(ref, "anchor");
             out.add(new RefResponse(key, anchor));
-        }
-        return out;
-    }
-
-    static List<MaterialResponse> mapMaterials(
-            String mediaUrlPrefix, JsonNode matsNode, JsonMapper mapper) {
-        if (!matsNode.isArray() || matsNode.isEmpty()) {
-            return List.of();
-        }
-        List<MaterialResponse> out = new ArrayList<>(matsNode.size());
-        for (JsonNode m : matsNode) {
-            String key = textOrNull(m, "material_key");
-            String type = textOrNull(m, "material_type");
-            int position = m.path("position").asInt(0);
-            String mediaIdStr = textOrNull(m, "media_asset_id");
-            String mediaUrl =
-                    mediaIdStr != null ? mediaUrlPrefix + UUID.fromString(mediaIdStr) : null;
-            out.add(
-                    new MaterialResponse(
-                            key, type, position, mediaUrl, toBody(mapper, m.path("body"))));
         }
         return out;
     }

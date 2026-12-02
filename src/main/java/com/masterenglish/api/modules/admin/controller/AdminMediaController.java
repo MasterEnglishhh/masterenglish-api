@@ -69,8 +69,7 @@ public class AdminMediaController {
             return ResponseEntity.ok(result);
         } catch (IOException e) {
             throw new BusinessException(
-                    ErrorCode.VALIDATION_ERROR,
-                    "Failed to read request body stream: " + e.getMessage());
+                    ErrorCode.VALIDATION_ERROR, "Failed to read request body stream.");
         }
     }
 

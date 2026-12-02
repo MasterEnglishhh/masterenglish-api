@@ -5,6 +5,7 @@
             "common::api",
             "common::error",
             "common::events",
-            "common::pagination"
+            "common::pagination",
+            "common::validation"
         })
 package com.masterenglish.api.modules.grammar;

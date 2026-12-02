@@ -60,13 +60,17 @@ public class LearningDeckCardServiceImpl implements LearningDeckCardService {
         List<UUID> senseIds = filtered.stream().map(WordSenseCardDto::wordSenseId).toList();
 
         Set<UUID> savedSenseIds =
-                savedWordRepository.findByUserIdAndSenseIdIn(userId, senseIds).stream()
-                        .map(sw -> sw.getId().getWordSenseId())
-                        .collect(Collectors.toSet());
+                senseIds.isEmpty()
+                        ? Set.of()
+                        : savedWordRepository.findByUserIdAndSenseIdIn(userId, senseIds).stream()
+                                .map(sw -> sw.getId().getWordSenseId())
+                                .collect(Collectors.toSet());
 
         Map<UUID, UserWordProgress> progressMap =
-                progressRepository.findByUserIdAndSenseIdIn(userId, senseIds).stream()
-                        .collect(Collectors.toMap(p -> p.getId().getWordSenseId(), p -> p));
+                senseIds.isEmpty()
+                        ? Map.of()
+                        : progressRepository.findByUserIdAndSenseIdIn(userId, senseIds).stream()
+                                .collect(Collectors.toMap(p -> p.getId().getWordSenseId(), p -> p));
 
         List<WordSenseCardDto> personalized =
                 filtered.stream()
@@ -89,10 +93,15 @@ public class LearningDeckCardServiceImpl implements LearningDeckCardService {
                         .toList();
 
         // In-memory pagination for deck cards
-        int start = (int) pageable.getOffset();
-        int end = Math.min((start + pageable.getPageSize()), personalized.size());
-        List<WordSenseCardDto> pageContent =
-                start <= end ? personalized.subList(start, end) : List.of();
+        long offset = pageable.getOffset();
+        List<WordSenseCardDto> pageContent;
+        if (offset >= personalized.size()) {
+            pageContent = List.of();
+        } else {
+            int start = (int) offset;
+            int end = (int) Math.min(offset + pageable.getPageSize(), personalized.size());
+            pageContent = personalized.subList(start, end);
+        }
 
         Page<WordSenseCardDto> page = new PageImpl<>(pageContent, pageable, personalized.size());
         return PageResponse.from(page);

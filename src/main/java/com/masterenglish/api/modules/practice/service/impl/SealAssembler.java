@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.practice.service.impl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.api.BoundedCache;
 import com.masterenglish.api.common.events.PracticeEvents.SealGroup;
 import com.masterenglish.api.common.events.PracticeEvents.SealMaterial;
 import com.masterenglish.api.common.events.PracticeEvents.SealOption;
@@ -27,8 +28,8 @@ import java.util.UUID;
 /** Pure assembler from validated raw units to immutable {@link SealSource} (brief T2 §3.M5). */
 final class SealAssembler {
 
-    private static final BoundedContentCache<String, Set<String>> TRANSCRIPT_SPEAKERS_CACHE =
-            new BoundedContentCache<>();
+    private static final BoundedCache<String, Set<String>> TRANSCRIPT_SPEAKERS_CACHE =
+            new BoundedCache<>();
 
     private SealAssembler() {}
 

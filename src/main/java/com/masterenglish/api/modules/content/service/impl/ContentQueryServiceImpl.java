@@ -9,6 +9,7 @@ import com.masterenglish.api.modules.content.repository.MediaAssetRepository;
 import com.masterenglish.api.modules.content.service.ContentQueryService;
 import java.net.URI;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +77,31 @@ public class ContentQueryServiceImpl implements ContentQueryService {
             revisionRepository.lockTutorSources(uniqueIds);
         }
         return revisionRepository.areAllTutorProcessingAllowed(uniqueIds);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, String> snapshots(Map<UUID, UUID> revisionItems, String type) {
+        if (revisionItems == null || revisionItems.isEmpty()) {
+            return Map.of();
+        }
+        Set<UUID> revisionIds = new HashSet<>();
+        for (UUID revId : revisionItems.keySet()) {
+            if (revId != null) {
+                revisionIds.add(revId);
+            }
+        }
+        if (revisionIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, String> result = new LinkedHashMap<>();
+        for (var row : revisionRepository.findPublishedSnapshots(revisionIds, type)) {
+            UUID expectedItemId = revisionItems.get(row.getRevisionId());
+            if (expectedItemId != null && expectedItemId.equals(row.getItemId())) {
+                result.put(row.getRevisionId(), row.getSnapshot());
+            }
+        }
+        return Collections.unmodifiableMap(result);
     }
 
     @Override

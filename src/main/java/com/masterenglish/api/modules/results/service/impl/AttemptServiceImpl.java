@@ -36,6 +36,7 @@ import com.masterenglish.api.modules.results.repository.AttemptRepository.Result
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultOptionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultQuestionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.SavedAnswerRow;
+import com.masterenglish.api.modules.results.service.AttemptRateLimitStore;
 import com.masterenglish.api.modules.results.service.AttemptService;
 import com.masterenglish.api.modules.results.service.GradingOutcome;
 import com.masterenglish.api.modules.results.service.LockedAttempt;
@@ -58,6 +59,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -101,6 +104,7 @@ public class AttemptServiceImpl implements AttemptService {
     private final ResultsQueryWindow queryWindow;
     private final com.masterenglish.api.common.events.LearningEvents learningEvents;
 
+    @Autowired
     public AttemptServiceImpl(
             IdentityEvents identityEvents,
             PracticeEvents practiceEvents,
@@ -111,7 +115,8 @@ public class AttemptServiceImpl implements AttemptService {
             JsonMapper jsonMapper,
             Clock clock,
             ResultsQueryWindow queryWindow,
-            com.masterenglish.api.common.events.LearningEvents learningEvents) {
+            com.masterenglish.api.common.events.LearningEvents learningEvents,
+            ObjectProvider<AttemptRateLimitStore> attemptRateLimitStore) {
         this.identityEvents = identityEvents;
         this.practiceEvents = practiceEvents;
         this.contentEvents = contentEvents;
@@ -122,7 +127,12 @@ public class AttemptServiceImpl implements AttemptService {
         this.readOnlyTx.setReadOnly(true);
         this.jsonMapper = jsonMapper;
         this.clock = clock;
-        this.rateLimiter = new AttemptRateLimiter(clock);
+        this.rateLimiter =
+                new AttemptRateLimiter(
+                        clock,
+                        attemptRateLimitStore != null
+                                ? attemptRateLimitStore.getIfAvailable()
+                                : null);
         this.queryWindow = queryWindow;
         this.learningEvents = learningEvents;
     }
@@ -137,9 +147,18 @@ public class AttemptServiceImpl implements AttemptService {
 
         for (int attempt = 0; ; attempt++) {
             try {
+                // Only the first attempt is charged; stale-seal retries reuse the same request.
+                boolean chargeRateLimit = attempt == 0;
                 StartTxOutcome outcome =
                         tx.execute(
-                                status -> doStart(userId, requestId, requestHash, mode, request));
+                                status ->
+                                        doStart(
+                                                userId,
+                                                requestId,
+                                                requestHash,
+                                                mode,
+                                                request,
+                                                chargeRateLimit));
                 if (outcome.createdResult() != null) {
                     return outcome.createdResult();
                 }
@@ -340,6 +359,7 @@ public class AttemptServiceImpl implements AttemptService {
         if (request == null || request.expectedVersion() == null || request.expectedVersion() < 0) {
             throw validation("expectedVersion must be a non-negative integer.");
         }
+        rateLimiter.checkSaveAnswer(userId);
         SaveAnswerOutcome outcome =
                 tx.execute(
                         status -> doSaveAnswer(userId, attemptId, snapshotId, requestId, request));
@@ -577,7 +597,7 @@ public class AttemptServiceImpl implements AttemptService {
         if (!attempts.existsByIdAndUserId(attemptId, userId)) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Attempt not found.");
         }
-        if (!attempts.hasMediaRef(attemptId, mediaAssetId)) {
+        if (!attempts.hasAccessibleMediaRef(attemptId, userId, mediaAssetId)) {
             throw new BusinessException(
                     ErrorCode.RESOURCE_NOT_FOUND, "Media not found in this attempt.");
         }
@@ -594,7 +614,8 @@ public class AttemptServiceImpl implements AttemptService {
             UUID requestId,
             String requestHash,
             String mode,
-            StartAttemptRequest request) {
+            StartAttemptRequest request,
+            boolean chargeRateLimit) {
         identityEvents.verifyAndLockUser(userId);
 
         Optional<ReplayRow> existing = attempts.findReplayRow(userId, requestId);
@@ -602,7 +623,9 @@ public class AttemptServiceImpl implements AttemptService {
             return new StartTxOutcome(null, replayExisting(userId, request, existing.get()));
         }
 
-        rateLimiter.checkStart(userId);
+        if (chargeRateLimit) {
+            rateLimiter.checkStart(userId);
+        }
 
         Instant now = now();
         attempts.abandonIdleAttempts(userId, now.minus(ResultsLimits.ABANDON_AFTER), now);

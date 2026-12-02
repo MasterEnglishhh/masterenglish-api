@@ -9,7 +9,6 @@ import com.masterenglish.api.modules.identity.entity.AuthSession;
 import com.masterenglish.api.modules.identity.entity.RefreshToken;
 import com.masterenglish.api.modules.identity.entity.RevokeReason;
 import com.masterenglish.api.modules.identity.entity.User;
-import com.masterenglish.api.modules.identity.entity.UserStatus;
 import com.masterenglish.api.modules.identity.repository.AuthSessionRepository;
 import com.masterenglish.api.modules.identity.repository.RefreshTokenRepository;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
@@ -72,6 +71,14 @@ public class AuthSessionServiceImpl implements AuthSessionService {
                                                 ErrorCode.UNAUTHENTICATED,
                                                 "Email hoặc mật khẩu không chính xác"));
         Instant now = clock.instant();
+        if (user.getEmailVerifiedAt() == null || (!user.isActive() && !user.isLockExpired(now))) {
+            throw new BusinessException(
+                    ErrorCode.UNAUTHENTICATED, "Email hoặc mật khẩu không chính xác");
+        }
+        if (user.isLockExpired(now)) {
+            user.unlock();
+            user = users.saveAndFlush(user);
+        }
 
         long activeCount = authSessionRepository.countActiveSessions(user.getId(), now);
         if (activeCount >= MAX_ACTIVE_SESSIONS) {
@@ -184,11 +191,17 @@ public class AuthSessionServiceImpl implements AuthSessionService {
 
         User user = session.getUser();
         if (user == null
-                || !user.isActive()
                 || user.getEmailVerifiedAt() == null
-                || user.getStatus() == UserStatus.LOCKED) {
+                || (!user.isActive() && !user.isLockExpired(now))) {
             throw new BusinessException(
                     ErrorCode.UNAUTHENTICATED, "Phiên làm việc không hợp lệ hoặc đã hết hạn.");
+        }
+        if (user.isLockExpired(now)) {
+            user = users.findByIdForUpdate(user.getId()).orElse(user);
+            if (user.isLockExpired(now)) {
+                user.unlock();
+                user = users.saveAndFlush(user);
+            }
         }
 
         String newRawRefreshToken = jwtTokenService.generateRawRefreshToken();
@@ -272,9 +285,8 @@ public class AuthSessionServiceImpl implements AuthSessionService {
                 .map(AuthSession::getUser)
                 .filter(
                         user ->
-                                user.isActive()
-                                        && user.getEmailVerifiedAt() != null
-                                        && user.getStatus() != UserStatus.LOCKED
+                                user.getEmailVerifiedAt() != null
+                                        && (user.isActive() || user.isLockExpired(now))
                                         && user.getAuthVersion() == userAuthVersion);
     }
 }

@@ -8,17 +8,19 @@ import com.masterenglish.api.modules.identity.dto.response.LoginResult;
 import com.masterenglish.api.modules.identity.dto.response.RefreshResult;
 import com.masterenglish.api.modules.identity.entity.RevokeReason;
 import com.masterenglish.api.modules.identity.entity.User;
-import com.masterenglish.api.modules.identity.entity.UserStatus;
 import com.masterenglish.api.modules.identity.repository.RefreshTokenRepository;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import com.masterenglish.api.modules.identity.service.AuthSessionService;
 import com.masterenglish.api.modules.identity.service.AuthenticationService;
 import com.masterenglish.api.modules.identity.service.RateLimiterService;
 import java.text.Normalizer;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -37,6 +39,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenService jwtTokenService;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final Clock clock;
 
     public AuthenticationServiceImpl(
             UserRepository userRepository,
@@ -45,6 +48,25 @@ public class AuthenticationServiceImpl implements AuthenticationService {
             PasswordEncoder passwordEncoder,
             JwtTokenService jwtTokenService,
             RefreshTokenRepository refreshTokenRepository) {
+        this(
+                userRepository,
+                authSessionService,
+                rateLimiterService,
+                passwordEncoder,
+                jwtTokenService,
+                refreshTokenRepository,
+                Clock.systemUTC());
+    }
+
+    @Autowired
+    public AuthenticationServiceImpl(
+            UserRepository userRepository,
+            AuthSessionService authSessionService,
+            RateLimiterService rateLimiterService,
+            PasswordEncoder passwordEncoder,
+            JwtTokenService jwtTokenService,
+            RefreshTokenRepository refreshTokenRepository,
+            Clock clock) {
         this.userRepository =
                 Objects.requireNonNull(userRepository, "userRepository must not be null");
         this.authSessionService =
@@ -58,6 +80,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         this.refreshTokenRepository =
                 Objects.requireNonNull(
                         refreshTokenRepository, "refreshTokenRepository must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     @Override
@@ -70,6 +93,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
                         ? userRepository.findForAuthenticationByEmail(email.strip())
                         : Optional.empty();
 
+        Instant now = clock.instant();
         boolean valid = false;
         User user = null;
 
@@ -82,11 +106,10 @@ public class AuthenticationServiceImpl implements AuthenticationService {
                             && passwordEncoder.matches(
                                     Normalizer.normalize(password, Normalizer.Form.NFC),
                                     user.getPasswordHash());
-            boolean active = user.isActive();
             boolean emailVerified = user.getEmailVerifiedAt() != null;
-            boolean notLocked = user.getStatus() != UserStatus.LOCKED;
+            boolean eligibleStatus = user.isActive() || user.isLockExpired(now);
 
-            valid = passwordMatches && active && emailVerified && notLocked;
+            valid = passwordMatches && emailVerified && eligibleStatus;
         } else {
             passwordEncoder.matches(password != null ? password : "", DUMMY_BCRYPT_HASH);
         }

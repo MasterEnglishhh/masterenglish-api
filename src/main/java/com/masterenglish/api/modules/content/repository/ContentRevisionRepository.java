@@ -5,6 +5,7 @@ import com.masterenglish.api.modules.content.repository.fragment.ContentRevision
 import com.masterenglish.api.modules.content.repository.fragment.PronunciationOperations;
 import com.masterenglish.api.modules.content.repository.fragment.PublishedContentOperations;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,6 +32,17 @@ public interface ContentRevisionRepository
     int findMaxVersionNoByContentItemId(@Param("contentItemId") UUID contentItemId);
 
     List<ContentRevision> findByContentItemIdOrderByVersionNoDesc(UUID contentItemId);
+
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT ON (r.content_item_id) r.*
+                    FROM content_revisions r
+                    WHERE r.content_item_id IN (:itemIds)
+                    ORDER BY r.content_item_id, r.version_no DESC
+                    """,
+            nativeQuery = true)
+    List<ContentRevision> findLatestByContentItemIds(@Param("itemIds") Collection<UUID> itemIds);
 
     org.springframework.data.domain.Page<ContentRevision> findByContentItemId(
             UUID contentItemId, org.springframework.data.domain.Pageable pageable);
@@ -188,5 +200,35 @@ public interface ContentRevisionRepository
         String getBucket();
 
         String getKey();
+    }
+
+    interface RevisionAsset {
+        UUID getRevisionId();
+
+        UUID getWordId();
+
+        String getBucket();
+
+        String getKey();
+    }
+
+    interface SenseAsset {
+        UUID getRevisionId();
+
+        String getSenseId();
+
+        UUID getWordId();
+
+        String getBucket();
+
+        String getKey();
+    }
+
+    interface RevisionSnapshotRow {
+        UUID getRevisionId();
+
+        UUID getItemId();
+
+        String getSnapshot();
     }
 }

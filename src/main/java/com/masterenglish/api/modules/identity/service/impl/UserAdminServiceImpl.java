@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.identity.service.impl;
 
 import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.api.SearchPatterns;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.IdentityEvents.UserView;
@@ -55,7 +56,7 @@ public class UserAdminServiceImpl implements UserAdminService {
             } catch (IllegalArgumentException ignored) {
             }
         }
-        String searchPattern = cleanSearch != null ? "%" + cleanSearch.toLowerCase() + "%" : null;
+        String searchPattern = SearchPatterns.lowerContainsPattern(cleanSearch);
         Page<User> usersPage =
                 userRepository.findAdminUsers(searchPattern, role, statusEnum, pageable);
 
@@ -123,6 +124,15 @@ public class UserAdminServiceImpl implements UserAdminService {
                                 () ->
                                         new BusinessException(
                                                 ErrorCode.RESOURCE_NOT_FOUND, "User not found"));
+        if (actorId != null
+                && actorId.equals(id)
+                && user.getUserRoles().stream()
+                        .anyMatch(ur -> ur.getRole().getCode() == RoleCode.SYSTEM_ADMIN)
+                && !roles.contains(RoleCode.SYSTEM_ADMIN)) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Quản trị viên hệ thống không thể tự gỡ vai trò SYSTEM_ADMIN của chính mình.");
+        }
 
         List<Role> targetRoles =
                 roles.stream()
@@ -162,6 +172,10 @@ public class UserAdminServiceImpl implements UserAdminService {
     @Override
     @Transactional
     public UserView lockUser(UUID id, String reason, Instant lockedUntil, UUID actorId) {
+        if (actorId != null && actorId.equals(id)) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Không thể tự khóa tài khoản của chính mình.");
+        }
         User user =
                 userRepository
                         .findByIdForUpdate(id)
@@ -216,7 +230,7 @@ public class UserAdminServiceImpl implements UserAdminService {
     @Override
     @Transactional(readOnly = true)
     public long countActiveUsers() {
-        return userRepository.count(); // or filtered by ACTIVE
+        return userRepository.countByStatus(UserStatus.ACTIVE);
     }
 
     private static UserView userView(

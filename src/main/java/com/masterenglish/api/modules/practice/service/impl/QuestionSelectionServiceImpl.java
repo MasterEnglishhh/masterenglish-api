@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.practice.service.impl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.api.BoundedCache;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.error.StaleSealSelectionException;
@@ -66,12 +67,9 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
     private final LearningEvents learningEvents;
     private final ObjectMapper objectMapper;
     private final SourceIntegrityValidator validator;
-    private final BoundedContentCache<String, List<SealRef>> refsCache =
-            new BoundedContentCache<>();
-    private final BoundedContentCache<String, List<RawOption>> optionsCache =
-            new BoundedContentCache<>();
-    private final BoundedContentCache<UUID, CachedFixedSeal> fixedSealCache =
-            new BoundedContentCache<>();
+    private final BoundedCache<String, List<SealRef>> refsCache = new BoundedCache<>();
+    private final BoundedCache<String, List<RawOption>> optionsCache = new BoundedCache<>();
+    private final BoundedCache<UUID, CachedFixedSeal> fixedSealCache = new BoundedCache<>();
 
     public QuestionSelectionServiceImpl(
             PracticeSetRepository practiceSets,

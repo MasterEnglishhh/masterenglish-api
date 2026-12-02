@@ -14,7 +14,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -74,18 +73,23 @@ public class DueQueueServiceImpl implements DueQueueService {
         List<UserWordProgress> dueItems =
                 progressRepository.findEligibleDue(
                         userId, deckId, serverNow, PageRequest.of(0, boundedLimit));
+        if (dueItems.isEmpty()) {
+            return new DueQueueResponse(totalDue, List.of());
+        }
 
-        List<WordSenseCardDto> cards = new ArrayList<>();
+        List<UUID> dueSenseIds = dueItems.stream().map(p -> p.getId().getWordSenseId()).toList();
+        Set<UUID> savedSenseIds =
+                savedWordRepository.findByUserIdAndSenseIdIn(userId, dueSenseIds).stream()
+                        .map(sw -> sw.getId().getWordSenseId())
+                        .collect(Collectors.toSet());
+        Map<UUID, WordSenseCardDto> resolvedCards =
+                deckId == null ? vocabulary.getCardsBySenseIds(Set.copyOf(dueSenseIds)) : deckCards;
+
+        List<WordSenseCardDto> cards = new ArrayList<>(dueItems.size());
         for (UserWordProgress p : dueItems) {
-            Optional<WordSenseCardDto> cardOpt =
-                    deckId == null
-                            ? vocabulary.getCardBySenseId(p.getId().getWordSenseId())
-                            : Optional.ofNullable(deckCards.get(p.getId().getWordSenseId()));
-            if (cardOpt.isPresent()) {
-                WordSenseCardDto card = cardOpt.get();
-                boolean isSaved =
-                        savedWordRepository.existsByIdUserIdAndIdWordSenseId(
-                                userId, card.wordSenseId());
+            WordSenseCardDto card = resolvedCards.get(p.getId().getWordSenseId());
+            if (card != null) {
+                boolean isSaved = savedSenseIds.contains(card.wordSenseId());
                 WordSenseCardDto.ProgressSummaryDto progressDto =
                         new WordSenseCardDto.ProgressSummaryDto(
                                 p.getRepetitions(),

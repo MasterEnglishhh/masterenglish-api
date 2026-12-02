@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.validation.NoHtmlValidator;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CharsetDecoder;
@@ -26,7 +27,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class QuestionBankJsonParser {
 
-    private static final Pattern HTML_PATTERN = Pattern.compile("<\\s*/?\\s*[a-zA-Z!]");
     private static final Pattern BLANK_PATTERN = Pattern.compile("\\{\\{blank:([^}]+)\\}\\}");
 
     private static final Set<String> ROOT_ALLOWED_FIELDS =
@@ -93,8 +93,7 @@ public class QuestionBankJsonParser {
         try {
             root = mapper.readTree(jsonBytes);
         } catch (Exception e) {
-            throw new BusinessException(
-                    ErrorCode.VALIDATION_ERROR, "Malformed JSON content: " + e.getMessage());
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Malformed JSON content.");
         }
 
         if (!root.isObject()) {
@@ -247,14 +246,14 @@ public class QuestionBankJsonParser {
             errors.add("prompt là bắt buộc.");
         } else if (prompt.length() > 10000) {
             errors.add("prompt vượt quá 10000 ký tự.");
-        } else if (HTML_PATTERN.matcher(prompt).find()) {
+        } else if (NoHtmlValidator.containsHtmlOrControlChars(prompt)) {
             errors.add("prompt không được chứa thẻ HTML.");
         }
 
         String explanation = text(qNode, "explanation");
         if (explanation != null && explanation.length() > 20000) {
             errors.add("explanation vượt quá 20000 ký tự.");
-        } else if (explanation != null && HTML_PATTERN.matcher(explanation).find()) {
+        } else if (explanation != null && NoHtmlValidator.containsHtmlOrControlChars(explanation)) {
             errors.add("explanation không được chứa thẻ HTML.");
         }
 
@@ -290,7 +289,7 @@ public class QuestionBankJsonParser {
                     String body = text(opt, "body");
                     if (body == null || body.isBlank()) {
                         errors.add("options.body là bắt buộc.");
-                    } else if (HTML_PATTERN.matcher(body).find()) {
+                    } else if (NoHtmlValidator.containsHtmlOrControlChars(body)) {
                         errors.add("options.body không được chứa thẻ HTML.");
                     }
                 }
@@ -332,7 +331,7 @@ public class QuestionBankJsonParser {
             errors.add("title là bắt buộc.");
         } else if (title.length() > 200) {
             errors.add("title vượt quá 200 ký tự.");
-        } else if (HTML_PATTERN.matcher(title).find()) {
+        } else if (NoHtmlValidator.containsHtmlOrControlChars(title)) {
             errors.add("title không được chứa thẻ HTML.");
         }
 
@@ -343,6 +342,10 @@ public class QuestionBankJsonParser {
                 errors.add("materials phải là mảng từ 1 đến 10 phần tử.");
             } else {
                 for (JsonNode m : mats) {
+                    if (containsUnsafeHtmlInNode(m)) {
+                        errors.add("materials không được chứa thẻ HTML hoặc ký tự điều khiển.");
+                        break;
+                    }
                     String matType = text(m, "material_type");
                     String role = text(m, "usage_role");
                     if ("TEXT".equals(matType) && "STIMULUS".equals(role)) {
@@ -402,6 +405,23 @@ public class QuestionBankJsonParser {
     private static String text(JsonNode node, String field) {
         JsonNode val = node.path(field);
         return val.isTextual() ? val.asText().strip() : null;
+    }
+
+    private static boolean containsUnsafeHtmlInNode(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return false;
+        }
+        if (node.isTextual()) {
+            return NoHtmlValidator.containsHtmlOrControlChars(node.asText());
+        }
+        if (node.isContainerNode()) {
+            for (JsonNode child : node) {
+                if (containsUnsafeHtmlInNode(child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private String serializeErrors(List<String> errors) {

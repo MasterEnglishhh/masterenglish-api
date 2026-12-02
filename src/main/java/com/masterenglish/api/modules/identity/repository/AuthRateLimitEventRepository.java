@@ -31,4 +31,19 @@ public interface AuthRateLimitEventRepository extends JpaRepository<AuthRateLimi
     @Modifying
     @Query("DELETE FROM AuthRateLimitEvent e WHERE e.rateLimit.id = :rateLimitId")
     void deleteByRateLimitId(@Param("rateLimitId") UUID rateLimitId);
+
+    @Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM auth_rate_limit_events
+                    WHERE id IN (
+                        SELECT id FROM auth_rate_limit_events
+                        WHERE occurred_at < :cutoff
+                        ORDER BY occurred_at ASC
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteExpiredEvents(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
 }

@@ -1,10 +1,12 @@
 package com.masterenglish.api.modules.identity.repository;
 
 import com.masterenglish.api.modules.identity.entity.AuthRateLimit;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,6 +16,31 @@ import org.springframework.stereotype.Repository;
 public interface AuthRateLimitRepository extends JpaRepository<AuthRateLimit, UUID> {
 
     Optional<AuthRateLimit> findByScopeAndSubjectHash(String scope, String subjectHash);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM AuthRateLimit r WHERE r.scope = :scope AND r.subjectHash = :subjectHash")
+    Optional<AuthRateLimit> findByScopeAndSubjectHashForUpdate(
+            @Param("scope") String scope, @Param("subjectHash") String subjectHash);
+
+    @Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM auth_rate_limits
+                    WHERE id IN (
+                        SELECT id FROM auth_rate_limits
+                        WHERE (blocked_until IS NULL OR blocked_until < :cutoff)
+                          AND updated_at < :cutoff
+                          AND NOT EXISTS (
+                              SELECT 1 FROM auth_rate_limit_events e
+                              WHERE e.rate_limit_id = auth_rate_limits.id
+                          )
+                        ORDER BY updated_at ASC
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteStaleRateLimits(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
 
     @Modifying
     @Query(

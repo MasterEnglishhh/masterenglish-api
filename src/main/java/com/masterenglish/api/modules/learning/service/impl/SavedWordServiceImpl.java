@@ -11,8 +11,11 @@ import com.masterenglish.api.modules.learning.repository.UserSavedWordRepository
 import com.masterenglish.api.modules.learning.service.SavedWordService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -64,13 +67,17 @@ public class SavedWordServiceImpl implements SavedWordService {
     public PageResponse<SavedWordDto> getSavedWords(
             UUID userId, String cefrLevel, Pageable pageable) {
         Page<UserSavedWord> page = savedWordRepository.findEligible(userId, cefrLevel, pageable);
+        Set<UUID> senseIds =
+                page.getContent().stream()
+                        .map(sw -> sw.getId().getWordSenseId())
+                        .collect(Collectors.toSet());
+        Map<UUID, WordSenseCardDto> cardsBySenseId =
+                senseIds.isEmpty() ? Map.of() : vocabulary.getCardsBySenseIds(senseIds);
 
-        List<SavedWordDto> dtos = new ArrayList<>();
+        List<SavedWordDto> dtos = new ArrayList<>(page.getContent().size());
         for (UserSavedWord sw : page.getContent()) {
-            Optional<WordSenseCardDto> cardOpt =
-                    vocabulary.getCardBySenseId(sw.getId().getWordSenseId());
-            if (cardOpt.isPresent()) {
-                WordSenseCardDto card = cardOpt.get();
+            WordSenseCardDto card = cardsBySenseId.get(sw.getId().getWordSenseId());
+            if (card != null) {
                 if (cefrLevel == null || cefrLevel.equalsIgnoreCase(card.cefrLevel())) {
                     dtos.add(
                             new SavedWordDto(

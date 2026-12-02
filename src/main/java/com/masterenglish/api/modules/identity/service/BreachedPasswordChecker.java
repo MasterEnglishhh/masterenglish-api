@@ -11,25 +11,58 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** Only a five-character hash prefix leaves this server; never a password or full hash. */
 @Slf4j
 @Service
 public class BreachedPasswordChecker {
+
+    private static final Duration CIRCUIT_COOLDOWN = Duration.ofSeconds(30);
+
     private final RegistrationProperties properties;
-    private final HttpClient client =
-            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+    private final Clock clock;
+    private final HttpClient client;
+    private final AtomicReference<Instant> circuitOpenUntil = new AtomicReference<>();
 
     public BreachedPasswordChecker(RegistrationProperties properties) {
-        this.properties = properties;
+        this(properties, Clock.systemUTC());
+    }
+
+    @Autowired
+    public BreachedPasswordChecker(RegistrationProperties properties, Clock clock) {
+        this(
+                properties,
+                clock,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
+    }
+
+    BreachedPasswordChecker(RegistrationProperties properties, Clock clock, HttpClient client) {
+        this.properties = Objects.requireNonNull(properties, "properties must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.client = Objects.requireNonNull(client, "client must not be null");
     }
 
     public void rejectIfBreached(String password) {
         if (!properties.breachCheckEnabled()) return;
+        Instant now = clock.instant();
+        Instant openUntil = circuitOpenUntil.get();
+        if (openUntil != null && openUntil.isAfter(now)) {
+            if (properties.isBreachCheckFailOpen()) {
+                log.warn(
+                        "Password breach check bypassed while circuit is open until {}", openUntil);
+                return;
+            }
+            throw unavailable();
+        }
         String hash;
         try {
             hash =
@@ -46,7 +79,7 @@ public class BreachedPasswordChecker {
                                 URI.create(
                                         "https://api.pwnedpasswords.com/range/"
                                                 + hash.substring(0, 5)))
-                        .timeout(Duration.ofSeconds(5))
+                        .timeout(Duration.ofSeconds(3))
                         .header("Add-Padding", "true")
                         .header("User-Agent", "MasterEnglish-Password-Check")
                         .GET()
@@ -54,9 +87,16 @@ public class BreachedPasswordChecker {
         try {
             var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
             try (var body = response.body()) {
-                if (response.statusCode() != 200) throw unavailable();
+                if (response.statusCode() != 200) {
+                    handleUnavailable(now, "status=" + response.statusCode());
+                    return;
+                }
                 byte[] bytes = body.readNBytes(200001);
-                if (bytes.length > 200000) throw unavailable();
+                if (bytes.length > 200000) {
+                    handleUnavailable(now, "response-too-large");
+                    return;
+                }
+                circuitOpenUntil.set(null);
                 if (matchesRange(hash.substring(5), new String(bytes, StandardCharsets.US_ASCII))) {
                     throw new BusinessException(
                             ErrorCode.PASSWORD_REJECTED,
@@ -65,10 +105,22 @@ public class BreachedPasswordChecker {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw unavailable();
+            handleUnavailable(now, "interrupted");
         } catch (IOException e) {
-            throw unavailable();
+            handleUnavailable(now, e.getClass().getSimpleName());
         }
+    }
+
+    private void handleUnavailable(Instant now, String reason) {
+        circuitOpenUntil.set(now.plus(CIRCUIT_COOLDOWN));
+        if (properties.isBreachCheckFailOpen()) {
+            log.warn(
+                    "Password breach check unavailable ({}); failing open for {}s",
+                    reason,
+                    CIRCUIT_COOLDOWN.toSeconds());
+            return;
+        }
+        throw unavailable();
     }
 
     static boolean matchesRange(String suffix, String response) {

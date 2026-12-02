@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.results.service.impl;
 
+import com.masterenglish.api.common.api.BoundedCache;
 import com.masterenglish.api.common.events.PracticeEvents.SealGroup;
 import com.masterenglish.api.common.events.PracticeEvents.SealMaterial;
 import com.masterenglish.api.common.events.PracticeEvents.SealOption;
@@ -44,10 +45,10 @@ final class SnapshotBuilder {
 
     static final int TEMPLATE_CACHE_MAX_ENTRIES = 1024;
 
-    private static final BoundedTemplateCache<GroupTemplateKey, GroupTemplate>
-            GROUP_TEMPLATE_CACHE = new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
-    private static final BoundedTemplateCache<QuestionTemplateKey, QuestionTemplate>
-            QUESTION_TEMPLATE_CACHE = new BoundedTemplateCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final BoundedCache<GroupTemplateKey, GroupTemplate> GROUP_TEMPLATE_CACHE =
+            new BoundedCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
+    private static final BoundedCache<QuestionTemplateKey, QuestionTemplate>
+            QUESTION_TEMPLATE_CACHE = new BoundedCache<>(TEMPLATE_CACHE_MAX_ENTRIES);
     private static final HexFormat HEX_FORMAT = HexFormat.of();
     private static final ThreadLocal<MessageDigest> SHA256_DIGEST =
             ThreadLocal.withInitial(

@@ -74,4 +74,26 @@ public interface AccountChallengeOperations {
             nativeQuery = true)
     void invalidateOpenRegistrationRequests(
             @Param("userId") UUID userId, @Param("now") Instant now);
+
+    @Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM otp_challenges
+                    WHERE id IN (
+                        SELECT c.id FROM otp_challenges c
+                        WHERE c.expires_at < :cutoff
+                          AND NOT EXISTS (
+                              SELECT 1 FROM registration_requests r WHERE r.otp_challenge_id = c.id
+                          )
+                          AND NOT EXISTS (
+                              SELECT 1 FROM password_reset_grants g WHERE g.otp_challenge_id = c.id
+                          )
+                        ORDER BY c.expires_at ASC
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteExpiredOtpChallenges(
+            @Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
 }

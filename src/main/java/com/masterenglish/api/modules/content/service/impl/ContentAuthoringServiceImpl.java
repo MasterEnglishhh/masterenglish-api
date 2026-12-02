@@ -9,6 +9,7 @@ import com.masterenglish.api.common.error.FieldViolation;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.validation.HttpUrlValidator;
+import com.masterenglish.api.common.validation.NoHtmlValidator;
 import com.masterenglish.api.modules.content.dto.response.ContentItemResponse;
 import com.masterenglish.api.modules.content.dto.response.ContentRevisionResponse;
 import com.masterenglish.api.modules.content.dto.response.ContentSourceResponse;
@@ -151,10 +152,6 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
 
     private static final java.util.regex.Pattern SLUG_PATTERN =
             java.util.regex.Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
-    private static final java.util.regex.Pattern HTML_PATTERN =
-            java.util.regex.Pattern.compile(
-                    "</?[a-zA-Z][a-zA-Z0-9-]*(?:\\s[^>]*|/)?>|<!--|<!doctype",
-                    java.util.regex.Pattern.CASE_INSENSITIVE);
 
     public ContentAuthoringServiceImpl(
             ContentSourceRepository sourceRepository,
@@ -940,7 +937,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "title vượt quá 200 ký tự.");
             }
-            if (HTML_PATTERN.matcher(title).find()) {
+            if (NoHtmlValidator.containsHtmlOrControlChars(title)) {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "title không được chứa thẻ HTML.");
             }
@@ -969,7 +966,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "title vượt quá 200 ký tự.");
             }
-            if (HTML_PATTERN.matcher(title).find()) {
+            if (NoHtmlValidator.containsHtmlOrControlChars(title)) {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "title không được chứa thẻ HTML.");
             }
@@ -1077,7 +1074,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "prompt must be a string.");
             }
             String prompt = data.path("prompt").asText();
-            if (HTML_PATTERN.matcher(prompt).find()) {
+            if (NoHtmlValidator.containsHtmlOrControlChars(prompt)) {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "prompt không được chứa thẻ HTML.");
             }
@@ -1092,7 +1089,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                         ErrorCode.VALIDATION_ERROR, "explanation must be a string.");
             }
             String explanation = data.path("explanation").asText();
-            if (HTML_PATTERN.matcher(explanation).find()) {
+            if (NoHtmlValidator.containsHtmlOrControlChars(explanation)) {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "explanation không được chứa thẻ HTML.");
             }
@@ -1183,7 +1180,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                                 ErrorCode.VALIDATION_ERROR, "options.body must be a string.");
                     }
                     String body = option.path("body").asText();
-                    if (HTML_PATTERN.matcher(body).find()) {
+                    if (NoHtmlValidator.containsHtmlOrControlChars(body)) {
                         throw new BusinessException(
                                 ErrorCode.VALIDATION_ERROR,
                                 "options.body không được chứa thẻ HTML.");
@@ -1235,7 +1232,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "name must be a string.");
             }
             String name = data.path("name").asText();
-            if (HTML_PATTERN.matcher(name).find()) {
+            if (NoHtmlValidator.containsHtmlOrControlChars(name)) {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "HTML is not allowed in grammar content.");
             }
@@ -1250,7 +1247,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                         ErrorCode.VALIDATION_ERROR, "description must be a string.");
             }
             String desc = data.path("description").asText();
-            if (HTML_PATTERN.matcher(desc).find()) {
+            if (NoHtmlValidator.containsHtmlOrControlChars(desc)) {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "HTML is not allowed in grammar content.");
             }
@@ -1299,7 +1296,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "title must be a string.");
             }
             String title = data.path("title").asText();
-            if (HTML_PATTERN.matcher(title).find()) {
+            if (NoHtmlValidator.containsHtmlOrControlChars(title)) {
                 throw new BusinessException(
                         ErrorCode.VALIDATION_ERROR, "HTML is not allowed in grammar content.");
             }
@@ -1403,7 +1400,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                                 ErrorCode.VALIDATION_ERROR, "heading text must be a string.");
                     }
                     String text = block.path("text").asText();
-                    if (HTML_PATTERN.matcher(text).find()) {
+                    if (NoHtmlValidator.containsHtmlOrControlChars(text)) {
                         throw new BusinessException(
                                 ErrorCode.VALIDATION_ERROR,
                                 "HTML is not allowed in grammar content.");
@@ -1422,7 +1419,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                                 ErrorCode.VALIDATION_ERROR, "paragraph text must be a string.");
                     }
                     String text = block.path("text").asText();
-                    if (HTML_PATTERN.matcher(text).find()) {
+                    if (NoHtmlValidator.containsHtmlOrControlChars(text)) {
                         throw new BusinessException(
                                 ErrorCode.VALIDATION_ERROR,
                                 "HTML is not allowed in grammar content.");
@@ -1442,7 +1439,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                                 ErrorCode.VALIDATION_ERROR, "note text must be a string.");
                     }
                     String text = block.path("text").asText();
-                    if (HTML_PATTERN.matcher(text).find()) {
+                    if (NoHtmlValidator.containsHtmlOrControlChars(text)) {
                         throw new BusinessException(
                                 ErrorCode.VALIDATION_ERROR,
                                 "HTML is not allowed in grammar content.");
@@ -1461,7 +1458,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                                 ErrorCode.VALIDATION_ERROR, "example_en must be a string.");
                     }
                     String en = block.path("example_en").asText();
-                    if (HTML_PATTERN.matcher(en).find()) {
+                    if (NoHtmlValidator.containsHtmlOrControlChars(en)) {
                         throw new BusinessException(
                                 ErrorCode.VALIDATION_ERROR,
                                 "HTML is not allowed in grammar content.");
@@ -1477,7 +1474,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                                 ErrorCode.VALIDATION_ERROR, "example_vi must be a string.");
                     }
                     String vi = block.path("example_vi").asText();
-                    if (HTML_PATTERN.matcher(vi).find()) {
+                    if (NoHtmlValidator.containsHtmlOrControlChars(vi)) {
                         throw new BusinessException(
                                 ErrorCode.VALIDATION_ERROR,
                                 "HTML is not allowed in grammar content.");
@@ -1515,7 +1512,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                                         ErrorCode.VALIDATION_ERROR, "table cell must be a string.");
                             }
                             String cellText = cell.asText();
-                            if (HTML_PATTERN.matcher(cellText).find()) {
+                            if (NoHtmlValidator.containsHtmlOrControlChars(cellText)) {
                                 throw new BusinessException(
                                         ErrorCode.VALIDATION_ERROR,
                                         "HTML is not allowed in grammar content.");

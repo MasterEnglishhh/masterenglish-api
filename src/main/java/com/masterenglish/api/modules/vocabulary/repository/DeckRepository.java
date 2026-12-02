@@ -21,8 +21,8 @@ public interface DeckRepository extends JpaRepository<Deck, UUID> {
     @Query(
             "SELECT d FROM Deck d "
                     + "JOIN CatalogVisibleItem i ON i.id = d.id "
-                    + "WHERE lower(d.title) LIKE lower(concat('%', :q, '%'))")
-    Page<Deck> searchByTitle(@Param("q") String q, Pageable pageable);
+                    + "WHERE lower(d.title) LIKE :qPattern ESCAPE '\\'")
+    Page<Deck> searchByTitle(@Param("qPattern") String qPattern, Pageable pageable);
 
     @Query(
             "SELECT d FROM Deck d "
@@ -33,10 +33,10 @@ public interface DeckRepository extends JpaRepository<Deck, UUID> {
     @Query(
             "SELECT d FROM Deck d "
                     + "JOIN CatalogVisibleItem i ON i.id = d.id "
-                    + "WHERE lower(d.title) LIKE lower(concat('%', :q, '%')) "
+                    + "WHERE lower(d.title) LIKE :qPattern ESCAPE '\\' "
                     + "AND d.level = :level")
     Page<Deck> searchByTitleAndLevel(
-            @Param("q") String q, @Param("level") String level, Pageable pageable);
+            @Param("qPattern") String qPattern, @Param("level") String level, Pageable pageable);
 
     @Query(
             "SELECT d FROM Deck d "

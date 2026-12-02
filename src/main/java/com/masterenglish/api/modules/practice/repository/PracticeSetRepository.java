@@ -55,32 +55,6 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
         int getGroupCount();
     }
 
-    interface SealUnitRow {
-        UUID getSetId();
-
-        UUID getSetRevisionId();
-
-        String getCategory();
-
-        Integer getSetPartNumber();
-
-        String getSelectionMode();
-
-        String getSelectionConfig();
-
-        Integer getTimeLimitSeconds();
-
-        UUID getTopicId();
-
-        UUID getDeckId();
-
-        Integer getItemPosition();
-
-        UUID getQuestionId();
-
-        UUID getGroupId();
-    }
-
     interface FixedSealVersionRow {
         UUID getSetId();
 
@@ -134,7 +108,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                         LEFT JOIN catalog_visible_items vg
                             ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
                         LEFT JOIN questions qs ON qs.id = si.question_id
-                        LEFT JOIN questions qg ON qg.group_id = si.group_id
+                        LEFT JOIN questions qg ON qg.group_id = si.group_id AND qg.in_current_group
                         LEFT JOIN catalog_visible_items vq
                             ON vq.id = COALESCE(qs.id, qg.id)
                             AND vq.published_revision_id = COALESCE(qs.published_revision_id, qg.published_revision_id)
@@ -217,7 +191,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                                             WHERE g.id = si.group_id AND g.category = 'TOEIC'
                                         )
                                         OR NOT EXISTS (
-                                            SELECT 1 FROM questions q WHERE q.group_id = si.group_id
+                                            SELECT 1 FROM questions q WHERE q.group_id = si.group_id AND q.in_current_group
                                         )
                                         OR EXISTS (
                                             SELECT 1
@@ -225,7 +199,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                                             LEFT JOIN catalog_visible_items vq
                                                 ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
                                             WHERE q.group_id = si.group_id
-                                              AND (vq.id IS NULL OR q.category <> ps.category)
+                                              AND q.in_current_group AND (vq.id IS NULL OR q.category <> ps.category)
                                         )
                                     )
                               )
@@ -293,7 +267,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                         LEFT JOIN catalog_visible_items vg
                             ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
                         LEFT JOIN questions qs ON qs.id = si.question_id
-                        LEFT JOIN questions qg ON qg.group_id = si.group_id
+                        LEFT JOIN questions qg ON qg.group_id = si.group_id AND qg.in_current_group
                         LEFT JOIN catalog_visible_items vq
                             ON vq.id = COALESCE(qs.id, qg.id)
                             AND vq.published_revision_id = COALESCE(qs.published_revision_id, qg.published_revision_id)
@@ -312,33 +286,13 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                            count(*) AS questionCount,
                            count(DISTINCT q.group_id) AS groupCount
                     FROM set_items si
-                    JOIN questions q ON q.id = si.question_id OR q.group_id = si.group_id
+                    JOIN questions q ON q.id = si.question_id OR (q.group_id = si.group_id AND q.in_current_group)
                     WHERE si.set_id = :setId AND q.part_number IS NOT NULL
                     GROUP BY q.part_number
                     ORDER BY q.part_number
                     """,
             nativeQuery = true)
     List<PartBreakdownRow> findPartBreakdown(@Param("setId") UUID setId);
-
-    @Query(
-            value =
-                    """
-                    SELECT ps.id AS setId, ps.published_revision_id AS setRevisionId,
-                           ps.category AS category, ps.part_number AS setPartNumber,
-                           ps.selection_mode AS selectionMode, ps.selection_config::text AS selectionConfig,
-                           ps.time_limit_seconds AS timeLimitSeconds,
-                           ps.topic_id AS topicId, ps.deck_id AS deckId,
-                           si.position AS itemPosition, si.question_id AS questionId, si.group_id AS groupId
-                    FROM practice_sets ps
-                    JOIN catalog_visible_items ci
-                        ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
-                    LEFT JOIN set_items si ON si.set_id = ps.id
-                    WHERE ps.id = :setId
-                    ORDER BY si.position
-                    FOR SHARE OF ps
-                    """,
-            nativeQuery = true)
-    List<SealUnitRow> findSealUnits(@Param("setId") UUID setId);
 
     // Keep all_visible rule in sync with findCatalogRows; locks practice tables FOR SHARE without
     // joining content-owned tables.
@@ -407,7 +361,7 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                             JOIN question_groups g ON g.id = si.group_id
                             LEFT JOIN catalog_visible_items vg
                                 ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
-                            JOIN questions q ON q.group_id = g.id
+                            JOIN questions q ON q.group_id = g.id AND q.in_current_group
                             LEFT JOIN catalog_visible_items vq
                                 ON vq.id = q.id AND vq.published_revision_id = q.published_revision_id
                             WHERE si.set_id = ps.id AND si.group_id IS NOT NULL
@@ -419,6 +373,4 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
                     """,
             nativeQuery = true)
     Optional<FixedSealVersionRow> findFixedSealVersion(@Param("setId") UUID setId);
-
-    Optional<PracticeSet> findByIdAndCategory(UUID id, String category);
 }

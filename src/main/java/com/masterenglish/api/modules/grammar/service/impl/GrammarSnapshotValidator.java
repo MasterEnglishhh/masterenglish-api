@@ -5,6 +5,7 @@ import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.SnapshotValidationRequested;
+import com.masterenglish.api.common.validation.NoHtmlValidator;
 import com.masterenglish.api.modules.grammar.repository.GrammarTopicRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
@@ -24,11 +25,6 @@ public class GrammarSnapshotValidator {
     static final String LESSON = "GRAMMAR_LESSON";
 
     private static final Pattern SLUG = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
-    // Matches tags, comments and doctype only; comparison symbols such as "x < y" pass.
-    private static final Pattern HTML =
-            Pattern.compile(
-                    "</?[a-zA-Z][a-zA-Z0-9-]*(?:\\s[^>]*|/)?>|<!--|<!doctype",
-                    Pattern.CASE_INSENSITIVE);
     private static final Set<String> DIFFICULTIES = Set.of("BASIC", "INTERMEDIATE", "ADVANCED");
     private static final Set<String> BLOCK_TYPES =
             Set.of("heading", "paragraph", "note", "example", "table");
@@ -248,7 +244,7 @@ public class GrammarSnapshotValidator {
     }
 
     private static void rejectHtml(String text) {
-        if (HTML.matcher(text).find()) {
+        if (NoHtmlValidator.containsHtmlOrControlChars(text)) {
             fail("HTML is not allowed in grammar content.");
         }
     }

@@ -9,6 +9,7 @@ import com.masterenglish.api.modules.vocabulary.dto.response.DeckDto;
 import com.masterenglish.api.modules.vocabulary.dto.response.WordDetailDto;
 import com.masterenglish.api.modules.vocabulary.dto.response.WordListDto;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -28,6 +29,8 @@ public interface VocabularyQueryService {
     List<WordSenseCardDto> getDeckCards(UUID deckId);
 
     Optional<WordSenseCardDto> getCardBySenseId(UUID wordSenseId);
+
+    Map<UUID, WordSenseCardDto> getCardsBySenseIds(Set<UUID> wordSenseIds);
 
     WordSenseCardDto resolveReviewCard(
             UUID senseId, UUID wordId, UUID revisionId, UUID deckId, UUID deckRevisionId);

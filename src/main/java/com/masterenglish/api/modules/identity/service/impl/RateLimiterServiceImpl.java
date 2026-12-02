@@ -112,19 +112,21 @@ public class RateLimiterServiceImpl implements RateLimiterService {
         String emailHash = subjects.emailHash(email);
 
         rateLimitRepository
-                .findByScopeAndSubjectHash(LoginRateLimitSubjects.EMAIL_SCOPE, emailHash)
+                .findByScopeAndSubjectHashForUpdate(LoginRateLimitSubjects.EMAIL_SCOPE, emailHash)
                 .ifPresent(
                         rateLimit -> {
                             rateLimit.blockUntil(null);
                             rateLimit.resetAt(now);
-                            rateLimitRepository.save(rateLimit);
+                            rateLimitRepository.saveAndFlush(rateLimit);
                             eventRepository.deleteByRateLimitId(rateLimit.getId());
                         });
     }
 
     private void recordFailureForSubject(
             String scope, String subjectHash, long threshold, Instant now) {
-        AuthRateLimit rateLimit = getOrCreateRateLimit(scope, subjectHash);
+        // Lock the parent bucket row before counting/inserting events so concurrent failures
+        // under READ COMMITTED serialize instead of undercounting the sliding window.
+        AuthRateLimit rateLimit = lockOrCreateRateLimit(scope, subjectHash, now);
 
         eventRepository.save(new AuthRateLimitEvent(rateLimit, now));
 
@@ -135,23 +137,23 @@ public class RateLimiterServiceImpl implements RateLimiterService {
 
         if (recentFailures >= threshold) {
             rateLimit.blockUntil(now.plusSeconds(LoginRateLimitSubjects.BLOCK_SECONDS));
-            rateLimitRepository.save(rateLimit);
+            rateLimitRepository.saveAndFlush(rateLimit);
         }
     }
 
-    private AuthRateLimit getOrCreateRateLimit(String scope, String subjectHash) {
+    private AuthRateLimit lockOrCreateRateLimit(String scope, String subjectHash, Instant now) {
         return rateLimitRepository
-                .findByScopeAndSubjectHash(scope, subjectHash)
+                .findByScopeAndSubjectHashForUpdate(scope, subjectHash)
                 .orElseGet(
                         () -> {
                             rateLimitRepository.insertIfNotExists(
-                                    UUID.randomUUID(), scope, subjectHash, clock.instant());
+                                    UUID.randomUUID(), scope, subjectHash, now);
                             return rateLimitRepository
-                                    .findByScopeAndSubjectHash(scope, subjectHash)
+                                    .findByScopeAndSubjectHashForUpdate(scope, subjectHash)
                                     .orElseThrow(
                                             () ->
                                                     new IllegalStateException(
-                                                            "Failed to get or create rate limit"));
+                                                            "Failed to lock or create rate limit"));
                         });
     }
 }

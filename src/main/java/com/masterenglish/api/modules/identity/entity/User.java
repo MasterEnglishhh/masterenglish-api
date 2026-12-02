@@ -228,4 +228,12 @@ public class User extends BaseEntity {
     public boolean isActive() {
         return status == UserStatus.ACTIVE && emailVerifiedAt != null;
     }
+
+    public boolean isLockExpired(Instant now) {
+        return status == UserStatus.LOCKED && lockedUntil != null && !lockedUntil.isAfter(now);
+    }
+
+    public boolean isEffectivelyLocked(Instant now) {
+        return status == UserStatus.LOCKED && (lockedUntil == null || lockedUntil.isAfter(now));
+    }
 }

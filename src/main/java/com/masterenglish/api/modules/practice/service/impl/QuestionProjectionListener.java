@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.GroupedQuestionCheckRequested;
 import com.masterenglish.api.common.events.ContentEvents.RevisionPublished;
 import com.masterenglish.api.modules.practice.entity.Question;
@@ -20,6 +21,7 @@ import com.masterenglish.api.modules.practice.repository.QuestionWordRepository;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -38,6 +40,7 @@ public class QuestionProjectionListener {
     private final QuestionTopicRepository questionTopics;
     private final QuestionWordRepository questionWords;
     private final ObjectMapper mapper;
+    private final ContentEvents contentEvents;
     private final Clock clock;
 
     public QuestionProjectionListener(
@@ -47,6 +50,7 @@ public class QuestionProjectionListener {
             QuestionTopicRepository questionTopics,
             QuestionWordRepository questionWords,
             ObjectMapper mapper,
+            ContentEvents contentEvents,
             Clock clock) {
         this.questions = questions;
         this.questionOptions = questionOptions;
@@ -54,6 +58,7 @@ public class QuestionProjectionListener {
         this.questionTopics = questionTopics;
         this.questionWords = questionWords;
         this.mapper = mapper;
+        this.contentEvents = contentEvents;
         this.clock = clock;
     }
 
@@ -81,16 +86,11 @@ public class QuestionProjectionListener {
         String category = data.hasNonNull("category") ? data.path("category").asText() : "GRAMMAR";
         Integer partNumber =
                 data.hasNonNull("part_number") ? data.path("part_number").asInt() : null;
-        JsonNode groupNode = data.get("group");
-        UUID groupId =
-                groupNode != null && groupNode.isObject() && groupNode.hasNonNull("group_id")
-                        ? UUID.fromString(groupNode.path("group_id").asText())
-                        : null;
-        Integer groupPosition =
-                groupNode != null && groupNode.isObject() && groupNode.hasNonNull("group_position")
-                        ? groupNode.path("group_position").asInt()
-                        : null;
-        String blankKey = nullableText(data, "blank_key");
+        Optional<Question> existing = questions.findById(id);
+        GroupRef ref = groupRef(data, existing);
+        UUID groupId = ref.groupId();
+        Integer groupPosition = ref.groupPosition();
+        String blankKey = ref.blankKey();
         String optionOrder =
                 data.hasNonNull("option_order") ? data.path("option_order").asText() : "FIXED";
         String rawQuestionKind = nullableText(data, "question_kind");
@@ -121,11 +121,32 @@ public class QuestionProjectionListener {
                 UUID.fromString(data.path("answer_key").path("correctOptionId").asText());
         var now = clock.instant();
 
-        questions
-                .findById(id)
-                .ifPresentOrElse(
-                        q ->
-                                q.replaceWith(
+        existing.ifPresentOrElse(
+                q ->
+                        q.replaceWith(
+                                revisionId,
+                                category,
+                                partNumber,
+                                groupId,
+                                groupPosition,
+                                blankKey,
+                                optionOrder,
+                                questionKind,
+                                insertSentence,
+                                promptSpeaker,
+                                promptTranscript,
+                                type,
+                                mode,
+                                difficulty,
+                                prompt,
+                                explanation,
+                                refs,
+                                evidence,
+                                now),
+                () ->
+                        questions.save(
+                                new Question(
+                                        id,
                                         revisionId,
                                         category,
                                         partNumber,
@@ -144,30 +165,7 @@ public class QuestionProjectionListener {
                                         explanation,
                                         refs,
                                         evidence,
-                                        now),
-                        () ->
-                                questions.save(
-                                        new Question(
-                                                id,
-                                                revisionId,
-                                                category,
-                                                partNumber,
-                                                groupId,
-                                                groupPosition,
-                                                blankKey,
-                                                optionOrder,
-                                                questionKind,
-                                                insertSentence,
-                                                promptSpeaker,
-                                                promptTranscript,
-                                                type,
-                                                mode,
-                                                difficulty,
-                                                prompt,
-                                                explanation,
-                                                refs,
-                                                evidence,
-                                                now)));
+                                        now)));
 
         questionOptions.deleteByQuestionId(id);
         questionOptions.flush();
@@ -189,7 +187,9 @@ public class QuestionProjectionListener {
         questionMaterials.deleteByQuestionId(id);
         questionMaterials.flush();
         List<QuestionMaterial> mats = new ArrayList<>();
-        for (JsonNode m : data.path("materials")) {
+        for (JsonNode m :
+                AuthoringContentAdapter.materials(
+                        data.path("materials"), contentEvents::describeMedia)) {
             String key = m.path("material_key").asText();
             String matType = m.path("material_type").asText();
             String visibility = m.path("visibility").asText();
@@ -236,6 +236,33 @@ public class QuestionProjectionListener {
             questionWords.flush();
         }
     }
+
+    /**
+     * Group membership of a revision. A revision that names no group keeps the membership a group
+     * publication already gave the question; only the group's own children list assigns it.
+     */
+    private static GroupRef groupRef(JsonNode data, Optional<Question> existing) {
+        JsonNode groupNode = data.get("group");
+        boolean namesGroup = groupNode != null && groupNode.isObject();
+        String blankKey = nullableText(data, "blank_key");
+        if (!namesGroup && existing.map(Question::isGrouped).orElse(false)) {
+            Question member = existing.get();
+            return new GroupRef(
+                    member.getGroupId(),
+                    member.getGroupPosition(),
+                    blankKey != null ? blankKey : member.getBlankKey());
+        }
+        return new GroupRef(
+                namesGroup && groupNode.hasNonNull("group_id")
+                        ? UUID.fromString(groupNode.path("group_id").asText())
+                        : null,
+                namesGroup && groupNode.hasNonNull("group_position")
+                        ? groupNode.path("group_position").asInt()
+                        : null,
+                blankKey);
+    }
+
+    private record GroupRef(UUID groupId, Integer groupPosition, String blankKey) {}
 
     private static String nullableText(JsonNode node, String field) {
         JsonNode value = node.get(field);

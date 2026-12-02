@@ -47,4 +47,20 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, UUID> 
             @Param("userId") UUID userId,
             @Param("reason") com.masterenglish.api.modules.identity.entity.RevokeReason reason,
             @Param("now") Instant now);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM auth_sessions
+                    WHERE id IN (
+                        SELECT id FROM auth_sessions
+                        WHERE expires_at < :cutoff
+                           OR (revoked_at IS NOT NULL AND revoked_at < :cutoff)
+                        ORDER BY expires_at ASC
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteExpiredSessions(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
 }

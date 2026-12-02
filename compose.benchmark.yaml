@@ -1,12 +1,12 @@
-# Benchmark stack for the t3.small target (T7). Not for development or production.
+# Benchmark stack for 50-100 concurrent learners (1 API instance: 2 vCPU / 2 GiB RAM). Not for production.
 name: masterenglish-bench
 
 services:
   postgres:
     image: postgres:17
-    mem_limit: 384m
-    cpus: 0.5
-    shm_size: 64mb
+    mem_limit: 512m
+    cpus: 1.0
+    shm_size: 128mb
     environment:
       POSTGRES_DB: masterenglish
       POSTGRES_USER: masterenglish
@@ -14,13 +14,13 @@ services:
     command:
       - postgres
       - -c
-      - shared_buffers=64MB
+      - shared_buffers=128MB
       - -c
-      - max_connections=30
+      - max_connections=50
       - -c
       - work_mem=4MB
       - -c
-      - effective_cache_size=192MB
+      - effective_cache_size=384MB
       - -c
       - shared_preload_libraries=pg_stat_statements
       - -c
@@ -31,23 +31,25 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U masterenglish -d masterenglish"]
       interval: 5s
+      timeout: 5s
       retries: 12
 
   api:
     build: .
-    mem_limit: 768m
-    cpus: 1.0
+    mem_limit: 2g
+    cpus: 2.0
     depends_on: { postgres: { condition: service_healthy } }
     environment:
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65.0 -XX:+ExitOnOutOfMemoryError"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/masterenglish
       SPRING_DATASOURCE_USERNAME: masterenglish
       SPRING_DATASOURCE_PASSWORD: ${BENCH_DB_PASSWORD}
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "5"
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "12"
       SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "30000"
       JWT_SECRET: ${BENCH_JWT_SECRET:?}
       OTP_HMAC_SECRET: ${BENCH_OTP_SECRET:?}
       RATE_LIMIT_SECRET: ${BENCH_RATE_LIMIT_SECRET:?}
+      APP_REGISTRATION_BREACH_CHECK_FAIL_OPEN: "true"
       APP_SECURITY_COOKIE_SECURE: "false"
       MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,metrics"
     ports: ["127.0.0.1:28080:8080"]
@@ -56,10 +58,10 @@ services:
     build:
       context: ../masterenglish-web
       args: { BACKEND_URL: "http://api:8080" }
-    mem_limit: 384m
-    cpus: 0.5
+    mem_limit: 512m
+    cpus: 1.0
     environment:
-      NODE_OPTIONS: "--max-old-space-size=256"
+      NODE_OPTIONS: "--max-old-space-size=384"
     depends_on: [api]
     ports: ["127.0.0.1:23000:3000"]
 
@@ -70,5 +72,8 @@ services:
     environment:
       BASE_URL: http://web:3000
       BENCH_PASSWORD: ${BENCH_PASSWORD:?}
+      BURST_VUS: ${BENCH_BURST_VUS:-10}
+      STEADY_VUS: ${BENCH_STEADY_VUS:-15}
+      STEADY_DURATION: ${BENCH_STEADY_DURATION:-5m}
     volumes: ["./scripts/benchmark:/scripts:ro", "./build/benchmark:/out"]
     command: ["run", "--summary-export=/out/k6-summary.json", "--out", "json=/out/k6-raw.json", "/scripts/m05.js"]

@@ -420,7 +420,7 @@
   - `403 Forbidden`: Không đủ quyền (yêu cầu `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`) hoặc thiếu token CSRF.
 
 #### `POST /api/v1/admin/content/question-groups`
-- **Mô tả:** Tạo bản thảo nhóm câu hỏi mới (`QUESTION_GROUP`) kèm revision DRAFT (versionNo = 1). Hỗ trợ partial draft. Hỗ trợ tạo inline các câu hỏi con (`children`) hoặc liên kết câu hỏi đã có qua `question_id`.
+- **Mô tả:** Tạo bản thảo nhóm câu hỏi mới (`QUESTION_GROUP`) kèm revision DRAFT (versionNo = 1). Hỗ trợ partial draft. Hỗ trợ tạo inline các câu hỏi con (`children`) hoặc liên kết câu hỏi đã có qua `question_id`. Học liệu nhận dạng soạn thảo (`document_key`, `usage_role`, `media_id`, `body`) hoặc dạng M05 (`material_key`, `visibility`, `media_asset_id`). Học liệu `TEXT` được chuyển thành `RICH_TEXT` (dòng trống tách đoạn, `{{blank:key}}` tạo chỗ trống). Học liệu `IMAGE` cần `body.alt_text`; học liệu `AUDIO` lấy `duration_seconds` từ media nếu không khai. Khi publish, nhóm TOEIC được kiểm luật học liệu và luật câu con theo Part.
 - **Request Body:**
 ```json
 {
@@ -458,12 +458,12 @@
 ```
 - **Response:** `201 Created` (`AdminContentItemDto`).
 - **Lỗi:**
-  - `400 Bad Request`: Trường dữ liệu không thuộc allowlist (`category`, `part_number`, `group_type`, `title`, `materials`, `children`), độ sâu JSON vượt trần, chứa HTML, `materials` không hợp lệ (`material_type` phải là `TEXT`, `IMAGE`, `AUDIO`), hoặc câu hỏi con vi phạm ràng buộc.
+  - `400 Bad Request`: Trường dữ liệu không thuộc allowlist (`category`, `part_number`, `group_type`, `title`, `materials`, `children`), độ sâu JSON vượt trần, chứa HTML, `materials` không hợp lệ (`material_type` phải là `TEXT`, `IMAGE`, `AUDIO` hoặc `TRANSCRIPT`), hoặc câu hỏi con vi phạm ràng buộc.
   - `401 Unauthorized`: Chưa đăng nhập.
   - `403 Forbidden`: Không đủ quyền hoặc thiếu token CSRF.
 
 #### `POST /api/v1/admin/content/practice-sets`
-- **Mô tả:** Tạo bản thảo bộ đề luyện tập mới (`PRACTICE_SET`) kèm revision DRAFT (versionNo = 1). Hỗ trợ partial draft.
+- **Mô tả:** Tạo bản thảo bộ đề luyện tập mới (`PRACTICE_SET`) kèm revision DRAFT (versionNo = 1). Hỗ trợ partial draft. `FIXED` nhận `entries` (`question_id` hoặc `group_id`, kèm `pinned_revision_id`). `DYNAMIC` nhận `selection_config` theo category: `version: 1`, `question_count` (1–100), `difficulty` tùy chọn, `topic_ids` (GRAMMAR), `deck_id` hoặc `mode` (VOCABULARY); `part_number` đặt ở bộ đề (TOEIC). Khi publish, cấu hình được chuyển thành bộ chọn câu (`questionCount`, `partNumbers`, `grammarTopicIds`) và deck lưu riêng; nguồn câu được kiểm theo category.
 - **Request Body:**
 ```json
 {
@@ -474,7 +474,8 @@
     "selection_config": {},
     "entries": [
       {
-        "item_id": "18000000-0000-0000-0000-000000000001",
+        "question_id": "18000000-0000-0000-0000-000000000001",
+        "pinned_revision_id": "18000000-0000-0000-0000-000000000002",
         "position": 1
       }
     ],

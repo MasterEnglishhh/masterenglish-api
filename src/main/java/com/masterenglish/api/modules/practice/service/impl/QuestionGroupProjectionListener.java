@@ -5,6 +5,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.common.error.BusinessException;
+import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.RevisionPublished;
 import com.masterenglish.api.modules.practice.entity.GroupMaterial;
 import com.masterenglish.api.modules.practice.entity.Question;
@@ -14,9 +17,8 @@ import com.masterenglish.api.modules.practice.repository.QuestionGroupRepository
 import com.masterenglish.api.modules.practice.repository.QuestionRepository;
 import java.time.Clock;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -33,6 +35,8 @@ public class QuestionGroupProjectionListener {
     private final GroupMaterialRepository groupMaterials;
     private final QuestionRepository questions;
     private final ObjectMapper mapper;
+    private final ContentEvents contentEvents;
+    private final StoredUnitValidator storedUnits;
     private final Clock clock;
 
     public QuestionGroupProjectionListener(
@@ -40,11 +44,15 @@ public class QuestionGroupProjectionListener {
             GroupMaterialRepository groupMaterials,
             QuestionRepository questions,
             ObjectMapper mapper,
+            ContentEvents contentEvents,
+            StoredUnitValidator storedUnits,
             Clock clock) {
         this.questionGroups = questionGroups;
         this.groupMaterials = groupMaterials;
         this.questions = questions;
         this.mapper = mapper;
+        this.contentEvents = contentEvents;
+        this.storedUnits = storedUnits;
         this.clock = clock;
     }
 
@@ -84,94 +92,77 @@ public class QuestionGroupProjectionListener {
         groupMaterials.deleteByGroupId(id);
         groupMaterials.flush();
 
-        if (data.hasNonNull("materials") && data.path("materials").isArray()) {
+        JsonNode materialsNode = data.path("materials");
+        if (materialsNode.isArray()) {
             List<GroupMaterial> materials = new ArrayList<>();
-            for (JsonNode mat : data.path("materials")) {
-                int pos = mat.path("position").asInt();
+            for (JsonNode mat :
+                    AuthoringContentAdapter.materials(
+                            materialsNode, contentEvents::describeMedia)) {
+                String key = mat.path("material_key").asText();
                 String matType = mat.path("material_type").asText();
-                boolean m05Format =
-                        mat.hasNonNull("material_key")
-                                || mat.hasNonNull("media_asset_id")
-                                || mat.hasNonNull("visibility");
-                if (m05Format) {
-                    String key = mat.path("material_key").asText();
-                    String visibility = mat.path("visibility").asText();
-                    String usageRole =
-                            "TRANSCRIPT".equals(matType)
-                                    ? "TRANSCRIPT"
-                                    : ("AFTER_SUBMIT".equals(visibility)
-                                            ? "EXPLANATION"
-                                            : "STIMULUS");
-                    UUID mediaId =
-                            mat.hasNonNull("media_asset_id")
-                                    ? UUID.fromString(mat.path("media_asset_id").asText())
-                                    : null;
-                    materials.add(
-                            new GroupMaterial(
-                                    UUID.nameUUIDFromBytes((id + ":gmat:" + key).getBytes(UTF_8)),
-                                    id,
-                                    pos,
-                                    key,
-                                    matType,
-                                    usageRole,
-                                    mediaId,
-                                    mat.path("body").toString()));
-                } else {
-                    UUID matId =
-                            mat.hasNonNull("id")
-                                    ? UUID.fromString(mat.path("id").asText())
-                                    : UUID.randomUUID();
-                    String docKey =
-                            mat.hasNonNull("document_key")
-                                    ? mat.path("document_key").asText()
-                                    : ("doc_" + pos);
-                    String role =
-                            mat.hasNonNull("usage_role")
-                                    ? mat.path("usage_role").asText()
-                                    : "STIMULUS";
-                    UUID mediaId =
-                            mat.hasNonNull("media_id")
-                                    ? UUID.fromString(mat.path("media_id").asText())
-                                    : null;
-                    String bodyJson = serializeBody(mat.get("body"));
-                    materials.add(
-                            new GroupMaterial(
-                                    matId, id, pos, docKey, matType, role, mediaId, bodyJson));
-                }
+                String visibility = mat.path("visibility").asText();
+                String usageRole =
+                        "TRANSCRIPT".equals(matType)
+                                ? "TRANSCRIPT"
+                                : ("AFTER_SUBMIT".equals(visibility) ? "EXPLANATION" : "STIMULUS");
+                UUID mediaId =
+                        mat.hasNonNull("media_asset_id")
+                                ? UUID.fromString(mat.path("media_asset_id").asText())
+                                : null;
+                materials.add(
+                        new GroupMaterial(
+                                UUID.nameUUIDFromBytes((id + ":gmat:" + key).getBytes(UTF_8)),
+                                id,
+                                mat.path("position").asInt(),
+                                key,
+                                matType,
+                                usageRole,
+                                mediaId,
+                                mat.path("body").toString()));
             }
             groupMaterials.saveAll(materials);
             groupMaterials.flush();
         }
 
         if (data.hasNonNull("children") && data.path("children").isArray()) {
-            Set<UUID> currentChildIds = new HashSet<>();
+            // Free every current position and blank_key before children claim them again, so the
+            // partial unique indexes on current members never see a stale slot.
+            for (Question current :
+                    questions.findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(id)) {
+                current.retireFromGroup();
+            }
+            questions.flush();
             for (JsonNode child : data.path("children")) {
                 UUID qId = UUID.fromString(child.path("question_id").asText());
-                currentChildIds.add(qId);
                 int pos = child.path("position").asInt();
                 String blankKey =
                         child.hasNonNull("blank_key") ? child.path("blank_key").asText() : null;
                 Question question = questions.findByIdForUpdate(qId).orElseThrow();
+                if ("TOEIC".equals(category)
+                        && !Objects.equals(question.getPartNumber(), partNumber)) {
+                    // Checked before the flush: a wrong Part would otherwise trip questions_c13 as
+                    // a 500.
+                    throw new BusinessException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Câu con không cùng Part với nhóm (V-14): " + qId);
+                }
                 question.assignGroup(id, pos, blankKey);
                 questions.save(question);
             }
-
-            List<Question> existingGroupQuestions = questions.findByGroupId(id);
-            for (Question q : existingGroupQuestions) {
-                if (!currentChildIds.contains(q.getId())) {
-                    q.retireFromGroup();
-                    questions.save(q);
+            questions.flush();
+            if ("TOEIC".equals(category)) {
+                List<String> violations =
+                        storedUnits.violations(
+                                questionGroups.findById(id).orElseThrow(),
+                                questions.findByGroupIdAndInCurrentGroupTrueOrderByGroupPositionAsc(
+                                        id));
+                if (!violations.isEmpty()) {
+                    throw new BusinessException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Nhóm câu hỏi TOEIC không đạt luật tạo đề: " + violations);
                 }
             }
-            questions.flush();
         }
-    }
-
-    private String serializeBody(JsonNode bodyNode) {
-        if (bodyNode == null || bodyNode.isNull()) {
-            return "{}";
-        }
-        return bodyNode.toString();
     }
 
     private JsonNode root(String snapshot) {

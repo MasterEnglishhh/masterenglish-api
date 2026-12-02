@@ -21,6 +21,7 @@ Tài liệu này không phải nguồn chuẩn độc lập. Mọi chỗ lệch 
 | 2026-11-26 | T0 | Mở rộng cho TOEIC (M05). Nội dung cũ bị thay được gạch bỏ tại chỗ và ghi "(thay bởi T0)", không xóa. Tóm tắt thay đổi:<br>• D8 → D8 v2: V13 đã lên `main` (`9ea157d`, PR #15), không sửa V13, schema mới đi qua V14+ kiểu additive.<br>• D6 mở lại cho TOEIC (`practice_sets`, S9).<br>• Không có `EXPIRED` (S2).<br>• `mistake_records` thuộc `learning` (S3).<br>• `STALE_ANSWER_VERSION` → `VERSION_CONFLICT` (S8).<br>• Autosave có `Idempotency-Key`.<br>• Autosave và submit không khóa `users`.<br>• JSON snapshot theo `docs/m05/02`.<br>• Schema đích theo brief T0 §4.1. | [brief T0](../m05/tasks/T0-brief-contract-freeze.md), [ADR-07..13](../m05/01-adrs-07-to-13.md), [JSON Schema v1](../m05/02-snapshot-json-schemas-v1.md) |
 | 2026-11-26 | Rà soát chéo T0–T7 | Áp delta tài liệu của các brief đã duyệt, gạch nội dung cũ tại chỗ:<br>• §2.1: `PracticeEvents` chỉ còn `prepareSeal`; facade media của `content`; event `AttemptSubmitted` theo T4.<br>• §3.2: GET luôn trả `ActiveAttemptResponse`; submit trả `AttemptSubmitResponse`; thêm `/results` và endpoint media; 3 endpoint grammar cũ gỡ hẳn.<br>• §3.4: DTO theo 02 §8.<br>• §4.3: `activeAttemptIds`; `attemptStatus` thay `status`; thêm `ATTEMPT_NOT_SUBMITTED`; kiểu `UUID_LIST`.<br>• §5.1–5.4: `prepareSeal`, response PUT, kết quả chỉ ở `/results`.<br>• §14.4: lệch DD của T1. | Brief [T2](../m05/tasks/T2-brief-practice-module-and-selection.md) §4.9, [T3](../m05/tasks/T3-brief-results-module-and-attempt-sealing.md) §4.10, [T4](../m05/tasks/T4-brief-autosave-grading-and-events.md) §4.4, [T1](../m05/tasks/T1-brief-flyway-migration-and-seed.md) §4.8 |
 | 2026-11-26 | Duyệt toàn bộ câu hỏi mở T5–T7 và AD-1..AD-3 | • §0 D13, §1, §8.5: phần ghi `OPEN` của `learning` (T5, thiết kế, chưa triển khai).<br>• §14.4: lệch DD của `mistake_records`; bỏ cột ước tính 990 (AD-1).<br>• Brief T3: bật nén gzip cho JSON ≥ 2 KB (AD-3). AD-2 (`refs` camelCase) đã ghi ở 02 §8. | Brief [T5](../m05/tasks/T5-brief-cross-module-integration-and-listener.md), [T6](../m05/tasks/T6-brief-frontend-toeic-practice-ui.md), [T7](../m05/tasks/T7-brief-verification-security-and-benchmark.md) |
+| 2026-12-01 | Sửa M05 (nhánh `fix/m05-authoring`) | • Thành viên nhóm là câu có `group_id` khớp và `in_current_group`; câu đã rời nhóm là câu lẻ.<br>• Học liệu soạn theo dạng M08 chuyển sang dạng M05 tại `AuthoringContentAdapter`, dùng chung cho validator và projection.<br>• Bộ DYNAMIC soạn theo M08 chuyển sang bộ chọn câu (`questionCount`, `partNumbers`, `grammarTopicIds`), deck lưu riêng.<br>• Bộ đề FIXED và nhóm TOEIC kiểm luật niêm phong khi publish (`StoredUnitValidator`).<br>• Hạn mức mở bài tính một lần cho mỗi yêu cầu, kể cả khi thử lại do seal cũ. | Kế hoạch sửa M05; commits trên `fix/m05-authoring` |
 
 ## 0. Trạng thái quyết định
 
@@ -68,6 +69,12 @@ Quy tắc phụ thuộc:
 - Không có vòng: `grammar` không phụ thuộc `practice` hay `results`.
 - Lời gọi cần kết quả ngay dùng event đồng bộ có `EventReply` (ARCHITECTURE).
 - **Chỉ có một engine chấm trong `results`.** Grader là registry theo `grading_policy_version` (hiện chỉ `SINGLE_CHOICE_V1`). Không tạo engine riêng cho từng môn.
+
+### Thành viên nhóm và chuyển đổi học liệu (bổ sung 2026-12-01)
+
+- Thành viên nhóm câu hỏi là câu có `group_id` khớp và `in_current_group = TRUE`. Câu đã rời nhóm là câu lẻ: truy vấn bộ đề, danh mục và lượt làm đều coi như vậy.
+- Học liệu soạn theo dạng M08 được `AuthoringContentAdapter` chuyển sang dạng M05 trước khi kiểm tra và trước khi chiếu vào projection. Đây là nơi duy nhất làm việc đó.
+- Cấu hình DYNAMIC soạn theo M08 được chuyển sang bộ chọn câu tại cùng lớp này; validator và projection dùng chung.
 
 ## 2. Hợp đồng sự kiện
 

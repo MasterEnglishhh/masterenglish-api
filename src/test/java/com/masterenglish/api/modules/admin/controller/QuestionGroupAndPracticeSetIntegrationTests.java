@@ -300,7 +300,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         data.put(
                 "children",
                 List.of(
@@ -385,8 +386,9 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         // Verify Group Materials
         var materials = groupMaterialRepository.findByGroupIdOrderByPositionAsc(groupId);
-        assertThat(materials).hasSize(1);
+        assertThat(materials).hasSize(2);
         assertThat(materials.get(0).getMaterialType()).isEqualTo("AUDIO");
+        assertThat(materials.get(1).getMaterialType()).isEqualTo("TRANSCRIPT");
         assertThat(materials.get(0).getUsageRole()).isEqualTo("STIMULUS");
         assertThat(materials.get(0).getMediaId()).isEqualTo(audioMedia.getId());
 
@@ -486,7 +488,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString())));
+                                audio.getId().toString()),
+                        p3Transcript(2)));
         List<Map<String, Object>> children = new ArrayList<>();
         children.add(
                 Map.of(
@@ -587,7 +590,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString())));
+                                audio.getId().toString()),
+                        p3Transcript(2)));
         List<Map<String, Object>> children = new ArrayList<>();
         children.add(
                 Map.of(
@@ -929,7 +933,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                UUID.randomUUID().toString())));
+                                createReadyMedia("AUDIO", "audio/mpeg").getId().toString()),
+                        p3Transcript(2)));
         invalidPart3.put(
                 "children",
                 List.of(
@@ -984,11 +989,9 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "blank_key",
                                 "b4")));
 
-        assertGroupValidationFails(
-                invalidPart6,
-                "Tập vị trí trống {{blank:<key>}} phải khớp chính xác với blank_key của các câu hỏi con.");
+        assertGroupValidationFails(invalidPart6, "Nhóm câu hỏi vi phạm quy tắc toàn vẹn: [V-03]");
 
-        // 3. Part 7 without document_key
+        // 3. Part 7 with more than five children (the document_key rule was M08-only and is gone)
         Map<String, Object> invalidPart7 = new LinkedHashMap<>();
         invalidPart7.put("category", "TOEIC");
         invalidPart7.put("part_number", 7);
@@ -1001,15 +1004,18 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "position", 1,
                                 "material_type", "TEXT",
                                 "usage_role", "STIMULUS",
-                                "body", "Passage text without document key")));
+                                "body", "Passage text for part 7")));
         invalidPart7.put(
                 "children",
                 List.of(
                         Map.of("question_id", UUID.randomUUID().toString(), "position", 1),
-                        Map.of("question_id", UUID.randomUUID().toString(), "position", 2)));
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 2),
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 3),
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 4),
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 5),
+                        Map.of("question_id", UUID.randomUUID().toString(), "position", 6)));
 
-        assertGroupValidationFails(
-                invalidPart7, "TOEIC Part 7 yêu cầu từ 1 đến 3 document_key phân biệt.");
+        assertGroupValidationFails(invalidPart7, "TOEIC Part 7 yêu cầu từ 2 đến 5 câu hỏi.");
 
         // 4. Non-TOEIC with part_number (fails at draft creation)
         Map<String, Object> nonToeicWithPart = new LinkedHashMap<>();
@@ -1126,7 +1132,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audio.getId().toString())));
+                                audio.getId().toString()),
+                        p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -1364,7 +1371,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         PracticeSet pSet = practiceSetRepository.findById(setId).orElseThrow();
         assertThat(pSet.getSelectionMode()).isEqualTo("DYNAMIC");
-        assertThat(pSet.getSelectionConfig()).contains("question_count");
+        assertThat(pSet.getSelectionConfig()).contains("questionCount");
 
         var items = setItemRepository.findBySetIdOrderByPositionAsc(setId);
         assertThat(items).isEmpty();
@@ -1571,7 +1578,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         data.put(
                 "children",
                 List.of(
@@ -1755,7 +1763,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -1870,7 +1879,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -2054,6 +2064,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
         UUID q1 = createAndPublishQuestion("TOEIC", 3, "Concurrent q1?");
         UUID q2 = createAndPublishQuestion("TOEIC", 3, "Concurrent q2?");
         UUID q3 = createAndPublishQuestion("TOEIC", 3, "Concurrent q3?");
+        UUID p5 = createAndPublishQuestion("TOEIC", 5, "Concurrent part 5");
         UUID q1RevId = latestPublishedRevision(q1);
         MediaAsset audioMedia = createReadyMedia("AUDIO", "audio/mpeg");
 
@@ -2073,7 +2084,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 "usage_role",
                                 "STIMULUS",
                                 "media_id",
-                                audioMedia.getId().toString())));
+                                audioMedia.getId().toString()),
+                        p3Transcript(2)));
         groupData.put(
                 "children",
                 List.of(
@@ -2111,7 +2123,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         Map<String, Object> setData = new LinkedHashMap<>();
         setData.put("category", "TOEIC");
-        setData.put("part_number", 3);
+        setData.put("part_number", 5);
         setData.put("title", "Concurrent Set");
         setData.put("selection_mode", "FIXED");
         setData.put(
@@ -2119,8 +2131,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 List.of(
                         Map.of(
                                 "position", 1,
-                                "question_id", q1.toString(),
-                                "pinned_revision_id", q1RevId.toString())));
+                                "question_id", p5.toString(),
+                                "pinned_revision_id", latestPublishedRevision(p5).toString())));
 
         MvcResult setRes =
                 mockMvc.perform(
@@ -2169,7 +2181,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                                                 "SELECT pg_backend_pid()",
                                                                 Integer.class);
                                                 holderPid.set(pid != null ? pid : 0);
-                                                itemRepository.findByIdForUpdate(q1).orElseThrow();
+                                                itemRepository.findByIdForUpdate(p5).orElseThrow();
                                                 lockHeld.countDown();
                                                 try {
                                                     releaseLock.await(
@@ -2233,5 +2245,766 @@ class QuestionGroupAndPracticeSetIntegrationTests {
             releaseLock.countDown();
             pool.shutdownNow();
         }
+    }
+
+    // ---- Task 1: thành viên nhóm = group_id khớp và in_current_group ----
+    private Map<String, Object> imageGroupData(UUID mediaId, List<Map<String, Object>> children) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("category", "TOEIC");
+        data.put("part_number", 7);
+        data.put("group_type", "PASSAGE");
+        data.put("title", "Task1 image passage");
+        data.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position",
+                                1,
+                                "document_key",
+                                "doc1",
+                                "material_type",
+                                "IMAGE",
+                                "usage_role",
+                                "STIMULUS",
+                                "media_id",
+                                mediaId.toString(),
+                                "body",
+                                Map.of("alt_text", "Task image"))));
+        data.put("children", children);
+        return data;
+    }
+
+    private static Map<String, Object> groupChild(UUID questionId, int position) {
+        return Map.of("question_id", questionId.toString(), "position", position);
+    }
+
+    private void publishRevisionOk(UUID revisionId) throws Exception {
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revisionId + "/publish")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    private UUID publishGroupDraft(Map<String, Object> data) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/question-groups")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateQuestionGroupDraftRequest(
+                                                                data,
+                                                                List.of(activeSource.getId()),
+                                                                "Task1 group"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+        return UUID.fromString(json.path("id").asText());
+    }
+
+    private void republishGroup(UUID groupId, Map<String, Object> data) throws Exception {
+        MvcResult created =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/items/" + groupId + "/revisions")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateRevisionFromPublishedRequest(
+                                                                latestPublishedRevision(groupId),
+                                                                null,
+                                                                "Task1 republish"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(created.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("revisionId").asText());
+        mockMvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                                        "/api/v1/admin/content/revisions/" + revisionId)
+                                .with(user(adminPrincipal()))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new com.masterenglish.api.modules.admin.dto.request
+                                                        .UpdateRevisionDraftRequest(
+                                                        json.path("version").asLong(0),
+                                                        data,
+                                                        List.of(activeSource.getId()),
+                                                        "Task1 republish"))))
+                .andExpect(status().isOk());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+    }
+
+    private UUID publishFixedSetWithGroup(UUID groupId) throws Exception {
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", "TOEIC");
+        set.put("title", "Task1 fixed set");
+        set.put("selection_mode", "FIXED");
+        set.put(
+                "entries",
+                List.of(
+                        Map.of(
+                                "position",
+                                1,
+                                "group_id",
+                                groupId.toString(),
+                                "pinned_revision_id",
+                                latestPublishedRevision(groupId).toString())));
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/practice-sets")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreatePracticeSetDraftRequest(
+                                                                set,
+                                                                List.of(activeSource.getId()),
+                                                                "Task1 fixed set"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+        return UUID.fromString(json.path("id").asText());
+    }
+
+    private int catalogQuestionCount(UUID setId) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                        .get("/api/v1/practice-sets/" + setId)
+                                        .with(user(learnerPrincipal())))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        return objectMapper
+                .readTree(res.getResponse().getContentAsString())
+                .path("questionCount")
+                .asInt();
+    }
+
+    private JsonNode startPracticeSetAttempt(UUID setId) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learnerPrincipal()))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                        + setId
+                                                        + "\"}}"))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString());
+    }
+
+    @Test
+    @DisplayName("Task 1: câu đã bỏ khỏi nhóm không còn xuất hiện trong danh mục và lượt làm mới")
+    void removedGroupChildIsNotServed() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task1 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task1 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task1 Q3");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        UUID groupId =
+                publishGroupDraft(
+                        imageGroupData(
+                                image.getId(),
+                                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3))));
+        UUID setId = publishFixedSetWithGroup(groupId);
+
+        republishGroup(
+                groupId,
+                imageGroupData(image.getId(), List.of(groupChild(q1, 1), groupChild(q2, 2))));
+
+        assertThat(questionRepository.findById(q3).orElseThrow().isInCurrentGroup()).isFalse();
+        assertThat(catalogQuestionCount(setId)).isEqualTo(2);
+        JsonNode attempt = startPracticeSetAttempt(setId);
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(2);
+        assertThat(attempt.path("questions").findValuesAsText("prompt"))
+                .containsExactly("Task1 Q1", "Task1 Q2");
+    }
+
+    @Test
+    @DisplayName("Task 1: thay câu con cùng vị trí và đổi thứ tự câu con đều publish được")
+    void groupChildCanBeReplacedAndReordered() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task1 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task1 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task1 Q3");
+        UUID q4 = createAndPublishQuestion("TOEIC", 7, "Task1 Q4");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        UUID groupId =
+                publishGroupDraft(
+                        imageGroupData(
+                                image.getId(),
+                                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3))));
+        UUID setId = publishFixedSetWithGroup(groupId);
+
+        republishGroup(
+                groupId,
+                imageGroupData(
+                        image.getId(),
+                        List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q4, 3))));
+        republishGroup(
+                groupId,
+                imageGroupData(
+                        image.getId(),
+                        List.of(groupChild(q2, 1), groupChild(q1, 2), groupChild(q4, 3))));
+
+        JsonNode attempt = startPracticeSetAttempt(setId);
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(3);
+        assertThat(attempt.path("questions").findValuesAsText("prompt"))
+                .containsExactly("Task1 Q2", "Task1 Q1", "Task1 Q4");
+    }
+
+    // ---- Task 2: publish lại câu con không ghi group vẫn giữ thành viên nhóm ----
+    private UUID reviseQuestion(
+            UUID questionId,
+            java.util.function.Consumer<com.fasterxml.jackson.databind.node.ObjectNode> edit)
+            throws Exception {
+        MvcResult created =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/items/" + questionId + "/revisions")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateRevisionFromPublishedRequest(
+                                                                itemRepository
+                                                                        .findById(questionId)
+                                                                        .orElseThrow()
+                                                                        .getPublishedRevisionId(),
+                                                                null,
+                                                                "Task2 revise"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(created.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("revisionId").asText());
+        com.fasterxml.jackson.databind.node.ObjectNode data =
+                (com.fasterxml.jackson.databind.node.ObjectNode)
+                        objectMapper
+                                .readTree(
+                                        revisionRepository
+                                                .findById(revisionId)
+                                                .orElseThrow()
+                                                .getSnapshot())
+                                .path("data")
+                                .deepCopy();
+        edit.accept(data);
+        Map<String, Object> payload =
+                objectMapper.convertValue(
+                        data,
+                        new com.fasterxml.jackson.core.type.TypeReference<
+                                Map<String, Object>>() {});
+        mockMvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                                        "/api/v1/admin/content/revisions/" + revisionId)
+                                .with(user(adminPrincipal()))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new com.masterenglish.api.modules.admin.dto.request
+                                                        .UpdateRevisionDraftRequest(
+                                                        json.path("version").asLong(0),
+                                                        payload,
+                                                        List.of(activeSource.getId()),
+                                                        "Task2 revise"))))
+                .andExpect(status().isOk());
+        submitAndApprove(revisionId);
+        return revisionId;
+    }
+
+    private void assertGroupMembership(UUID questionId, UUID groupId, int position) {
+        var question = questionRepository.findById(questionId).orElseThrow();
+        assertThat(question.getGroupId()).isEqualTo(groupId);
+        assertThat(question.getGroupPosition()).isEqualTo(position);
+        assertThat(question.isGrouped()).isTrue();
+    }
+
+    @Test
+    @DisplayName(
+            "Task 2: publish lại câu con không có khóa group hoặc group null vẫn giữ thành viên nhóm")
+    void republishingGroupChildKeepsMembership() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task2 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task2 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task2 Q3");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        UUID groupId =
+                publishGroupDraft(
+                        imageGroupData(
+                                image.getId(),
+                                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3))));
+
+        publishRevisionOk(approveQuestionRevision(q1));
+        assertGroupMembership(q1, groupId, 1);
+
+        publishRevisionOk(reviseQuestion(q1, data -> data.putNull("group")));
+        assertGroupMembership(q1, groupId, 1);
+    }
+
+    @Test
+    @DisplayName(
+            "Task 2: câu con có question_kind và không có khóa group vẫn publish được khi còn trong nhóm")
+    void groupChildWithQuestionKindIsAccepted() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task2 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task2 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task2 Q3");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        UUID groupId =
+                publishGroupDraft(
+                        imageGroupData(
+                                image.getId(),
+                                List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3))));
+
+        publishRevisionOk(reviseQuestion(q1, data -> data.put("question_kind", "STANDARD")));
+        assertGroupMembership(q1, groupId, 1);
+    }
+
+    @Test
+    @DisplayName(
+            "Task 2: publish lại câu con Part 6 không có khóa group vẫn giữ blank_key và làm được bài")
+    void republishingPartSixChildKeepsBlankKey() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 6, "Task2 blank Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 6, "Task2 blank Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 6, "Task2 blank Q3");
+        UUID q4 = createAndPublishQuestion("TOEIC", 6, "Task2 blank Q4");
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("category", "TOEIC");
+        data.put("part_number", 6);
+        data.put("group_type", "TEXT_COMPLETION");
+        data.put("title", "Task2 text completion");
+        data.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position",
+                                1,
+                                "material_type",
+                                "TEXT",
+                                "usage_role",
+                                "STIMULUS",
+                                "body",
+                                "The board will {{blank:b1}} the report. Please {{blank:b2}} "
+                                        + "before Friday. Our {{blank:b3}} meeting is set. "
+                                        + "Register {{blank:b4}} today.")));
+        data.put(
+                "children",
+                List.of(
+                        Map.of("question_id", q1.toString(), "position", 1, "blank_key", "b1"),
+                        Map.of("question_id", q2.toString(), "position", 2, "blank_key", "b2"),
+                        Map.of("question_id", q3.toString(), "position", 3, "blank_key", "b3"),
+                        Map.of("question_id", q4.toString(), "position", 4, "blank_key", "b4")));
+        UUID groupId = publishGroupDraft(data);
+
+        publishRevisionOk(reviseQuestion(q2, edit -> edit.putNull("group")));
+        assertGroupMembership(q2, groupId, 2);
+        assertThat(questionRepository.findById(q2).orElseThrow().getBlankKey()).isEqualTo("b2");
+
+        UUID setId = publishFixedSetWithGroup(groupId);
+        assertThat(startPracticeSetAttempt(setId).path("totalCount").asInt()).isEqualTo(4);
+    }
+
+    private void assertQuestionPublishRejected(Map<String, Object> data, String detail)
+            throws Exception {
+        MvcResult created =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/questions")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateQuestionDraftRequest(
+                                                                data,
+                                                                List.of(activeSource.getId()),
+                                                                "Task3 rejected question"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        UUID revisionId =
+                UUID.fromString(
+                        objectMapper
+                                .readTree(created.getResponse().getContentAsString())
+                                .path("latestRevisionId")
+                                .asText());
+        submitAndApprove(revisionId);
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revisionId + "/publish")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(detail));
+    }
+
+    @Test
+    @DisplayName(
+            "Task 3: học liệu AUDIO soạn theo M08 thiếu thời lượng bị từ chối khi publish, không phải 500")
+    void audioMaterialWithoutDurationIsRejectedAtPublish() throws Exception {
+        // A READY audio asset always carries a duration (media_assets_c9), so the case is a
+        // PENDING asset: its duration is unknown and the author gave none.
+        MediaAsset pending =
+                mediaAssetRepository.saveAndFlush(
+                        new MediaAsset(
+                                UUID.randomUUID(),
+                                "AUDIO",
+                                "CONTENT",
+                                "pending-clip.mp3",
+                                "audio/mpeg",
+                                activeSource.getId(),
+                                contentAdminUser.getId(),
+                                "PENDING"));
+        List<Map<String, Object>> options = makeOptions(4);
+        Map<String, Object> vocab = new LinkedHashMap<>();
+        vocab.put("category", "VOCABULARY");
+        vocab.put("question_type_code", "SINGLE_CHOICE");
+        vocab.put("practice_mode", "LISTEN_AND_CHOOSE");
+        vocab.put("difficulty", "MEDIUM");
+        vocab.put("explanation", "Task3 listening without duration");
+        vocab.put("options", options);
+        vocab.put("answer_key", Map.of("correctOptionId", options.get(0).get("id")));
+        vocab.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position",
+                                1,
+                                "document_key",
+                                "listen_clip",
+                                "material_type",
+                                "AUDIO",
+                                "usage_role",
+                                "STIMULUS",
+                                "media_id",
+                                pending.getId().toString())));
+        vocab.put("topic_ids", List.of());
+        vocab.put("word_sense_ids", List.of());
+        assertQuestionPublishRejected(
+                vocab, "AudioBody phải có duration_seconds là số nguyên từ 1 đến 3600.");
+    }
+
+    private static Map<String, Object> p3Transcript(int position) {
+        return Map.of(
+                "position",
+                position,
+                "material_type",
+                "TRANSCRIPT",
+                "usage_role",
+                "TRANSCRIPT",
+                "body",
+                Map.of(
+                        "segments",
+                        List.of(
+                                Map.of(
+                                        "type", "speech",
+                                        "speaker", "W-Am",
+                                        "text", "Could you check the schedule for Thursday?"),
+                                Map.of(
+                                        "type", "speech",
+                                        "speaker", "M-Cn",
+                                        "text", "Yes, the workshop has moved to two thirty."))));
+    }
+
+    // ---- Task 3: học liệu soạn theo dạng M08 được chuyển sang dạng M05 ----
+    private UUID publishQuestionDraft(Map<String, Object> data) throws Exception {
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/questions")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateQuestionDraftRequest(
+                                                                data,
+                                                                List.of(activeSource.getId()),
+                                                                "Task3 question"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+        return UUID.fromString(json.path("id").asText());
+    }
+
+    @Test
+    @DisplayName("Task 3: nhóm TOEIC có học liệu TEXT soạn thảo vẫn làm được bài")
+    void textMaterialGroupIsPracticable() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 7, "Task3 Q1");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task3 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task3 Q3");
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("category", "TOEIC");
+        data.put("part_number", 7);
+        data.put("group_type", "PASSAGE");
+        data.put("title", "Task3 text passage");
+        data.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position", 1,
+                                "document_key", "doc1_letter",
+                                "material_type", "TEXT",
+                                "usage_role", "STIMULUS",
+                                "body",
+                                        "Dear customer,\n\nWe are pleased to offer new services.")));
+        data.put("children", List.of(groupChild(q1, 1), groupChild(q2, 2), groupChild(q3, 3)));
+        UUID groupId = publishGroupDraft(data);
+        UUID setId = publishFixedSetWithGroup(groupId);
+
+        JsonNode attempt = startPracticeSetAttempt(setId);
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(3);
+        assertThat(attempt.path("questions").findValuesAsText("prompt"))
+                .containsExactly("Task3 Q1", "Task3 Q2", "Task3 Q3");
+    }
+
+    @Test
+    @DisplayName("Task 3: học liệu cấp câu soạn theo dạng M08 được lưu vào question_materials")
+    void authoringQuestionMaterialsAreProjected() throws Exception {
+        MediaAsset clip = createReadyMedia("AUDIO", "audio/mpeg");
+        List<Map<String, Object>> vocabOptions = makeOptions(4);
+        Map<String, Object> vocab = new LinkedHashMap<>();
+        vocab.put("category", "VOCABULARY");
+        vocab.put("question_type_code", "SINGLE_CHOICE");
+        vocab.put("practice_mode", "LISTEN_AND_CHOOSE");
+        vocab.put("difficulty", "MEDIUM");
+        vocab.put("explanation", "Task3 listening");
+        vocab.put("options", vocabOptions);
+        vocab.put("answer_key", Map.of("correctOptionId", vocabOptions.get(0).get("id")));
+        vocab.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position", 1,
+                                "document_key", "listen_clip",
+                                "material_type", "AUDIO",
+                                "usage_role", "STIMULUS",
+                                "media_id", clip.getId().toString())));
+        vocab.put("topic_ids", List.of());
+        vocab.put("word_sense_ids", List.of());
+        UUID vocabId = publishQuestionDraft(vocab);
+
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT media_id FROM question_materials WHERE question_id = ?",
+                                UUID.class,
+                                vocabId))
+                .isEqualTo(clip.getId());
+
+        MediaAsset photo = createReadyMedia("IMAGE", "image/jpeg");
+        List<Map<String, Object>> p1Options = new ArrayList<>();
+        for (Map<String, Object> option : makeOptions(4)) {
+            Map<String, Object> withSpeaker = new LinkedHashMap<>(option);
+            withSpeaker.put("speaker", "N");
+            p1Options.add(withSpeaker);
+        }
+        Map<String, Object> p1 = new LinkedHashMap<>();
+        p1.put("category", "TOEIC");
+        p1.put("part_number", 1);
+        p1.put("question_type_code", "SINGLE_CHOICE");
+        p1.put("practice_mode", "STANDARD");
+        p1.put("difficulty", "MEDIUM");
+        p1.put("explanation", "Task3 part 1");
+        p1.put("options", p1Options);
+        p1.put("answer_key", Map.of("correctOptionId", p1Options.get(0).get("id")));
+        p1.put(
+                "materials",
+                List.of(
+                        Map.of(
+                                "position", 1,
+                                "document_key", "clip",
+                                "material_type", "AUDIO",
+                                "usage_role", "STIMULUS",
+                                "media_id", clip.getId().toString()),
+                        Map.of(
+                                "position",
+                                2,
+                                "document_key",
+                                "photo",
+                                "material_type",
+                                "IMAGE",
+                                "usage_role",
+                                "STIMULUS",
+                                "media_id",
+                                photo.getId().toString(),
+                                "body",
+                                Map.of("alt_text", "Two workers carry a table."))));
+        p1.put("topic_ids", List.of());
+        p1.put("word_sense_ids", List.of());
+        UUID p1Id = publishQuestionDraft(p1);
+
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT count(*) FROM question_materials WHERE question_id = ?",
+                                Integer.class,
+                                p1Id))
+                .isEqualTo(2);
+    }
+
+    // ---- Task 4: luật publish bằng luật tạo đề ----
+    private UUID draftFixedPracticeSet(List<Map<String, Object>> entries) throws Exception {
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", "TOEIC");
+        set.put("title", "Task4 fixed set");
+        set.put("selection_mode", "FIXED");
+        set.put("entries", entries);
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/practice-sets")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreatePracticeSetDraftRequest(
+                                                                set,
+                                                                List.of(activeSource.getId()),
+                                                                "Task4 fixed set"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        return UUID.fromString(
+                objectMapper
+                        .readTree(res.getResponse().getContentAsString())
+                        .path("latestRevisionId")
+                        .asText());
+    }
+
+    private static Map<String, Object> fixedEntry(
+            int position, UUID questionId, UUID pinnedRevisionId) {
+        return Map.of(
+                "position", position,
+                "question_id", questionId.toString(),
+                "pinned_revision_id", pinnedRevisionId.toString());
+    }
+
+    @Test
+    @DisplayName("Task 4: bộ đề FIXED kiểm tra trùng câu giữa các vị trí entries")
+    void fixedEntriesRejectDuplicates() throws Exception {
+        UUID q1 = createAndPublishQuestion("TOEIC", 5, "Task4 duplicate");
+        UUID pinned = latestPublishedRevision(q1);
+        UUID revId =
+                draftFixedPracticeSet(
+                        List.of(fixedEntry(1, q1, pinned), fixedEntry(2, q1, pinned)));
+
+        mockMvc.perform(
+                        post("/api/v1/admin/content/revisions/" + revId + "/validate")
+                                .with(user(adminPrincipal()))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false))
+                .andExpect(
+                        jsonPath("$.errors[0].message")
+                                .value("question_id bị trùng trong practice set."));
+    }
+
+    @Test
+    @DisplayName("Task 4: bộ đề FIXED từ chối câu không làm được bài (câu lẻ Part 3 không có nhóm)")
+    void fixedEntriesRejectUnpracticableUnit() throws Exception {
+        UUID p3 = createAndPublishQuestion("TOEIC", 3, "Task4 lone part 3");
+        UUID revId = draftFixedPracticeSet(List.of(fixedEntry(1, p3, latestPublishedRevision(p3))));
+
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/revisions/" + revId + "/validate")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.valid").value(false))
+                        .andReturn();
+        assertThat(res.getResponse().getContentAsString()).contains("V-14");
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @DisplayName(
+            "Task 4: nhóm TOEIC có câu con sai luật tạo đề bị từ chối khi publish và không ghi thành viên")
+    void toeicGroupFailingSealRulesCannotPublish() throws Exception {
+        UUID part5Child = createAndPublishQuestion("TOEIC", 5, "Task4 part 5 child");
+        UUID q2 = createAndPublishQuestion("TOEIC", 7, "Task4 Q2");
+        UUID q3 = createAndPublishQuestion("TOEIC", 7, "Task4 Q3");
+        MediaAsset image = createReadyMedia("IMAGE", "image/jpeg");
+        Map<String, Object> data =
+                imageGroupData(
+                        image.getId(),
+                        List.of(groupChild(part5Child, 1), groupChild(q2, 2), groupChild(q3, 3)));
+        MvcResult created =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/question-groups")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreateQuestionGroupDraftRequest(
+                                                                data,
+                                                                List.of(activeSource.getId()),
+                                                                "Task4 group"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        UUID revId =
+                UUID.fromString(
+                        objectMapper
+                                .readTree(created.getResponse().getContentAsString())
+                                .path("latestRevisionId")
+                                .asText());
+        submitAndApprove(revId);
+
+        MvcResult published =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/revisions/" + revId + "/publish")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf()))
+                        .andReturn();
+        assertThat(published.getResponse().getStatus()).isEqualTo(400);
+        assertThat(published.getResponse().getContentAsString()).contains("V-14");
+        assertThat(questionRepository.findById(part5Child).orElseThrow().getGroupId()).isNull();
+    }
+
+    // ---- Task 5: cấu hình DYNAMIC TOEIC soạn theo M08 ----
+    @Test
+    @DisplayName("Task 5: bộ đề DYNAMIC TOEIC soạn theo M08 có questionCount và làm bài được")
+    void m08ToeicDynamicSetStartsAttempt() throws Exception {
+        createAndPublishQuestion("TOEIC", 5, "Task5 part 5");
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put("category", "TOEIC");
+        set.put("part_number", 5);
+        set.put("title", "Task5 daily part 5");
+        set.put("selection_mode", "DYNAMIC");
+        set.put("selection_config", Map.of("version", 1, "question_count", 1));
+        MvcResult res =
+                mockMvc.perform(
+                                post("/api/v1/admin/content/practice-sets")
+                                        .with(user(adminPrincipal()))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                objectMapper.writeValueAsString(
+                                                        new CreatePracticeSetDraftRequest(
+                                                                set,
+                                                                List.of(activeSource.getId()),
+                                                                "Task5 TOEIC dynamic"))))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        UUID setId = UUID.fromString(json.path("id").asText());
+        UUID revisionId = UUID.fromString(json.path("latestRevisionId").asText());
+        submitAndApprove(revisionId);
+        publishRevisionOk(revisionId);
+
+        assertThat(catalogQuestionCount(setId)).isEqualTo(1);
+        assertThat(startPracticeSetAttempt(setId).path("totalCount").asInt()).isEqualTo(1);
     }
 }

@@ -1,4 +1,6 @@
-# Benchmark `t3.small` cho M05 (ADR-13, T7 §3.M3)
+# Benchmark cho M05 & tải 50–100 người dùng đồng thời (ADR-13, T7 §3.M3)
+
+Cấu hình mặc định trong `compose.benchmark.yaml` nhắm tới **1 instance API (2 vCPU / 2 GiB RAM / Hikari max=12)** và **PostgreSQL (`max_connections=50`)** để chịu tải 50–100 VU đồng thời. Với k6 có thể truyền thêm `BENCH_BURST_VUS`, `BENCH_STEADY_VUS` (mặc định `10`/`15`) và `BENCH_STEADY_DURATION` qua biến môi trường.
 
 Yêu cầu:
 - JDK 21, Docker đang chạy (`docker info`).

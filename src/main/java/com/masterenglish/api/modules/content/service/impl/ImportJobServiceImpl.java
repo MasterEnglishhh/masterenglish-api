@@ -8,6 +8,7 @@ import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.storage.MediaStorage;
+import com.masterenglish.api.common.validation.NoHtmlValidator;
 import com.masterenglish.api.modules.content.entity.ContentSource;
 import com.masterenglish.api.modules.content.entity.ImportJob;
 import com.masterenglish.api.modules.content.entity.ImportJobRow;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -41,6 +43,7 @@ public class ImportJobServiceImpl implements ImportJobService {
     private static final long MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MiB
     private static final UUID TEMP_POOL_ID =
             UUID.fromString("20000000-0000-0000-0000-000000000002");
+    private static final Pattern NAMESPACE_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
 
     private final ImportJobRepository jobRepository;
     private final ImportJobRowRepository rowRepository;
@@ -90,8 +93,11 @@ public class ImportJobServiceImpl implements ImportJobService {
                     ErrorCode.PAYLOAD_TOO_LARGE, "File size exceeds 5 MiB maximum limit.");
         }
 
+        String normalizedNamespace = normalizeNamespace(namespace);
+        String sanitizedFilename = sanitizeOriginalFilename(originalFilename, "import.csv");
+
         String fileSha256 = sha256Hex(fileBytes);
-        String requestHash = sha256Hex("VOCABULARY_CSV:" + namespace + ":" + fileSha256);
+        String requestHash = sha256Hex("VOCABULARY_CSV:" + normalizedNamespace + ":" + fileSha256);
 
         Optional<ImportJob> existing =
                 jobRepository.findByCreatedByAndRequestId(actorId, requestId);
@@ -130,8 +136,8 @@ public class ImportJobServiceImpl implements ImportJobService {
                         requestId,
                         requestHash,
                         "VOCABULARY_CSV",
-                        namespace != null ? namespace : "default",
-                        originalFilename != null ? originalFilename : "import.csv",
+                        normalizedNamespace,
+                        sanitizedFilename,
                         mediaStorage.bucket(),
                         objectKey,
                         (long) fileBytes.length,
@@ -182,8 +188,11 @@ public class ImportJobServiceImpl implements ImportJobService {
                     ErrorCode.PAYLOAD_TOO_LARGE, "File size exceeds 5 MiB maximum limit.");
         }
 
+        String normalizedNamespace = normalizeNamespace(namespace);
+        String sanitizedFilename = sanitizeOriginalFilename(originalFilename, "import.json");
+
         String fileSha256 = sha256Hex(fileBytes);
-        String requestHash = sha256Hex("QUESTIONS_JSON:" + namespace + ":" + fileSha256);
+        String requestHash = sha256Hex("QUESTIONS_JSON:" + normalizedNamespace + ":" + fileSha256);
 
         Optional<ImportJob> existing =
                 jobRepository.findByCreatedByAndRequestId(actorId, requestId);
@@ -222,8 +231,8 @@ public class ImportJobServiceImpl implements ImportJobService {
                         requestId,
                         requestHash,
                         "QUESTIONS_JSON",
-                        namespace != null ? namespace : "default",
-                        originalFilename != null ? originalFilename : "import.json",
+                        normalizedNamespace,
+                        sanitizedFilename,
                         mediaStorage.bucket(),
                         objectKey,
                         (long) fileBytes.length,
@@ -549,6 +558,39 @@ public class ImportJobServiceImpl implements ImportJobService {
                 j.getFailureCode(),
                 j.getCreatedAt(),
                 j.getUpdatedAt());
+    }
+
+    private static String normalizeNamespace(String namespace) {
+        if (namespace == null) {
+            return "default";
+        }
+        String trimmed = namespace.strip();
+        if (!NAMESPACE_PATTERN.matcher(trimmed).matches()) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Namespace must be 1-120 characters using letters, digits, '.', '_' or '-'.");
+        }
+        return trimmed;
+    }
+
+    private static String sanitizeOriginalFilename(String rawFilename, String fallback) {
+        if (rawFilename == null || rawFilename.isBlank()) {
+            return fallback;
+        }
+        if (NoHtmlValidator.containsHtmlOrControlChars(rawFilename)) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Original filename contains invalid characters.");
+        }
+        int slash = Math.max(rawFilename.lastIndexOf('/'), rawFilename.lastIndexOf('\\'));
+        String base = (slash >= 0 ? rawFilename.substring(slash + 1) : rawFilename).strip();
+        if (base.isEmpty()) {
+            return fallback;
+        }
+        if (base.contains("..") || base.indexOf('<') >= 0 || base.indexOf('>') >= 0) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Original filename contains invalid characters.");
+        }
+        return base.length() > 255 ? base.substring(0, 255) : base;
     }
 
     private static String sha256Hex(byte[] bytes) {

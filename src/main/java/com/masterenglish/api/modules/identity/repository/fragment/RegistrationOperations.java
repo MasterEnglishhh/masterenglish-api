@@ -221,6 +221,22 @@ public interface RegistrationOperations extends AccountChallengeOperations {
             nativeQuery = true)
     void markRegistrationCompleted(@Param("id") UUID id, @Param("now") Instant now);
 
+    @Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM registration_requests
+                    WHERE id IN (
+                        SELECT id FROM registration_requests
+                        WHERE expires_at < :cutoff
+                        ORDER BY expires_at ASC
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteExpiredRegistrationRequests(
+            @Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
+
     interface PendingUserRow {
         UUID getId();
 

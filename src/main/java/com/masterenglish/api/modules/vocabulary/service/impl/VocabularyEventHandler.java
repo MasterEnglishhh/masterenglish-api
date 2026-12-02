@@ -5,6 +5,7 @@ import com.masterenglish.api.common.events.VocabularyEvents.AiTutorDecksRequeste
 import com.masterenglish.api.common.events.VocabularyEvents.DeckCardsRequested;
 import com.masterenglish.api.common.events.VocabularyEvents.ReviewCardValidationRequested;
 import com.masterenglish.api.common.events.VocabularyEvents.SenseCardRequested;
+import com.masterenglish.api.common.events.VocabularyEvents.SenseCardsByIdsRequested;
 import com.masterenglish.api.common.events.VocabularyEvents.WordAccessRequested;
 import com.masterenglish.api.modules.vocabulary.service.VocabularyQueryService;
 import org.springframework.context.event.EventListener;
@@ -26,6 +27,11 @@ class VocabularyEventHandler {
     @EventListener
     void on(SenseCardRequested event) {
         event.reply().complete(vocabulary.getCardBySenseId(event.senseId()));
+    }
+
+    @EventListener
+    void on(SenseCardsByIdsRequested event) {
+        event.reply().complete(vocabulary.getCardsBySenseIds(event.senseIds()));
     }
 
     @EventListener

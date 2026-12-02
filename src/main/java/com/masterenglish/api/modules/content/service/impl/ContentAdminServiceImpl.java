@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.content.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.api.SearchPatterns;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
@@ -165,12 +166,17 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         Page<ContentItem> itemsPage =
                 itemRepository.findContentItems(
                         normDomain, normType, normalizeFilter(status), searchFilter, pageable);
+        List<UUID> itemIds = itemsPage.getContent().stream().map(ContentItem::getId).toList();
+        Map<UUID, ContentRevision> latestByItem = new HashMap<>();
+        if (!itemIds.isEmpty()) {
+            for (ContentRevision rev : revisionRepository.findLatestByContentItemIds(itemIds)) {
+                latestByItem.put(rev.getContentItemId(), rev);
+            }
+        }
         List<ItemView> dtos = new ArrayList<>();
 
         for (ContentItem item : itemsPage.getContent()) {
-            List<ContentRevision> revisions =
-                    revisionRepository.findByContentItemIdOrderByVersionNoDesc(item.getId());
-            ContentRevision latest = revisions.isEmpty() ? null : revisions.get(0);
+            ContentRevision latest = latestByItem.get(item.getId());
 
             String title = item.getContentType();
             String code =
@@ -347,12 +353,19 @@ public class ContentAdminServiceImpl implements ContentAdminService {
 
         Page<ContentRevision> page = revisionRepository.findByContentItemId(itemId, sortedPageable);
 
+        List<UUID> revisionIds = page.getContent().stream().map(ContentRevision::getId).toList();
+        Map<UUID, List<UUID>> sourceIdsByRevision = new HashMap<>();
+        if (!revisionIds.isEmpty()) {
+            for (var link : sourceLinkRepository.findByIdRevisionIdIn(revisionIds)) {
+                sourceIdsByRevision
+                        .computeIfAbsent(link.getId().getRevisionId(), ignored -> new ArrayList<>())
+                        .add(link.getId().getSourceId());
+            }
+        }
+
         List<RevisionHistoryView> views = new ArrayList<>();
         for (ContentRevision rev : page.getContent()) {
-            List<UUID> sourceIds =
-                    sourceLinkRepository.findByIdRevisionId(rev.getId()).stream()
-                            .map(link -> link.getId().getSourceId())
-                            .toList();
+            List<UUID> sourceIds = sourceIdsByRevision.getOrDefault(rev.getId(), List.of());
             views.add(
                     new RevisionHistoryView(
                             rev.getId(),
@@ -879,7 +892,9 @@ public class ContentAdminServiceImpl implements ContentAdminService {
     @Transactional(readOnly = true)
     public PageResponse<SourceView> findSources(String search, Pageable pageable) {
         String cleanSearch = search == null || search.isBlank() ? null : search.trim();
-        Page<ContentSource> page = sourceRepository.findSources(cleanSearch, pageable);
+        Page<ContentSource> page =
+                sourceRepository.findSources(
+                        SearchPatterns.lowerContainsPattern(cleanSearch), pageable);
         return PageResponse.from(page, ContentAdminServiceImpl::sourceView);
     }
 
@@ -946,7 +961,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                         ? null
                         : entityType.trim();
 
-        String searchPattern = cleanSearch != null ? "%" + cleanSearch.toLowerCase() + "%" : null;
+        String searchPattern = SearchPatterns.lowerContainsPattern(cleanSearch);
         Page<AuditLog> page =
                 auditLogRepository.findAuditLogs(searchPattern, cleanEntity, pageable);
         return PageResponse.from(page, log -> auditEntry(log));

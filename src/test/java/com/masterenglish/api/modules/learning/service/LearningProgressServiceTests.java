@@ -26,7 +26,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -102,7 +103,7 @@ class LearningProgressServiceTests {
                         null,
                         null,
                         null);
-        when(vocabulary.getCardBySenseId(senseId)).thenReturn(Optional.of(card));
+        when(vocabulary.getCardsBySenseIds(Set.of(senseId))).thenReturn(Map.of(senseId, card));
 
         PageResponse<ReviewHistoryItemDto> page = service.getReviewHistory(userId, null, pageable);
 
@@ -117,7 +118,7 @@ class LearningProgressServiceTests {
         assertThat(item.meaningVi()).isEqualTo("cách tiếp cận");
         assertThat(item.nextDueAt()).isEqualTo(NOW.plusSeconds(3600));
 
-        when(vocabulary.getCardBySenseId(senseId)).thenReturn(Optional.empty());
+        when(vocabulary.getCardsBySenseIds(Set.of(senseId))).thenReturn(Map.of());
         var archived = service.getReviewHistory(userId, null, pageable);
         assertThat(archived.totalItems()).isEqualTo(6);
         assertThat(archived.items())

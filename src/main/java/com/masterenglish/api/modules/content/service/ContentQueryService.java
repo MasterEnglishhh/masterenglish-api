@@ -15,6 +15,8 @@ public interface ContentQueryService {
 
     boolean isTutorProcessingAllowed(List<UUID> revisionIds, boolean lock);
 
+    Map<UUID, String> snapshots(Map<UUID, UUID> itemRevisions, String type);
+
     Map<UUID, ContentEvents.MediaDescriptor> describeMedia(Set<UUID> ids);
 
     Optional<URI> mediaPlaybackLocation(UUID mediaId);

@@ -61,8 +61,7 @@ public class AdminImportController {
         try {
             bytes = file.getBytes();
         } catch (IOException e) {
-            throw new BusinessException(
-                    ErrorCode.INTERNAL_ERROR, "Failed to read uploaded file: " + e.getMessage());
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Failed to read uploaded file.");
         }
 
         ContentEvents.CreateImportJobResult result =
