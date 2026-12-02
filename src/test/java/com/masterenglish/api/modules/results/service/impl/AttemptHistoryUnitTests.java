@@ -48,8 +48,20 @@ class AttemptHistoryUnitTests {
                         mock(AttemptGradingEngine.class),
                         mock(PlatformTransactionManager.class),
                         JsonMapper.builder().build(),
-                        Clock.fixed(NOW, ZoneOffset.UTC));
-        statsService = new AttemptStatisticsServiceImpl(attempts);
+                        Clock.fixed(NOW, ZoneOffset.UTC),
+                        new ResultsQueryWindow(
+                                mock(com.masterenglish.api.common.events.NotificationEvents.class),
+                                Clock.fixed(NOW, ZoneOffset.UTC)),
+                        mock(com.masterenglish.api.common.events.LearningEvents.class));
+        statsService =
+                new AttemptStatisticsServiceImpl(
+                        attempts,
+                        mock(
+                                com.masterenglish.api.modules.results.repository
+                                        .ResultsReportRepository.class),
+                        mock(
+                                com.masterenglish.api.modules.results.service.ResultsReportService
+                                        .class));
     }
 
     @Test
@@ -145,7 +157,20 @@ class AttemptHistoryUnitTests {
 
         Pageable pageable = PageRequest.of(0, 10);
         when(attempts.findHistory(
-                        userId, true, "SUBMITTED", true, "MIXED_GRAMMAR", false, "", pageable))
+                        userId,
+                        true,
+                        "SUBMITTED",
+                        true,
+                        "MIXED_GRAMMAR",
+                        false,
+                        "",
+                        false,
+                        null,
+                        null,
+                        0,
+                        false,
+                        new UUID(0, 0),
+                        pageable))
                 .thenReturn(
                         new PageImpl<>(List.of(grammarV2, toeicSubmitted, mixedOpen), pageable, 3));
 
@@ -153,7 +178,21 @@ class AttemptHistoryUnitTests {
                 attemptService.listAttempts(userId, " submitted ", "mixed_grammar", null, pageable);
 
         verify(attempts)
-                .findHistory(userId, true, "SUBMITTED", true, "MIXED_GRAMMAR", false, "", pageable);
+                .findHistory(
+                        userId,
+                        true,
+                        "SUBMITTED",
+                        true,
+                        "MIXED_GRAMMAR",
+                        false,
+                        "",
+                        false,
+                        null,
+                        null,
+                        0,
+                        false,
+                        new UUID(0, 0),
+                        pageable);
         assertThat(page.totalItems()).isEqualTo(3);
 
         assertThat(page.items().get(0).topicIds()).containsExactly(topicA);
@@ -275,6 +314,31 @@ class AttemptHistoryUnitTests {
             @Override
             public Instant getSubmittedAt() {
                 return submittedAt;
+            }
+
+            @Override
+            public Instant getHistoryAt() {
+                return submittedAt == null ? startedAt : submittedAt;
+            }
+
+            @Override
+            public Instant getEffectiveFinishedAt() {
+                return submittedAt;
+            }
+
+            @Override
+            public Integer getAnsweredCount() {
+                return correctCount;
+            }
+
+            @Override
+            public Integer getDurationSeconds() {
+                return submittedAt == null ? null : 60;
+            }
+
+            @Override
+            public Integer[] getPartNumbers() {
+                return new Integer[0];
             }
         };
     }

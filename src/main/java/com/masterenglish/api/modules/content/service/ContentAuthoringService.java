@@ -98,4 +98,6 @@ public interface ContentAuthoringService {
             String snapshotJson,
             String changeSummary,
             UUID sourceId);
+
+    void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId);
 }

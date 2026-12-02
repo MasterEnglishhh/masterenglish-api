@@ -81,3 +81,7 @@
   - `ArchitectureTests` (1/1), `LayerArchitectureTests` (13/13): **PASS**
   - `DashboardControllerUnitTests` (1/1), `DashboardServiceImplTests` (6/6), `PracticeServiceHistoryUnitTests` (2/2), `QuestionSnapshotValidatorTests` (17/17), `SelectionPlannerTests` (9/9), `LearningProgressServiceTests` (3/3), `LessonProgressServiceTests` (5/5): **PASS** (`0 failures`, `0 errors`, `0 skipped`)
   - Testcontainers integration suites (`DashboardControllerIntegrationTests`, `PracticeIntegrationTests`, `DashboardCrossModuleEventsTests`, v.v.): **NOT RUN cục bộ** do Docker Desktop không chạy; chạy đầy đủ trên GitHub Actions `ubuntu-24.04`.
+
+## Bổ sung sau M07 trên dev 2210371
+
+M02 mở rộng tổng hợp từ snapshot cho ba category, TOEIC theo kỹ năng và Part, gợi ý theo eligibility và tiến độ mục tiêu. [Contract](../m02/01-dashboard-api-contract.md) · [Nghiệm thu](../m02/02-acceptance-evidence.md).

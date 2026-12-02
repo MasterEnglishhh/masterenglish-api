@@ -159,7 +159,7 @@ khóa có giá trị mặc định nên app và CI khởi động được khi t
 | `notification.worker.interval` | `PT1M` | Chu kỳ worker gửi email |
 | `notification.scheduler.initial-delay` | `PT1M` | Độ trễ trước lần chạy đầu sau khi khởi động |
 | `notification.max-retries` | `3` | 0–3; tổng số lần thử = `max-retries + 1` ≤ 4 |
-| `notification.lease-seconds` | `60` | Lease cố định của một lần claim (`>= 15` giây, không gia hạn heartbeat khi đang gửi SMTP) |
+| `notification.lease-seconds` | `60` | Thời lượng lease lúc claim và sau một lần gia hạn khi authorize dispatch (`>= 15` giây) |
 | `notification.retry-backoff` | `1m,5m,30m` | Các khoảng chờ dương (`> 0`) cho từng lần thử lại |
 | `notification.scheduler-batch-size` | `200` | Số tùy chọn đọc mỗi trang khi quét |
 | `notification.worker-batch-size` | `20` | Số email tối đa mỗi lượt worker |
@@ -221,13 +221,14 @@ phải URL tuyệt đối) làm app dừng ngay khi khởi động thay vì ch�
 
 ## 7. Gửi email qua outbox (M10.08)
 
-- Worker claim bằng transaction ngắn với `FOR UPDATE SKIP LOCKED`: dòng `PENDING` đã tới
-  `next_retry_at`, hoặc `PROCESSING` đã hết `lease_until`. Mỗi lần claim tăng `attempt_count`, đặt
-  `claim_token` và lease cố định (mặc định 60 giây, tối thiểu 15 giây, không gia hạn heartbeat khi đang
-  gửi SMTP), commit rồi mới gửi SMTP ngoài transaction. Kết quả chỉ được ghi khi `claim_token` còn
-  khớp; trong cùng một lượt chạy, worker bỏ qua các `deliveryId` đã xử lý để tránh claim lại lặp tức thì.
-  Worker claim từng delivery một, nên mỗi email có lease mới; thời gian chờ SMTP (tối đa khoảng 15 giây)
-  luôn ngắn hơn lease.
+- Worker claim từng delivery bằng transaction ngắn với `FOR UPDATE SKIP LOCKED`. Delivery
+  `PENDING` đã tới `next_retry_at` hoặc `PROCESSING` đã hết `lease_until` được cấp token và lease
+  mới. Cùng một lượt chạy, worker bỏ qua những `deliveryId` đã xử lý.
+- Transaction authorize khóa delivery theo token, đọc đồng hồ sau khi khóa và đọc lại sau khi kiểm
+  tra điều kiện gửi và quota. Khi lease gốc hết hạn, toàn bộ transaction rollback và worker khác
+  có thể reclaim. Khi được phép gửi, worker gia hạn lease một lần từ thời điểm dispatch rồi commit
+  cùng quota, `dispatch_started` và `attempt_count`. SMTP chạy ngoài transaction. Kết quả chỉ được
+  ghi nếu `claim_token` vẫn khớp.
 - Trước khi gửi, worker hỏi lại identity; tài khoản không còn `ACTIVE` thì delivery chuyển `FAILED`
   với `USER_INACTIVE`, không thử lại. Nếu tra cứu identity lỗi runtime, delivery được ghi nhận
   `IDENTITY_LOOKUP_FAILED` để retry an toàn và không làm gián đoạn các delivery khác trong batch.
@@ -255,3 +256,7 @@ Sơ đồ SEQ-07 trong `EnglishMaster_SRS_SDD_v5_0` khác baseline đã duyệt.
 | Lease 5 phút | Lease 60 giây |
 | Chỉ quét người học có `email_enabled = true` | Quét cả kênh in-app; email là kênh tùy chọn |
 | Backoff lũy thừa không giới hạn rõ | 1/5/30 phút, tối đa 4 lần thử |
+
+## Hoàn thiện M10 trên baseline dev 2210371
+
+V34 bổ sung quota UTC cho REVIEW_DUE, DAILY_GOAL và CONTENT_NEW. Email kiểm tra lại opt-in, rule, nội dung và quota ở transaction ngay trước SMTP. CONTENT_NEW hỗ trợ Deck, Grammar Lesson và Practice Set. Các endpoint mới `GET /policy`, `PUT /policy` và `GET /usage` nằm dưới `/api/v1/admin/notifications`. Xem [API cập nhật](../m10/03-api-contract.md) và [policy](../m10/02-notification-quota-policy.md). Những mốc trên mô tả các bản triển khai trước.

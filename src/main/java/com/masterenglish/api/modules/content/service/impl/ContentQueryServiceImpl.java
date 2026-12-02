@@ -10,6 +10,7 @@ import com.masterenglish.api.modules.content.service.ContentQueryService;
 import java.net.URI;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -56,6 +57,28 @@ public class ContentQueryServiceImpl implements ContentQueryService {
     }
 
     @Override
+    @Transactional
+    public boolean isTutorProcessingAllowed(List<UUID> revisionIds, boolean lock) {
+        if (revisionIds == null || revisionIds.isEmpty()) {
+            return false;
+        }
+        UUID[] uniqueIds =
+                revisionIds.stream()
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .toArray(UUID[]::new);
+        if (uniqueIds.length != revisionIds.size()) {
+            return false;
+        }
+        if (lock) {
+            revisionRepository.lockTutorItems(uniqueIds);
+            revisionRepository.lockTutorMedia(uniqueIds);
+            revisionRepository.lockTutorSources(uniqueIds);
+        }
+        return revisionRepository.areAllTutorProcessingAllowed(uniqueIds);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Map<UUID, ContentEvents.MediaDescriptor> describeMedia(Set<UUID> ids) {
         if (ids == null || ids.isEmpty()) {
@@ -99,5 +122,11 @@ public class ContentQueryServiceImpl implements ContentQueryService {
                                         && asset.getObjectKey() != null)
                 .filter(asset -> !mediaAssetRepository.isMediaAccessRevoked(asset.getId()))
                 .map(asset -> backend.signGet(asset.getObjectKey()));
+    }
+
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean lockPublishedForNotification(UUID itemId, String type) {
+        return revisionRepository.findPublishedRevisionForShare(itemId, type).isPresent();
     }
 }

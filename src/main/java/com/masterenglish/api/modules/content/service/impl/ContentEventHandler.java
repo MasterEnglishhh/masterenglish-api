@@ -12,6 +12,7 @@ import com.masterenglish.api.common.events.ContentEvents.SenseAudioUrlRequested;
 import com.masterenglish.api.common.events.ContentEvents.SnapshotRequested;
 import com.masterenglish.api.common.events.ContentEvents.SourceCreationRequested;
 import com.masterenglish.api.common.events.ContentEvents.SourceExistsRequested;
+import com.masterenglish.api.common.events.ContentEvents.TutorProcessingPermissionRequested;
 import com.masterenglish.api.modules.content.service.ContentAuthoringService;
 import com.masterenglish.api.modules.content.service.ContentQueryService;
 import com.masterenglish.api.modules.content.service.PronunciationImportService;
@@ -43,6 +44,11 @@ class ContentEventHandler {
     @EventListener
     void on(ContentItemActiveRequested event) {
         event.reply().complete(queries.isItemActive(event.itemId()));
+    }
+
+    @EventListener
+    void on(TutorProcessingPermissionRequested event) {
+        event.reply().complete(queries.isTutorProcessingAllowed(event.revisionIds(), event.lock()));
     }
 
     @EventListener
@@ -141,5 +147,14 @@ class ContentEventHandler {
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
         }
+    }
+
+    @EventListener
+    void on(
+            com.masterenglish.api.common.events.ContentEvents.NotificationPublicationRequested
+                    event) {
+        event.reply()
+                .complete(
+                        queries.lockPublishedForNotification(event.itemId(), event.contentType()));
     }
 }

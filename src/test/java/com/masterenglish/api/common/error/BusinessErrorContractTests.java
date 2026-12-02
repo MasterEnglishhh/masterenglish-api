@@ -56,7 +56,7 @@ class BusinessErrorContractTests {
     }
 
     @Test
-    void errorCodeNamesAndStatusesAreUnchanged() {
+    void errorCodeNamesAndStatusesMatchContract() {
         assertThat(
                         Arrays.stream(ErrorCode.values())
                                 .map(code -> code.name() + ":" + code.getHttpStatus().value())
@@ -76,14 +76,24 @@ class BusinessErrorContractTests {
                         "RESET_TOKEN_INVALID:400",
                         "SERVICE_UNAVAILABLE:503",
                         "INTERNAL_ERROR:500",
+                        "DECK_NOT_STUDIED:409",
                         "NO_ELIGIBLE_QUESTIONS:409",
                         "INSUFFICIENT_QUESTIONS:409",
+                        "AI_DISABLED:503",
+                        "AI_QUOTA_EXCEEDED:429",
+                        "AI_CONTEXT_UNAVAILABLE:409",
+                        "AI_CONTENT_NOT_ALLOWED:403",
+                        "AI_PROVIDER_UNAVAILABLE:503",
+                        "AI_PROVIDER_TIMEOUT:504",
+                        "AI_INVALID_OUTPUT:502",
                         "IDEMPOTENCY_CONFLICT:409",
                         "OPEN_ATTEMPT_LIMIT_REACHED:409",
                         "VERSION_CONFLICT:409",
                         "ATTEMPT_NOT_OPEN:409",
                         "OPTION_NOT_IN_SNAPSHOT:400",
-                        "ATTEMPT_NOT_SUBMITTED:409");
+                        "ATTEMPT_NOT_SUBMITTED:409",
+                        "MISTAKE_SOURCE_UNAVAILABLE:409",
+                        "MISTAKE_EXPANSION_LIMIT_EXCEEDED:409");
     }
 
     @Test

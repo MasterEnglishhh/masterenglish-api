@@ -228,22 +228,23 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
         validateSourceFields(title, sourceType, sourceUrl, licenseUrl, status);
         ContentSource source =
                 sourceRepository
-                        .findById(id)
+                        .findByIdForUpdate(id)
                         .orElseThrow(
                                 () ->
                                         new BusinessException(
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Source not found: " + id));
-        source.update(
-                title,
-                sourceType,
-                sourceUrl,
-                author,
-                licenseCode,
-                licenseUrl,
-                attribution,
-                permissionNote,
-                status);
+        boolean revoked =
+                source.update(
+                        title,
+                        sourceType,
+                        sourceUrl,
+                        author,
+                        licenseCode,
+                        licenseUrl,
+                        attribution,
+                        permissionNote,
+                        status);
         auditLogRepository.save(
                 new AuditLog(
                         "USER",
@@ -253,6 +254,9 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                         id,
                         String.format("{\"status\":\"%s\"}", source.getStatus()),
                         "Updated content source"));
+        if (revoked) {
+            auditAiPermission(id, actorId, false, "Source permission metadata changed");
+        }
         return response(sourceRepository.save(source));
     }
 
@@ -1988,5 +1992,40 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                 source.getPermissionNote(),
                 source.getStatus(),
                 source.getCreatedAt());
+    }
+
+    @Override
+    @Transactional
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('SYSTEM_ADMIN')")
+    public void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId) {
+        if (reason == null || reason.isBlank() || reason.length() > 500) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "A permission decision requires a reason.");
+        }
+        ContentSource source =
+                sourceRepository
+                        .findByIdForUpdate(id)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND, "Source not found."));
+        if (allowed && !source.availableForPublication()) {
+            throw new BusinessException(
+                    ErrorCode.CONFLICT, "Source must be active with declared permission.");
+        }
+        source.changeAiProcessingPermission(allowed);
+        auditAiPermission(id, actorId, allowed, reason.strip());
+    }
+
+    private void auditAiPermission(UUID id, UUID actorId, boolean allowed, String reason) {
+        auditLogRepository.save(
+                new AuditLog(
+                        "USER",
+                        actorId,
+                        allowed ? "CONTENT_SOURCE_AI_GRANTED" : "CONTENT_SOURCE_AI_REVOKED",
+                        "CONTENT_SOURCE",
+                        id,
+                        "{}",
+                        reason));
     }
 }

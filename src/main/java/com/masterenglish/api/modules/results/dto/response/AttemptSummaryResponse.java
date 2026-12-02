@@ -16,4 +16,12 @@ public record AttemptSummaryResponse(
         Integer correctCount,
         Integer score,
         Instant startedAt,
-        Instant submittedAt) {}
+        Instant submittedAt,
+        Instant historyAt,
+        Instant effectiveFinishedAt,
+        Integer answeredCount,
+        Integer wrongCount,
+        Integer unansweredCount,
+        Integer accuracyPercent,
+        Integer durationSeconds,
+        List<Integer> partNumbers) {}

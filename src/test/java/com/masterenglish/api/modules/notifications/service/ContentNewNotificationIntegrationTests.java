@@ -274,4 +274,137 @@ class ContentNewNotificationIntegrationTests {
         }
         return id;
     }
+
+    @Test
+    void publishesManualGrammarAndPracticeAnnouncementsAndSuppressesInAppAtTheLimit()
+            throws Exception {
+        UUID admin = createAccount("cn-admin", "ACTIVE", true, false, 2);
+        seedService.seedVocabularyData(admin);
+        UUID learner = createAccount("cn-generic", "ACTIVE", true, true, 1);
+        savePref(learner, true, false, true);
+        UUID topic = UUID.randomUUID();
+        UUID topicRevision =
+                publish(
+                        topic,
+                        "GRAMMAR_TOPIC",
+                        java.util.Map.of(
+                                "name",
+                                "Publication grammar",
+                                "slug",
+                                "publication-" + topic.toString().substring(0, 8),
+                                "difficulty",
+                                "BASIC",
+                                "sort_order",
+                                1),
+                        admin);
+        UUID lesson = UUID.randomUUID();
+        UUID lessonRevision =
+                publish(
+                        lesson,
+                        "GRAMMAR_LESSON",
+                        java.util.Map.of(
+                                "topic_id",
+                                topic,
+                                "pinned_topic_revision_id",
+                                topicRevision,
+                                "title",
+                                "Publication lesson",
+                                "slug",
+                                "notice-" + lesson.toString().substring(0, 8),
+                                "position",
+                                1,
+                                "body_schema_version",
+                                1,
+                                "estimated_minutes",
+                                10,
+                                "body",
+                                java.util.Map.of(
+                                        "blocks",
+                                        List.of(
+                                                java.util.Map.of(
+                                                        "type",
+                                                        "paragraph",
+                                                        "text",
+                                                        "Grammar publication fixture")))),
+                        admin);
+        UUID set = UUID.randomUUID();
+        UUID setRevision =
+                publish(
+                        set,
+                        "PRACTICE_SET",
+                        java.util.Map.of(
+                                "title",
+                                "Published practice",
+                                "category",
+                                "GRAMMAR",
+                                "topic_id",
+                                topic,
+                                "selection_mode",
+                                "DYNAMIC",
+                                "selection_config",
+                                java.util.Map.of("questionCount", 1)),
+                        admin);
+        awaitFeedCount(learner, 2L);
+        assertThat(
+                        jdbc.queryForList(
+                                "SELECT target_url FROM notifications WHERE user_id=?",
+                                String.class,
+                                learner))
+                .containsExactlyInAnyOrder("/learn/grammar?lesson=" + lesson, "/learn/grammar");
+        assertThat(
+                        contentNotificationService.notifyFirstPublished(
+                                set, setRevision, "PRACTICE_SET", "Replay practice", "GRAMMAR"))
+                .isZero();
+        authoringService.archiveItem(lesson, "Retracted fixture", admin);
+        assertThat(
+                        contentNotificationService.notifyFirstPublished(
+                                lesson, lessonRevision, "GRAMMAR_LESSON", "Replay lesson", ""))
+                .isZero();
+
+        UUID quotaLearner = createAccount("cn-quota", "ACTIVE", true, true, 1);
+        savePref(quotaLearner, true, false, true);
+        Integer old =
+                jdbc.queryForObject(
+                        "SELECT user_daily_in_app_limit FROM notification_quota_policy WHERE id=1",
+                        Integer.class);
+        jdbc.update("UPDATE notification_quota_policy SET user_daily_in_app_limit=0 WHERE id=1");
+        try {
+            assertThat(
+                            contentNotificationService.notifyFirstPublished(
+                                    set,
+                                    setRevision,
+                                    "PRACTICE_SET",
+                                    "Suppressed practice",
+                                    "GRAMMAR"))
+                    .isZero();
+            assertThat(
+                            jdbc.queryForObject(
+                                    "SELECT count(*) FROM notifications WHERE user_id=?",
+                                    Long.class,
+                                    quotaLearner))
+                    .isZero();
+        } finally {
+            jdbc.update(
+                    "UPDATE notification_quota_policy SET user_daily_in_app_limit=? WHERE id=1",
+                    old);
+        }
+    }
+
+    private UUID publish(UUID id, String type, java.util.Map<String, Object> data, UUID admin)
+            throws Exception {
+        authoringService.createItemWithDraft(
+                id,
+                type,
+                admin,
+                null,
+                null,
+                new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(data),
+                "Notification test",
+                VocabularySeedServiceImpl.DEFAULT_SOURCE_ID);
+        UUID revision = latestRevisionId(id);
+        authoringService.submitForReview(revision, admin);
+        authoringService.approve(revision, admin, "Approved notification test");
+        authoringService.publish(revision, admin);
+        return revision;
+    }
 }

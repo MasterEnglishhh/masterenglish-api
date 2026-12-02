@@ -70,6 +70,8 @@ public interface AttemptRepository
         Instant getDeadlineAt();
 
         UUID[] getTopicIds();
+
+        String getSourceConfigJson();
     }
 
     interface PublicGroupRow {
@@ -218,6 +220,8 @@ public interface AttemptRepository
         Integer getDurationSeconds();
 
         UUID[] getTopicIds();
+
+        String getSourceConfigJson();
     }
 
     interface ResultGroupRow {
@@ -246,6 +250,8 @@ public interface AttemptRepository
         String getQuestionJson();
 
         String getAnswerKeyJson();
+
+        UUID getSourceRevisionId();
     }
 
     interface ResultOptionRow {
@@ -268,6 +274,40 @@ public interface AttemptRepository
         Boolean getIsCorrect();
     }
 
+    interface TutorQuestionRow {
+        String getCategory();
+
+        String getStatus();
+
+        UUID getAttemptSourceRevisionId();
+
+        Integer getPartNumber();
+
+        String getQuestionJson();
+
+        String getAnswerKeyJson();
+
+        UUID getSourceRevisionId();
+
+        String getGroupPublicJson();
+
+        String getGroupPrivateJson();
+
+        UUID getGroupSourceRevisionId();
+
+        UUID getSelectedOptionId();
+
+        Boolean getIsCorrect();
+    }
+
+    interface TutorOptionRow {
+        UUID getId();
+
+        String getLabel();
+
+        String getBody();
+    }
+
     @Query(
             value =
                     """
@@ -278,6 +318,44 @@ public interface AttemptRepository
             nativeQuery = true)
     Optional<ReplayRow> findReplayRow(
             @Param("userId") UUID userId, @Param("requestId") UUID requestId);
+
+    @Query(
+            value =
+                    """
+                    SELECT a.category, a.status, a.source_revision_id AS attemptSourceRevisionId,
+                           s.part_number AS partNumber,
+                           s.question_snapshot::text AS questionJson,
+                           s.answer_key_snapshot::text AS answerKeyJson,
+                           s.source_revision_id AS sourceRevisionId,
+                           g.public_snapshot::text AS groupPublicJson,
+                           g.private_snapshot::text AS groupPrivateJson,
+                           g.source_revision_id AS groupSourceRevisionId,
+                           ans.selected_option_id AS selectedOptionId,
+                           ans.is_correct AS isCorrect
+                    FROM attempts a
+                    JOIN attempt_question_snapshots s ON s.attempt_id = a.id
+                    LEFT JOIN attempt_group_snapshots g ON g.id = s.group_snapshot_id
+                    LEFT JOIN attempt_answers ans
+                      ON ans.attempt_id = s.attempt_id AND ans.snapshot_id = s.id
+                    WHERE a.id = :attemptId AND a.user_id = :userId AND s.id = :snapshotId
+                    """,
+            nativeQuery = true)
+    Optional<TutorQuestionRow> findTutorQuestion(
+            @Param("userId") UUID userId,
+            @Param("attemptId") UUID attemptId,
+            @Param("snapshotId") UUID snapshotId);
+
+    @Query(
+            value =
+                    """
+                    SELECT id, label, body
+                    FROM attempt_snapshot_options
+                    WHERE attempt_id = :attemptId AND snapshot_id = :snapshotId
+                    ORDER BY position
+                    """,
+            nativeQuery = true)
+    List<TutorOptionRow> findTutorOptions(
+            @Param("attemptId") UUID attemptId, @Param("snapshotId") UUID snapshotId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
@@ -328,7 +406,7 @@ public interface AttemptRepository
             value =
                     """
                     SELECT a.id, a.category, a.source_type AS sourceType,
-                           a.source_set_id AS sourceSetId, a.source_topic_id AS sourceTopicId,
+                           a.source_config::text AS sourceConfigJson, a.source_set_id AS sourceSetId, a.source_topic_id AS sourceTopicId,
                            a.status, a.attempt_mode AS attemptMode, a.total_count AS totalCount,
                            a.started_at AS startedAt, a.last_active_at AS lastActiveAt,
                            a.deadline_at AS deadlineAt,
@@ -576,7 +654,7 @@ public interface AttemptRepository
             value =
                     """
                     SELECT a.id, a.category, a.source_type AS sourceType,
-                           a.source_set_id AS sourceSetId, a.source_topic_id AS sourceTopicId,
+                           a.source_config::text AS sourceConfigJson, a.source_set_id AS sourceSetId, a.source_topic_id AS sourceTopicId,
                            a.status, a.attempt_mode AS attemptMode, a.total_count AS totalCount,
                            a.correct_count AS correctCount, a.answered_count AS answeredCount,
                            a.listening_correct AS listeningCorrect, a.reading_correct AS readingCorrect,
@@ -685,6 +763,16 @@ public interface AttemptRepository
         Instant getStartedAt();
 
         Instant getSubmittedAt();
+
+        Instant getHistoryAt();
+
+        Instant getEffectiveFinishedAt();
+
+        Integer getAnsweredCount();
+
+        Integer getDurationSeconds();
+
+        Integer[] getPartNumbers();
     }
 
     boolean existsByIdAndUserId(UUID id, UUID userId);
@@ -747,7 +835,7 @@ public interface AttemptRepository
                     WHERE a.user_id = :userId
                       AND a.status = 'SUBMITTED'
                       AND a.category = 'GRAMMAR'
-                      AND a.submitted_at >= :since
+                      AND COALESCE(a.effective_finished_at,a.submitted_at) >= :since
                       AND s.topic_id IS NOT NULL
                     GROUP BY s.topic_id
                     ORDER BY s.topic_id
@@ -771,39 +859,34 @@ public interface AttemptRepository
     List<String> findSubmittedLocalDays(
             @Param("userId") UUID userId, @Param("timezone") String timezone);
 
+    String HISTORY_FROM =
+            """
+        FROM attempts a WHERE a.user_id=:userId
+        AND (:hasStatus=false OR a.status=:status)
+        AND (:hasSourceType=false OR a.source_type=:sourceType)
+        AND (:hasCategory=false OR a.category=:category)
+        AND (:hasRange=false OR (COALESCE(a.effective_finished_at,a.submitted_at,a.started_at)>=CAST(:from AS timestamptz)
+          AND COALESCE(a.effective_finished_at,a.submitted_at,a.started_at)<CAST(:until AS timestamptz)))
+        AND (:partNumber=0 OR EXISTS (SELECT 1 FROM attempt_question_snapshots sp WHERE sp.attempt_id=a.id AND sp.part_number=:partNumber))
+        AND (:hasTopic=false OR EXISTS (SELECT 1 FROM attempt_question_snapshots st WHERE st.attempt_id=a.id
+          AND (st.topic_id=:topicId OR st.question_snapshot#>'{meta,topic_ids}' @> jsonb_build_array(CAST(:topicId AS text)))))
+        """;
+
     @Query(
             value =
                     """
-                    SELECT a.id,
-                           a.category,
-                           a.source_type AS sourceType,
-                           a.source_set_id AS sourceSetId,
-                           a.source_topic_id AS sourceTopicId,
-                           ARRAY(SELECT ast.topic_id FROM attempt_source_topics ast
-                                 WHERE ast.attempt_id = a.id ORDER BY ast.topic_id) AS topicIds,
-                           a.status,
-                           a.total_count AS totalCount,
-                           a.correct_count AS correctCount,
-                           a.scoring_version AS scoringVersion,
-                           a.score,
-                           a.started_at AS startedAt,
-                           a.submitted_at AS submittedAt
-                    FROM attempts a
-                    WHERE a.user_id = :userId
-                      AND (:hasStatus = false OR a.status = :status)
-                      AND (:hasSourceType = false OR a.source_type = :sourceType)
-                      AND (:hasCategory = false OR a.category = :category)
-                    ORDER BY COALESCE(a.submitted_at, a.started_at) DESC, a.id DESC
-                    """,
-            countQuery =
-                    """
-                    SELECT count(*)
-                    FROM attempts a
-                    WHERE a.user_id = :userId
-                      AND (:hasStatus = false OR a.status = :status)
-                      AND (:hasSourceType = false OR a.source_type = :sourceType)
-                      AND (:hasCategory = false OR a.category = :category)
-                    """,
+        SELECT a.id,a.category,a.source_type AS sourceType,a.source_set_id AS sourceSetId,
+               a.source_topic_id AS sourceTopicId,
+               ARRAY(SELECT ast.topic_id FROM attempt_source_topics ast WHERE ast.attempt_id=a.id ORDER BY ast.topic_id) AS topicIds,
+               a.status,a.total_count AS totalCount,a.correct_count AS correctCount,a.scoring_version AS scoringVersion,a.score,
+               a.started_at AS startedAt,a.submitted_at AS submittedAt,
+               COALESCE(a.effective_finished_at,a.submitted_at,a.started_at) AS historyAt,
+               a.effective_finished_at AS effectiveFinishedAt,a.answered_count AS answeredCount,a.duration_seconds AS durationSeconds,
+               ARRAY(SELECT DISTINCT sp.part_number::int FROM attempt_question_snapshots sp WHERE sp.attempt_id=a.id AND sp.part_number IS NOT NULL ORDER BY sp.part_number::int) AS partNumbers
+        """
+                            + HISTORY_FROM
+                            + " ORDER BY COALESCE(a.effective_finished_at,a.submitted_at,a.started_at) DESC,a.id DESC",
+            countQuery = "SELECT count(*) " + HISTORY_FROM,
             nativeQuery = true)
     Page<AttemptHistoryRow> findHistory(
             @Param("userId") UUID userId,
@@ -813,5 +896,11 @@ public interface AttemptRepository
             @Param("sourceType") String sourceType,
             @Param("hasCategory") boolean hasCategory,
             @Param("category") String category,
+            @Param("hasRange") boolean hasRange,
+            @Param("from") Instant from,
+            @Param("until") Instant until,
+            @Param("partNumber") int partNumber,
+            @Param("hasTopic") boolean hasTopic,
+            @Param("topicId") UUID topicId,
             Pageable pageable);
 }

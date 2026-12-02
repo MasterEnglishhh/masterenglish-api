@@ -5,6 +5,10 @@ Có **61 bảng nghiệp vụ/hỗ trợ + 1 bảng native event_publication**; 
 Đây là thiết kế/reference SQL, chưa đồng bộ entity hoặc áp dụng migration vào DB dự án.
 PRIMARY KEY ngầm NOT NULL. DEFAULT không thay cho validation/API. Các điều kiện liên bảng bổ sung ở SCHEMA_CONTRACTS.md.
 
+**Bổ sung runtime M06 (V31/V32):** `mistake_records` giữ source snapshot, category/Part/topics/preview đã chốt, tuple đánh giá cuối, `resolved_at` và lifecycle OPEN/IMPROVING/RESOLVED. `attempt_source_mistakes(attempt_id,user_id,mistake_id)` có khóa chính `(attempt_id,mistake_id)` và hai FK ownership; source IDs đồng thời được giữ trong `attempts.source_config`. `mistake_processed_attempts` được backfill cho mọi bài SUBMITTED. Xem [spec M06 §7–9](../m06/00-spec.md) để biết invariant và cutover. Số bảng thiết kế ở trên không phải tổng bảng Flyway runtime sau M06.
+
+**Bổ sung runtime M07 (V33):** `content_sources.ai_processing_allowed` mặc định tắt. `ai_requests` lưu yêu cầu theo owner và snapshot, `ai_quota_policies` lưu cấu hình hạn mức, `ai_feedback` lưu phản hồi, và view `ai_daily_usage` tổng hợp usage theo ngày UTC. Xem [hợp đồng M07](../m07/CONTRACT.md).
+
 ## Danh mục bảng
 
 | Module | Bảng | Mục đích |
@@ -1896,3 +1900,11 @@ Schema native Modulith 2.1, giữ đúng V1; không tạo registry khác.
 
 Bảng nối, snapshot options, source topics/mistakes và ledger dung lượng là chi tiết kỹ thuật để thực hiện nghiệp vụ đã duyệt; không phải module mới.
 Không dùng SQL reference như migration nâng cấp. Kiểu/cột ở đây phải được đồng bộ cùng entity/DTO khi bắt đầu bước triển khai.
+
+## Vòng đời quyền xử lý AI M07
+
+Backend sử dụng cột `content_sources.ai_processing_allowed` của V33. `audit_logs` ghi `CONTENT_SOURCE_AI_GRANTED` và `CONTENT_SOURCE_AI_REVOKED` với `entity_type=CONTENT_SOURCE`, ID nguồn, `actor_user_id`, `created_at` và `reason`. Sửa căn cứ cấp phép và ghi audit tự thu hồi trong cùng transaction. Schema giữ nguyên V33.
+
+## V34 · Notification quota
+
+`notification_quota_policy` là singleton cấu hình ba giới hạn. `notification_user_quota_usage` khóa theo ngày UTC và learner, `notification_global_email_usage` khóa theo ngày UTC. `notification_deliveries.dispatch_started` đánh dấu dispatch của claim hiện tại. [Policy và nghĩa accounting](../m10/02-notification-quota-policy.md).

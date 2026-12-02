@@ -3,14 +3,17 @@ package com.masterenglish.api.modules.results.service.impl;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ResultsEvents.AttemptSummaryView;
+import com.masterenglish.api.common.events.ResultsEvents.DashboardCountView;
 import com.masterenglish.api.common.events.ResultsEvents.PracticeSummaryView;
 import com.masterenglish.api.common.events.ResultsEvents.TopicAccuracyView;
 import com.masterenglish.api.common.time.TimeZones;
 import com.masterenglish.api.modules.results.dto.response.TopicStatisticsResponse;
 import com.masterenglish.api.modules.results.repository.AttemptRepository;
+import com.masterenglish.api.modules.results.repository.ResultsReportRepository;
 import com.masterenglish.api.modules.results.service.AttemptStatisticsService;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,13 +30,19 @@ public class AttemptStatisticsServiceImpl implements AttemptStatisticsService {
     private static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
 
     private final AttemptRepository attempts;
+    private final ResultsReportRepository dashboardReports;
+    private final com.masterenglish.api.modules.results.service.ResultsReportService reports;
 
-    public AttemptStatisticsServiceImpl(AttemptRepository attempts) {
+    public AttemptStatisticsServiceImpl(
+            AttemptRepository attempts,
+            ResultsReportRepository dashboardReports,
+            com.masterenglish.api.modules.results.service.ResultsReportService reports) {
         this.attempts = attempts;
+        this.dashboardReports = dashboardReports;
+        this.reports = reports;
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<TopicStatisticsResponse> topics(UUID userId, String category, String view) {
         if (!SUPPORTED_CATEGORY.equals(category)) {
             throw new BusinessException(
@@ -43,21 +52,11 @@ public class AttemptStatisticsServiceImpl implements AttemptStatisticsService {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR, "Only allocation view is supported.");
         }
-        return attempts.topicStatistics(userId).stream()
-                .map(
-                        row ->
-                                new TopicStatisticsResponse(
-                                        row.getTopicId(),
-                                        row.getAttemptCount(),
-                                        row.getQuestionCount(),
-                                        row.getCorrectCount(),
-                                        row.getQuestionCount() == 0
-                                                ? null
-                                                : AttemptGradingEngine.percent(
-                                                        row.getCorrectCount(),
-                                                        row.getQuestionCount()),
-                                        SUPPORTED_VIEW))
-                .toList();
+        return reports.topics(
+                userId,
+                new com.masterenglish.api.modules.results.dto.request.ResultsReportQuery(
+                        category, null, null, null, null, null, null),
+                view);
     }
 
     @Override
@@ -75,7 +74,7 @@ public class AttemptStatisticsServiceImpl implements AttemptStatisticsService {
         Integer avgRounded = avgScore == null ? null : (int) Math.round(avgScore);
 
         List<AttemptSummaryView> recent =
-                attempts.findRecentSubmittedGrammar(userId).stream()
+                dashboardReports.dashboardRecentAttempts(userId).stream()
                         .map(
                                 a ->
                                         new AttemptSummaryView(
@@ -84,7 +83,36 @@ public class AttemptStatisticsServiceImpl implements AttemptStatisticsService {
                                                 a.getTotalCount(),
                                                 a.getCorrectCount(),
                                                 a.getScore(),
-                                                a.getSubmittedAt()))
+                                                a.getSubmittedAt(),
+                                                a.getCategory(),
+                                                a.getParts() == null
+                                                        ? List.of()
+                                                        : Arrays.stream(a.getParts().split(","))
+                                                                .map(Integer::valueOf)
+                                                                .toList(),
+                                                percent(
+                                                        a.getCorrectCount() == null
+                                                                ? 0
+                                                                : a.getCorrectCount(),
+                                                        a.getTotalCount()),
+                                                a.getEffectiveFinishedAt()))
+                        .toList();
+        Instant previousSince = weaknessSince.minus(java.time.Duration.ofDays(30));
+        List<DashboardCountView> dashboardCounts =
+                dashboardReports.dashboardCounts(userId, weaknessSince, previousSince).stream()
+                        .map(
+                                row ->
+                                        new DashboardCountView(
+                                                row.getScope(),
+                                                row.getAttemptCount(),
+                                                row.getInProgressCount(),
+                                                row.getQuestionCount(),
+                                                row.getCorrectCount(),
+                                                row.getWrongCount(),
+                                                row.getUnansweredCount(),
+                                                percent(
+                                                        row.getCorrectCount(),
+                                                        row.getQuestionCount())))
                         .toList();
 
         List<TopicAccuracyView> topicStats =
@@ -116,7 +144,12 @@ public class AttemptStatisticsServiceImpl implements AttemptStatisticsService {
                 avgRounded,
                 recent,
                 topicStats,
-                Set.copyOf(localDays));
+                Set.copyOf(localDays),
+                dashboardCounts);
+    }
+
+    private static Integer percent(long correct, long total) {
+        return total == 0 ? null : AttemptGradingEngine.percent(correct, total);
     }
 
     private static String validateTimezone(String timezone) {

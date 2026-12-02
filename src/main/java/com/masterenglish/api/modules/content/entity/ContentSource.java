@@ -7,6 +7,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -48,6 +49,9 @@ public class ContentSource {
 
     @Column(nullable = false, length = 16)
     private String status;
+
+    @Column(name = "ai_processing_allowed", nullable = false)
+    private boolean aiProcessingAllowed;
 
     @Column(name = "created_by", nullable = false, updatable = false)
     private UUID createdBy;
@@ -101,7 +105,7 @@ public class ContentSource {
         return true;
     }
 
-    public void update(
+    public boolean update(
             String title,
             String sourceType,
             String sourceUrl,
@@ -111,16 +115,32 @@ public class ContentSource {
             String attribution,
             String permissionNote,
             String status) {
+        String nextType = sourceType != null ? sourceType : "SELF_AUTHORED";
+        String nextStatus = status != null ? status : "ACTIVE";
+        boolean revoked =
+                aiProcessingAllowed
+                        && (!Objects.equals(this.sourceType, nextType)
+                                || !Objects.equals(this.sourceUrl, sourceUrl)
+                                || !Objects.equals(this.author, author)
+                                || !Objects.equals(this.licenseCode, licenseCode)
+                                || !Objects.equals(this.licenseUrl, licenseUrl)
+                                || !Objects.equals(this.attribution, attribution)
+                                || !Objects.equals(this.permissionNote, permissionNote)
+                                || !Objects.equals(this.status, nextStatus));
+        if (revoked) {
+            aiProcessingAllowed = false;
+        }
         this.title = title;
-        this.sourceType = sourceType != null ? sourceType : "SELF_AUTHORED";
+        this.sourceType = nextType;
         this.sourceUrl = sourceUrl;
         this.author = author;
         this.licenseCode = licenseCode;
         this.licenseUrl = licenseUrl;
         this.attribution = attribution;
         this.permissionNote = permissionNote;
-        this.status = status != null ? status : "ACTIVE";
+        this.status = nextStatus;
         this.updatedAt = Instant.now();
+        return revoked;
     }
 
     @PrePersist
@@ -139,5 +159,9 @@ public class ContentSource {
     @PreUpdate
     void onUpdate() {
         updatedAt = Instant.now();
+    }
+
+    public void changeAiProcessingPermission(boolean allowed) {
+        aiProcessingAllowed = allowed;
     }
 }

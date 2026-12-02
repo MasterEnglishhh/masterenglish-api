@@ -16,6 +16,10 @@ public interface ContentSourceRepository extends JpaRepository<ContentSource, UU
     @Query("SELECT s FROM ContentSource s WHERE s.id=:id")
     Optional<ContentSource> findByIdForShare(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM ContentSource s WHERE s.id=:id")
+    Optional<ContentSource> findByIdForUpdate(@Param("id") UUID id);
+
     Optional<ContentSource> findByTitle(String title);
 
     @org.springframework.data.jpa.repository.Query(

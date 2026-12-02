@@ -13,6 +13,45 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface QuestionRepository extends JpaRepository<Question, UUID> {
+    interface MistakeSourceRow {
+        UUID getQuestionId();
+
+        UUID getGroupId();
+
+        String getCategory();
+
+        boolean getInCurrentGroup();
+    }
+
+    @Query(
+            value =
+                    "SELECT code FROM question_types WHERE code IN (:codes) AND enabled ORDER BY code FOR SHARE",
+            nativeQuery = true)
+    List<String> lockEnabledMistakeTypes(@Param("codes") Collection<String> codes);
+
+    @Query(
+            value =
+                    "SELECT code FROM question_types WHERE code IN (:codes) AND enabled ORDER BY code",
+            nativeQuery = true)
+    List<String> findEnabledMistakeTypes(@Param("codes") Collection<String> codes);
+
+    @Query(
+            value =
+                    """
+        SELECT q.id AS questionId,q.group_id AS groupId,q.category,q.in_current_group AS inCurrentGroup
+        FROM questions q
+        WHERE q.id IN (:ids) OR (q.in_current_group AND q.group_id IN
+          (SELECT x.group_id FROM questions x WHERE x.id IN (:ids) AND x.in_current_group))
+        ORDER BY q.id
+        """,
+            nativeQuery = true)
+    List<MistakeSourceRow> findMistakeSources(@Param("ids") Collection<UUID> ids);
+
+    @Query(
+            value =
+                    "SELECT v.id FROM catalog_visible_items v WHERE v.id IN (:ids) ORDER BY v.id FOR SHARE OF v",
+            nativeQuery = true)
+    List<UUID> lockMistakeVisibleItems(@Param("ids") Collection<UUID> ids);
 
     interface PickedQuestion {
         UUID getQuestionId();
@@ -75,6 +114,8 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
 
     interface SealQuestionRow {
         UUID getQuestionId();
+
+        boolean getInCurrentGroup();
 
         UUID getRevisionId();
 
@@ -195,7 +236,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
     @Query(
             value =
                     """
-                    SELECT q.id AS questionId, q.published_revision_id AS revisionId,
+                    SELECT q.id AS questionId, q.in_current_group AS inCurrentGroup, q.published_revision_id AS revisionId,
                            q.category AS category, q.part_number AS partNumber,
                            q.group_id AS groupId, q.group_position AS groupPosition,
                            q.question_type_code AS questionTypeCode, q.practice_mode AS practiceMode,
@@ -228,7 +269,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
     @Query(
             value =
                     """
-                    SELECT q.id AS questionId, q.published_revision_id AS revisionId,
+                    SELECT q.id AS questionId, q.in_current_group AS inCurrentGroup, q.published_revision_id AS revisionId,
                            q.category AS category, q.part_number AS partNumber,
                            q.group_id AS groupId, q.group_position AS groupPosition,
                            q.question_type_code AS questionTypeCode, q.practice_mode AS practiceMode,

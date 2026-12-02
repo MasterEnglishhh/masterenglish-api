@@ -34,4 +34,12 @@ public interface AdminNotificationService {
             Instant from,
             Instant to,
             Pageable pageable);
+
+    com.masterenglish.api.common.events.NotificationEvents.QuotaPolicy getQuotaPolicy();
+
+    com.masterenglish.api.common.events.NotificationEvents.QuotaPolicy updateQuotaPolicy(
+            com.masterenglish.api.modules.admin.dto.request.UpdateNotificationQuotaRequest request,
+            UUID actorId);
+
+    com.masterenglish.api.common.events.NotificationEvents.QuotaUsage getQuotaUsage();
 }

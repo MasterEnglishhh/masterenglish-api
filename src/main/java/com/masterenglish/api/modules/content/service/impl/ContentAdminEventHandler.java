@@ -265,4 +265,11 @@ class ContentAdminEventHandler {
     void on(ContentEvents.AdminConfirmImportJob event) {
         event.reply().complete(importJobs.confirmJob(event.actorId(), event.jobId()));
     }
+
+    @EventListener
+    void on(ContentEvents.AdminSetAiPermission event) {
+        admin.setAiProcessingPermission(
+                event.id(), event.allowed(), event.reason(), event.actorId());
+        event.reply().complete(true);
+    }
 }

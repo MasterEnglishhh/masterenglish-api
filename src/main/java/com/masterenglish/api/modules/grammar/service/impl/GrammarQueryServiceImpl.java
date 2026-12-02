@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.AiTutorEvents.Resource;
 import com.masterenglish.api.common.events.GrammarEvents.PublishedLessonRef;
 import com.masterenglish.api.common.events.GrammarEvents.VisibleCatalog;
 import com.masterenglish.api.common.events.GrammarEvents.VisibleLesson;
@@ -159,6 +160,18 @@ public class GrammarQueryServiceImpl implements GrammarQueryService {
                                         l.getTitle(),
                                         l.getSortOrder(),
                                         l.getEstimatedMinutes()))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Resource> findAiTutorLessons(List<UUID> topicIds) {
+        if (topicIds == null || topicIds.isEmpty()) {
+            return List.of();
+        }
+        java.util.Set<UUID> requested = java.util.Set.copyOf(topicIds);
+        return lessons.findVisibleByTopicIdsForAiTutor(requested).stream()
+                .map(lesson -> new Resource(lesson.getId(), lesson.getTitle()))
                 .toList();
     }
 

@@ -1,6 +1,7 @@
 package com.masterenglish.api.common.events;
 
 import com.masterenglish.api.common.api.WordSenseCardDto;
+import com.masterenglish.api.common.events.AiTutorEvents.Resource;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -39,10 +40,16 @@ public class VocabularyEvents {
         return events.request(reply -> new ActiveDecksByIdsRequested(Set.copyOf(deckIds), reply));
     }
 
+    public List<Resource> findAiTutorDecks(List<UUID> senseIds) {
+        return events.request(reply -> new AiTutorDecksRequested(List.copyOf(senseIds), reply));
+    }
+
     public record DeckSummaryView(UUID id, String title, String level) {}
 
     public record ActiveDecksByIdsRequested(
             Set<UUID> deckIds, EventReply<List<DeckSummaryView>> reply) {}
+
+    public record AiTutorDecksRequested(List<UUID> senseIds, EventReply<List<Resource>> reply) {}
 
     public record DeckCardsRequested(UUID deckId, EventReply<List<WordSenseCardDto>> reply) {}
 

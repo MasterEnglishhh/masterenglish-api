@@ -1244,4 +1244,9 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 asset.getCreatedAt(),
                 asset.getUpdatedAt());
     }
+
+    @Override
+    public void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId) {
+        authoringService.setAiProcessingPermission(id, allowed, reason, actorId);
+    }
 }

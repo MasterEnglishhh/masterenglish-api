@@ -452,7 +452,13 @@ class PrepareSealTests {
             assertThat(catalog.findVisibleById(setId)).isEmpty();
             assertThat(
                             catalog.findCatalogPage(
-                                            null, "ANY", null, null, null, PageRequest.of(0, 100))
+                                            null,
+                                            "ANY",
+                                            null,
+                                            null,
+                                            null,
+                                            null,
+                                            PageRequest.of(0, 100))
                                     .getContent())
                     .noneMatch(r -> r.getId().equals(setId));
         } finally {

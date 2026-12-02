@@ -19,6 +19,11 @@ public interface AttemptService {
     PageResponse<AttemptSummaryResponse> listAttempts(
             UUID userId, String status, String sourceType, String category, Pageable pageable);
 
+    PageResponse<AttemptSummaryResponse> listAttempts(
+            UUID userId,
+            com.masterenglish.api.modules.results.dto.request.AttemptHistoryQuery query,
+            Pageable pageable);
+
     boolean existsOwnedAttempt(UUID userId, UUID attemptId);
 
     ActiveAttemptResponse get(UUID userId, UUID attemptId);

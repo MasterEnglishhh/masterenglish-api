@@ -80,7 +80,7 @@ public class AttemptServiceImpl implements AttemptService {
     private static final Set<String> ALLOWED_STATUSES =
             Set.of("IN_PROGRESS", "SUBMITTED", "ABANDONED");
     private static final Set<String> ALLOWED_SOURCE_TYPES =
-            Set.of("GRAMMAR_TOPIC", "MIXED_GRAMMAR", "PRACTICE_SET");
+            Set.of("GRAMMAR_TOPIC", "MIXED_GRAMMAR", "PRACTICE_SET", "MISTAKES");
     private static final Set<String> ALLOWED_CATEGORIES = Set.of("GRAMMAR", "VOCABULARY", "TOEIC");
     private static final Pattern UUID_PATTERN =
             Pattern.compile(
@@ -98,6 +98,8 @@ public class AttemptServiceImpl implements AttemptService {
     private final JsonMapper jsonMapper;
     private final Clock clock;
     private final AttemptRateLimiter rateLimiter;
+    private final ResultsQueryWindow queryWindow;
+    private final com.masterenglish.api.common.events.LearningEvents learningEvents;
 
     public AttemptServiceImpl(
             IdentityEvents identityEvents,
@@ -107,7 +109,9 @@ public class AttemptServiceImpl implements AttemptService {
             AttemptGradingEngine gradingEngine,
             PlatformTransactionManager transactionManager,
             JsonMapper jsonMapper,
-            Clock clock) {
+            Clock clock,
+            ResultsQueryWindow queryWindow,
+            com.masterenglish.api.common.events.LearningEvents learningEvents) {
         this.identityEvents = identityEvents;
         this.practiceEvents = practiceEvents;
         this.contentEvents = contentEvents;
@@ -119,6 +123,8 @@ public class AttemptServiceImpl implements AttemptService {
         this.jsonMapper = jsonMapper;
         this.clock = clock;
         this.rateLimiter = new AttemptRateLimiter(clock);
+        this.queryWindow = queryWindow;
+        this.learningEvents = learningEvents;
     }
 
     @Override
@@ -156,15 +162,38 @@ public class AttemptServiceImpl implements AttemptService {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public PageResponse<AttemptSummaryResponse> listAttempts(
             UUID userId, String status, String sourceType, String category, Pageable pageable) {
+        return listAttempts(
+                userId,
+                new com.masterenglish.api.modules.results.dto.request.AttemptHistoryQuery(
+                        status, sourceType, category, null, null, null, null, null),
+                pageable);
+    }
+
+    @Override
+    public PageResponse<AttemptSummaryResponse> listAttempts(
+            UUID userId,
+            com.masterenglish.api.modules.results.dto.request.AttemptHistoryQuery query,
+            Pageable pageable) {
+        String status = query.status(),
+                sourceType = query.sourceType(),
+                category = query.category();
         String normalizedStatus =
                 normalizeFilter(status, ALLOWED_STATUSES, "Unsupported attempt status filter.");
         String normalizedSourceType =
                 normalizeFilter(sourceType, ALLOWED_SOURCE_TYPES, "Unsupported sourceType filter.");
         String normalizedCategory =
                 normalizeFilter(category, ALLOWED_CATEGORIES, "Unsupported category filter.");
+        if (query.partNumber() != null) {
+            if (query.partNumber() < 1
+                    || query.partNumber() > 7
+                    || (normalizedCategory != null && !"TOEIC".equals(normalizedCategory)))
+                throw validation("partNumber must be 1 to 7 and category TOEIC.");
+            normalizedCategory = "TOEIC";
+        }
+        ResultsQueryWindow.Window window =
+                queryWindow.resolve(userId, query.from(), query.to(), query.timezone(), false);
         Page<AttemptHistoryRow> page =
                 attempts.findHistory(
                         userId,
@@ -174,6 +203,12 @@ public class AttemptServiceImpl implements AttemptService {
                         normalizedSourceType == null ? "" : normalizedSourceType,
                         normalizedCategory != null,
                         normalizedCategory == null ? "" : normalizedCategory,
+                        window.startInclusive() != null,
+                        window.startInclusive(),
+                        window.endExclusive(),
+                        query.partNumber() == null ? 0 : query.partNumber(),
+                        query.topicId() != null,
+                        query.topicId() == null ? new UUID(0, 0) : query.topicId(),
                         pageable);
         return PageResponse.from(page, AttemptServiceImpl::toSummaryResponse);
     }
@@ -225,7 +260,21 @@ public class AttemptServiceImpl implements AttemptService {
                 row.getCorrectCount(),
                 score,
                 row.getStartedAt(),
-                row.getSubmittedAt());
+                row.getSubmittedAt(),
+                row.getHistoryAt(),
+                row.getEffectiveFinishedAt(),
+                row.getAnsweredCount(),
+                row.getAnsweredCount() == null || row.getCorrectCount() == null
+                        ? null
+                        : row.getAnsweredCount() - row.getCorrectCount(),
+                row.getAnsweredCount() == null
+                        ? null
+                        : row.getTotalCount() - row.getAnsweredCount(),
+                "SUBMITTED".equals(row.getStatus()) && row.getCorrectCount() != null
+                        ? AttemptGradingEngine.percent(row.getCorrectCount(), row.getTotalCount())
+                        : null,
+                row.getDurationSeconds(),
+                row.getPartNumbers() == null ? List.of() : List.of(row.getPartNumbers()));
     }
 
     @Override
@@ -590,8 +639,68 @@ public class AttemptServiceImpl implements AttemptService {
         }
 
         SourceRequest src = request.source();
-        SealRequest sealRequest = toSealRequest(src, request.questionCount());
-        SealSource seal = practiceEvents.prepareSeal(requestId, sealRequest);
+        SealSource seal;
+        List<UUID> selectedMistakes = List.of();
+        if ("MISTAKES".equals(src.type())) {
+            selectedMistakes =
+                    src.mistakeIds().stream().sorted(Comparator.comparing(UUID::toString)).toList();
+            var owned = learningEvents.findOwnedMistakeSources(userId, selectedMistakes);
+            var categories =
+                    owned.stream()
+                            .map(
+                                    com.masterenglish.api.common.events.LearningEvents
+                                                    .OwnedMistakeSource
+                                            ::category)
+                            .distinct()
+                            .toList();
+            if (categories.size() != 1) throw validation("Mistakes must belong to one category.");
+            var prepared =
+                    practiceEvents.prepareMistakeSeal(
+                            requestId,
+                            categories.getFirst(),
+                            owned.stream()
+                                    .map(
+                                            com.masterenglish.api.common.events.LearningEvents
+                                                            .OwnedMistakeSource
+                                                    ::questionId)
+                                    .toList());
+            if (!prepared.unavailableQuestionIds().isEmpty()) {
+                var invalid =
+                        owned.stream()
+                                .filter(
+                                        r ->
+                                                prepared.unavailableQuestionIds()
+                                                        .contains(r.questionId()))
+                                .map(
+                                        com.masterenglish.api.common.events.LearningEvents
+                                                        .OwnedMistakeSource
+                                                ::mistakeId)
+                                .toList();
+                throw new BusinessException(
+                        ErrorCode.MISTAKE_SOURCE_UNAVAILABLE,
+                        "Some selected questions are no longer available.",
+                        Map.of(
+                                "requestedCount",
+                                owned.size(),
+                                "availableCount",
+                                owned.size() - invalid.size(),
+                                "unavailableMistakeIds",
+                                invalid));
+            }
+            if (prepared.expandedQuestionCount() > 200)
+                throw new BusinessException(
+                        ErrorCode.MISTAKE_EXPANSION_LIMIT_EXCEEDED,
+                        "Whole question groups exceed the attempt limit.",
+                        Map.of(
+                                "expandedQuestionCount",
+                                prepared.expandedQuestionCount(),
+                                "maxQuestionCount",
+                                200));
+            seal = Objects.requireNonNull(prepared.source());
+        } else {
+            SealRequest sealRequest = toSealRequest(userId, src, request.questionCount());
+            seal = practiceEvents.prepareSeal(requestId, sealRequest);
+        }
 
         UUID attemptId = UUID.randomUUID();
         SnapshotBuilder.BuiltSnapshot built =
@@ -606,7 +715,8 @@ public class AttemptServiceImpl implements AttemptService {
                         src.topicId(),
                         src.topicIds(),
                         seal,
-                        jsonMapper);
+                        jsonMapper,
+                        selectedMistakes);
 
         attempts.insertAttempt(built.attemptRow());
         attempts.insertSourceTopics(attemptId, built.sourceTopicIds());
@@ -614,6 +724,8 @@ public class AttemptServiceImpl implements AttemptService {
         attempts.insertQuestionSnapshotsAndEmptyAnswerSlots(attemptId, built.questionRows(), now);
         attempts.insertOptions(attemptId, built.optionRows());
         attempts.insertMediaRefs(attemptId, built.mediaAssetIds());
+        if (!selectedMistakes.isEmpty())
+            learningEvents.recordMistakeAttempt(userId, attemptId, selectedMistakes);
 
         return new StartTxOutcome(StartResult.of(built.activeResponse(), true), null);
     }
@@ -744,14 +856,31 @@ public class AttemptServiceImpl implements AttemptService {
         }
         SourceRequest src = request.source();
         Integer count = request.questionCount();
+        if (!"MISTAKES".equals(src.type()) && src.mistakeIds() != null)
+            throw validation("mistakeIds are only allowed for MISTAKES.");
         switch (src.type()) {
+            case "MISTAKES" -> {
+                if (src.practiceSetId() != null
+                        || src.topicId() != null
+                        || src.topicIds() != null
+                        || count != null) throw validation("MISTAKES takes mistakeIds only.");
+                var ids = src.mistakeIds();
+                if (ids == null
+                        || ids.isEmpty()
+                        || ids.size() > 100
+                        || ids.stream().anyMatch(Objects::isNull)
+                        || ids.stream().distinct().count() != ids.size())
+                    throw validation("mistakeIds must contain 1 to 100 distinct UUIDs.");
+            }
             case "PRACTICE_SET" -> {
                 if (src.practiceSetId() == null) {
                     throw validation("source.practiceSetId is required for PRACTICE_SET.");
                 }
-                if (src.topicId() != null || src.topicIds() != null || count != null) {
-                    throw validation(
-                            "topicId, topicIds, and questionCount are forbidden for PRACTICE_SET.");
+                if (src.topicId() != null || src.topicIds() != null) {
+                    throw validation("topicId and topicIds are forbidden for PRACTICE_SET.");
+                }
+                if (count != null && count < MIN_QUESTION_COUNT) {
+                    throw validation("questionCount must be positive.");
                 }
             }
             case "GRAMMAR_TOPIC" -> {
@@ -791,9 +920,10 @@ public class AttemptServiceImpl implements AttemptService {
         }
     }
 
-    private static SealRequest toSealRequest(SourceRequest src, Integer questionCount) {
+    private static SealRequest toSealRequest(
+            UUID userId, SourceRequest src, Integer questionCount) {
         return switch (src.type()) {
-            case "PRACTICE_SET" -> new PracticeSetSeal(src.practiceSetId());
+            case "PRACTICE_SET" -> new PracticeSetSeal(src.practiceSetId(), userId, questionCount);
             case "GRAMMAR_TOPIC" -> new TopicSeal(List.of(src.topicId()), questionCount);
             case "MIXED_GRAMMAR" -> new TopicSeal(src.topicIds(), questionCount);
             default -> throw validation("Unsupported source.type.");

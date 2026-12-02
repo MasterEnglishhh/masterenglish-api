@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.admin.controller;
 
 import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.events.AiTutorEvents;
 import com.masterenglish.api.common.pagination.PageRequestUtils;
 import com.masterenglish.api.common.security.AuthenticatedUser;
 import com.masterenglish.api.common.security.CurrentUser;
@@ -63,6 +64,22 @@ public class AdminSystemController {
     @GetMapping(value = {"/quotas/storage", "/meters/storage"})
     public ResponseEntity<StorageQuotaDto> getStorageQuota() {
         return ResponseEntity.ok(systemService.getStorageQuota());
+    }
+
+    @GetMapping("/quotas/ai/config")
+    public AiTutorEvents.Configuration configuration() {
+        return systemService.aiConfiguration();
+    }
+
+    @GetMapping("/quotas/ai/policy")
+    public AiTutorEvents.Policy quotaPolicy() {
+        return systemService.quotaPolicy(null, null);
+    }
+
+    @PutMapping("/quotas/ai/policy")
+    public AiTutorEvents.Policy updateQuota(
+            @RequestBody AiTutorEvents.Policy policy, @CurrentUser AuthenticatedUser user) {
+        return systemService.quotaPolicy(policy, user.getId());
     }
 
     @GetMapping(value = {"/quotas/ai", "/meters/ai-quota"})

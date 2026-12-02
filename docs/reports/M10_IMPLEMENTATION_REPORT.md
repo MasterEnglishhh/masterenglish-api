@@ -79,3 +79,7 @@
 
 ## 8. Ghi chú vận hành còn lại (không chặn code M10)
 - Khi triển khai lên môi trường staging/EC2, chạy bộ SQL read-only [M10_07_shared_db_readonly_audit.sql](../audit/M10_07_shared_db_readonly_audit.sql) để kiểm tra `flyway_schema_history` trước khi áp dụng `V11`, `V16`, `V17`.
+
+## Bổ sung sau M07 trên dev 2210371
+
+M10 thêm thông báo lần đầu công bố Grammar Lesson và Practice Set. V34 quản lý quota và hạch toán SMTP trước dispatch. [Nghiệm thu](../m10/04-acceptance-evidence.md).

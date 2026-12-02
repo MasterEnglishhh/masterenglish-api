@@ -47,10 +47,24 @@ public class AttemptController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String sourceType,
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) Integer partNumber,
+            @RequestParam(required = false) UUID topicId,
+            @RequestParam(required = false)
+                    @org.springframework.format.annotation.DateTimeFormat(
+                            iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+                    java.time.LocalDate from,
+            @RequestParam(required = false)
+                    @org.springframework.format.annotation.DateTimeFormat(
+                            iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+                    java.time.LocalDate to,
+            @RequestParam(required = false) String timezone,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         return attempts.listAttempts(
-                currentUser.getId(), status, sourceType, category, PageRequestUtils.of(page, size));
+                currentUser.getId(),
+                new com.masterenglish.api.modules.results.dto.request.AttemptHistoryQuery(
+                        status, sourceType, category, partNumber, topicId, from, to, timezone),
+                PageRequestUtils.of(page, size));
     }
 
     @PostMapping

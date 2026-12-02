@@ -31,12 +31,50 @@ public class PracticeEvents {
         return events.request(reply -> new SealRequested(requestId, request, reply));
     }
 
+    public Map<UUID, MistakeAvailability> assessMistakeSources(List<MistakeQuestionRef> questions) {
+        return events.request(
+                reply -> new MistakeAvailabilityRequested(List.copyOf(questions), reply));
+    }
+
+    public MistakeSealResult prepareMistakeSeal(
+            UUID requestId, String category, List<UUID> questionIds) {
+        return events.request(
+                reply ->
+                        new MistakeSealRequested(
+                                requestId, category, List.copyOf(questionIds), reply));
+    }
+
+    public record MistakeQuestionRef(UUID questionId, String category) {}
+
+    public record MistakeAvailability(boolean canPractice, String unavailableReason) {}
+
+    public record MistakeAvailabilityRequested(
+            List<MistakeQuestionRef> questions, EventReply<Map<UUID, MistakeAvailability>> reply) {}
+
+    public record MistakeSealRequested(
+            UUID requestId,
+            String category,
+            List<UUID> questionIds,
+            EventReply<MistakeSealResult> reply) {}
+
+    public record MistakeSealResult(
+            SealSource source, List<UUID> unavailableQuestionIds, int expandedQuestionCount) {
+        public MistakeSealResult {
+            unavailableQuestionIds = List.copyOf(unavailableQuestionIds);
+        }
+    }
+
     public record SealRequested(
             UUID requestId, SealRequest request, EventReply<SealSource> reply) {}
 
     public sealed interface SealRequest permits PracticeSetSeal, TopicSeal {}
 
-    public record PracticeSetSeal(UUID practiceSetId) implements SealRequest {}
+    public record PracticeSetSeal(UUID practiceSetId, UUID learnerId, Integer questionCount)
+            implements SealRequest {
+        public PracticeSetSeal(UUID practiceSetId) {
+            this(practiceSetId, null, null);
+        }
+    }
 
     /** GRAMMAR_TOPIC (one topic) or MIXED_GRAMMAR (2..10 topics); questionCount 1..100. */
     public record TopicSeal(List<UUID> topicIds, int questionCount) implements SealRequest {
@@ -143,4 +181,14 @@ public class PracticeEvents {
 
     /** PRIVATE spoken prompt transcript (TOEIC Part 2 only). */
     public record SealSpoken(String speaker, String text) {}
+
+    public DashboardPracticeTargets dashboardPracticeTargets(UUID user, List<Integer> rankedParts) {
+        return events.request(
+                reply -> new DashboardPracticeRequested(user, List.copyOf(rankedParts), reply));
+    }
+
+    public record DashboardPracticeTargets(Integer toeicPart, boolean vocabularyAvailable) {}
+
+    public record DashboardPracticeRequested(
+            UUID user, List<Integer> rankedParts, EventReply<DashboardPracticeTargets> reply) {}
 }

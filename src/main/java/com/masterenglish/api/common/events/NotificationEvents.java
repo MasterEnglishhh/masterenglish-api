@@ -136,4 +136,28 @@ public class NotificationEvents {
             Instant to,
             Pageable pageable,
             EventReply<PageResponse<AdminReminderHistoryView>> reply) {}
+
+    public QuotaPolicy notificationQuotaPolicy() {
+        return events.request(QuotaPolicyRequested::new);
+    }
+
+    public QuotaPolicy updateNotificationQuotaPolicy(QuotaPolicy policy, UUID actor) {
+        return events.request(reply -> new QuotaPolicyUpdateRequested(policy, actor, reply));
+    }
+
+    public QuotaUsage notificationQuotaUsage() {
+        return events.request(QuotaUsageRequested::new);
+    }
+
+    public record QuotaPolicy(
+            int userDailyEmailLimit, int userDailyInAppLimit, int globalDailyEmailLimit) {}
+
+    public record QuotaUsage(java.time.LocalDate utcDay, long inAppCreated, long emailDispatches) {}
+
+    public record QuotaPolicyRequested(EventReply<QuotaPolicy> reply) {}
+
+    public record QuotaPolicyUpdateRequested(
+            QuotaPolicy policy, UUID actor, EventReply<QuotaPolicy> reply) {}
+
+    public record QuotaUsageRequested(EventReply<QuotaUsage> reply) {}
 }

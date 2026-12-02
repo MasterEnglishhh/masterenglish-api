@@ -108,4 +108,6 @@ public interface ContentAdminService {
     ContentEvents.MediaAssetView getMediaAsset(UUID actorId, UUID assetId);
 
     ContentEvents.MediaAssetView archiveMediaAsset(UUID actorId, UUID assetId);
+
+    void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId);
 }

@@ -9,11 +9,14 @@ import com.masterenglish.api.common.error.StaleSealSelectionException;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.MediaDescriptor;
 import com.masterenglish.api.common.events.GrammarEvents;
+import com.masterenglish.api.common.events.LearningEvents;
 import com.masterenglish.api.common.events.PracticeEvents.PracticeSetSeal;
 import com.masterenglish.api.common.events.PracticeEvents.SealRef;
 import com.masterenglish.api.common.events.PracticeEvents.SealRequest;
 import com.masterenglish.api.common.events.PracticeEvents.SealSource;
 import com.masterenglish.api.common.events.PracticeEvents.TopicSeal;
+import com.masterenglish.api.modules.practice.dto.response.PracticeSetAvailabilityResponse;
+import com.masterenglish.api.modules.practice.dto.response.PracticeSetAvailabilityResponse.Status;
 import com.masterenglish.api.modules.practice.repository.PracticeSetRepository;
 import com.masterenglish.api.modules.practice.repository.PracticeSetRepository.FixedSealVersionRow;
 import com.masterenglish.api.modules.practice.repository.QuestionRepository;
@@ -36,6 +39,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +63,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
     private final QuestionRepository questions;
     private final ContentEvents contentEvents;
     private final GrammarEvents grammarEvents;
+    private final LearningEvents learningEvents;
     private final ObjectMapper objectMapper;
     private final SourceIntegrityValidator validator;
     private final BoundedContentCache<String, List<SealRef>> refsCache =
@@ -73,11 +78,13 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             QuestionRepository questions,
             ContentEvents contentEvents,
             GrammarEvents grammarEvents,
+            LearningEvents learningEvents,
             ObjectMapper objectMapper) {
         this.practiceSets = practiceSets;
         this.questions = questions;
         this.contentEvents = contentEvents;
         this.grammarEvents = grammarEvents;
+        this.learningEvents = learningEvents;
         this.objectMapper = objectMapper;
         this.validator = new SourceIntegrityValidator(objectMapper);
     }
@@ -88,12 +95,194 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         Objects.requireNonNull(requestId, "requestId must not be null");
         Objects.requireNonNull(request, "request must not be null");
         return switch (request) {
-            case PracticeSetSeal setSeal -> preparePracticeSet(requestId, setSeal.practiceSetId());
+            case PracticeSetSeal setSeal -> preparePracticeSet(requestId, setSeal);
             case TopicSeal topicSeal -> prepareTopicSeal(requestId, topicSeal);
         };
     }
 
-    private SealSource preparePracticeSet(UUID requestId, UUID practiceSetId) {
+    @Override
+    @Transactional(readOnly = true)
+    public PracticeSetAvailabilityResponse getAvailability(UUID userId, UUID practiceSetId) {
+        var set =
+                practiceSets
+                        .findVisibleById(practiceSetId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Practice set not found."));
+        if (!"DYNAMIC".equals(set.getSelectionMode())
+                || !allowsLearnerChoice(
+                        set.getCategory(),
+                        set.getDeckId(),
+                        parseConfig(set.getSelectionConfig()))) {
+            return new PracticeSetAvailabilityResponse(Status.NOT_SELECTABLE, 0);
+        }
+        if (!learningEvents.hasStudiedDeck(userId, set.getDeckId())) {
+            return new PracticeSetAvailabilityResponse(Status.DECK_NOT_STUDIED, 0);
+        }
+
+        List<UUID> candidates = questions.findVocabularyCandidates(set.getDeckId(), List.of(NIL));
+        int available =
+                validVocabularySlots(practiceSetId, candidates, set.getQuestionCount()).size();
+        return new PracticeSetAvailabilityResponse(
+                available == 0 ? Status.NO_ELIGIBLE_QUESTIONS : Status.READY, available);
+    }
+
+    private record MistakePool(
+            Map<UUID, com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability>
+                    availability,
+            List<RawUnit> units,
+            LoadedSources loaded,
+            int count) {}
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability>
+            assessMistakeSources(
+                    List<com.masterenglish.api.common.events.PracticeEvents.MistakeQuestionRef>
+                            refs) {
+        return loadMistakePool(refs, false).availability();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public com.masterenglish.api.common.events.PracticeEvents.MistakeSealResult prepareMistakeSeal(
+            UUID requestId, String category, List<UUID> ids) {
+        Objects.requireNonNull(requestId);
+        var pool =
+                loadMistakePool(
+                        ids.stream()
+                                .map(
+                                        q ->
+                                                new com.masterenglish.api.common.events
+                                                        .PracticeEvents.MistakeQuestionRef(
+                                                        q, category))
+                                .toList(),
+                        true);
+        List<UUID> invalid =
+                pool.availability().entrySet().stream()
+                        .filter(e -> !e.getValue().canPractice())
+                        .map(Map.Entry::getKey)
+                        .toList();
+        if (!invalid.isEmpty() || pool.count() > 200)
+            return new com.masterenglish.api.common.events.PracticeEvents.MistakeSealResult(
+                    null, invalid, pool.count());
+        SealSource source =
+                assembleValidated(null, null, category, null, null, pool.units(), pool.count());
+        return new com.masterenglish.api.common.events.PracticeEvents.MistakeSealResult(
+                source, List.of(), pool.count());
+    }
+
+    private MistakePool loadMistakePool(
+            List<com.masterenglish.api.common.events.PracticeEvents.MistakeQuestionRef> requested,
+            boolean lock) {
+        if (requested.size() > 100)
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Too many mistake sources.");
+        if (requested.isEmpty()) return new MistakePool(Map.of(), List.of(), null, 0);
+        List<UUID> ids =
+                requested.stream()
+                        .map(
+                                com.masterenglish.api.common.events.PracticeEvents
+                                                .MistakeQuestionRef
+                                        ::questionId)
+                        .distinct()
+                        .toList();
+        var refs =
+                questions.findMistakeSources(ids).stream()
+                        .collect(
+                                java.util.stream.Collectors.toMap(
+                                        QuestionRepository.MistakeSourceRow::getQuestionId,
+                                        Function.identity()));
+        Set<UUID> groups = new HashSet<>(), standalone = new HashSet<>();
+        for (UUID id : ids) {
+            var ref = refs.get(id);
+            if (ref == null) continue;
+            if (ref.getGroupId() != null && ref.getInCurrentGroup()) groups.add(ref.getGroupId());
+            else if (ref.getGroupId() == null) standalone.add(id);
+        }
+        int expanded =
+                standalone.size()
+                        + (int)
+                                refs.values().stream()
+                                        .filter(
+                                                r ->
+                                                        r.getGroupId() != null
+                                                                && groups.contains(r.getGroupId())
+                                                                && r.getInCurrentGroup())
+                                        .count();
+        if (lock && expanded > 200) return new MistakePool(Map.of(), List.of(), null, expanded);
+        if (lock) {
+            Set<UUID> visibleIds = new HashSet<>(refs.keySet());
+            visibleIds.addAll(groups);
+            if (!visibleIds.isEmpty()) questions.lockMistakeVisibleItems(visibleIds);
+        }
+        LoadedSources loaded = loadSources(groups, standalone, lock, true);
+        Map<UUID, RawUnit> units = new HashMap<>();
+        List<PlannedSlot> slots = new ArrayList<>();
+        groups.forEach(id -> slots.add(new PlannedSlot(id, true, null)));
+        standalone.forEach(id -> slots.add(new PlannedSlot(id, false, null)));
+        slots.sort(Comparator.comparing(s -> s.unitId().toString()));
+        slots.forEach(
+                slot -> {
+                    RawUnit unit = buildUnit(slot, loaded);
+                    if (unit != null) units.put(slot.unitId(), unit);
+                });
+        var typeCodes =
+                units.values().stream()
+                        .flatMap(u -> u.questions().stream())
+                        .map(RawQuestion::questionTypeCode)
+                        .distinct()
+                        .toList();
+        Set<String> enabledTypes =
+                typeCodes.isEmpty()
+                        ? Set.of()
+                        : new HashSet<>(
+                                lock
+                                        ? questions.lockEnabledMistakeTypes(typeCodes)
+                                        : questions.findEnabledMistakeTypes(typeCodes));
+        Map<UUID, com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability>
+                availability = new LinkedHashMap<>();
+        for (var input : requested) {
+            var ref = refs.get(input.questionId());
+            RawUnit unit =
+                    ref == null
+                            ? null
+                            : units.get(
+                                    ref.getGroupId() == null
+                                            ? input.questionId()
+                                            : ref.getGroupId());
+            boolean changed = ref != null && !input.category().equals(ref.getCategory());
+            boolean valid =
+                    !changed
+                            && unit != null
+                            && unit.questions().stream()
+                                    .anyMatch(q -> q.questionId().equals(input.questionId()))
+                            && unit.questions().stream()
+                                    .allMatch(
+                                            q ->
+                                                    input.category().equals(q.category())
+                                                            && refs.containsKey(q.questionId())
+                                                            && enabledTypes.contains(
+                                                                    q.questionTypeCode()))
+                            && validator.validateUnit(unit, loaded.media()).isEmpty();
+            availability.put(
+                    input.questionId(),
+                    new com.masterenglish.api.common.events.PracticeEvents.MistakeAvailability(
+                            valid,
+                            valid ? null : changed ? "CATEGORY_CHANGED" : "SOURCE_UNAVAILABLE"));
+        }
+        List<RawUnit> ordered =
+                slots.stream().map(s -> units.get(s.unitId())).filter(Objects::nonNull).toList();
+        return new MistakePool(
+                Map.copyOf(availability),
+                ordered,
+                loaded,
+                ordered.stream().mapToInt(u -> u.questions().size()).sum());
+    }
+
+    private SealSource preparePracticeSet(UUID requestId, PracticeSetSeal request) {
+        UUID practiceSetId = request.practiceSetId();
         FixedSealVersionRow version =
                 practiceSets
                         .findFixedSealVersion(practiceSetId)
@@ -103,9 +292,10 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Practice set not found."));
         if ("FIXED".equals(version.getSelectionMode())) {
+            rejectCountOverride(request.questionCount());
             return prepareFixedSet(practiceSetId, version);
         }
-        return prepareDynamicSet(requestId, toHeader(version));
+        return prepareDynamicSet(requestId, toHeader(version), request);
     }
 
     private SealSource prepareFixedSet(UUID practiceSetId, FixedSealVersionRow version) {
@@ -205,12 +395,34 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                 row.getDeckId());
     }
 
-    private SealSource prepareDynamicSet(UUID requestId, SetHeader header) {
+    private SealSource prepareDynamicSet(
+            UUID requestId, SetHeader header, PracticeSetSeal request) {
         JsonNode config = parseConfig(header.selectionConfig());
+        boolean selectable = allowsLearnerChoice(header.category(), header.deckId(), config);
+        if (!selectable) {
+            rejectCountOverride(request.questionCount());
+        }
         int questionCount = config.path("questionCount").asInt(-1);
         if (questionCount < 1) {
             throw new IllegalStateException(
                     "Invalid dynamic selection_config questionCount for set " + header.setId());
+        }
+        if (selectable) {
+            Integer chosen = request.questionCount();
+            if (chosen != null) {
+                if (chosen < 1 || chosen > questionCount) {
+                    throw new BusinessException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "questionCount must be between 1 and " + questionCount + ".");
+                }
+                questionCount = chosen;
+            }
+            if (request.learnerId() == null
+                    || !learningEvents.hasStudiedDeck(request.learnerId(), header.deckId())) {
+                throw new BusinessException(
+                        ErrorCode.DECK_NOT_STUDIED,
+                        "Review at least one meaning in this deck before starting the test.");
+            }
         }
 
         return switch (header.category()) {
@@ -221,6 +433,20 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                     throw new IllegalStateException(
                             "Unsupported practice set category: " + header.category());
         };
+    }
+
+    private static boolean allowsLearnerChoice(String category, UUID deckId, JsonNode config) {
+        return "VOCABULARY".equals(category)
+                && deckId != null
+                && config.path(PracticeSetSnapshotValidator.LEARNER_SELECTS_COUNT).booleanValue();
+    }
+
+    private static void rejectCountOverride(Integer count) {
+        if (count != null) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "This practice set does not allow choosing questionCount.");
+        }
     }
 
     private SealSource prepareDynamicToeic(
@@ -311,12 +537,8 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                         .thenComparing(UUID::toString))
                         .toList();
 
-        List<RawUnit> validUnits =
-                planWithBackfill(
-                        header.setId(),
-                        "VOCABULARY",
-                        questionCount,
-                        rejected -> pickVocabulary(ordered, rejected, questionCount));
+        List<PlannedSlot> selected = validVocabularySlots(header.setId(), ordered, questionCount);
+        List<RawUnit> validUnits = lockSelectedUnits(header.setId(), "VOCABULARY", selected);
         return assembleValidated(
                 header.setId(),
                 header.setRevisionId(),
@@ -327,22 +549,26 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                 questionCount);
     }
 
-    private static List<PlannedSlot> pickVocabulary(
-            List<UUID> ordered, Set<UUID> rejected, int questionCount) {
-        List<UUID> remaining = ordered.stream().filter(id -> !rejected.contains(id)).toList();
-        if (remaining.size() < questionCount) {
-            throw new BusinessException(
-                    remaining.isEmpty()
-                            ? ErrorCode.NO_ELIGIBLE_QUESTIONS
-                            : ErrorCode.INSUFFICIENT_QUESTIONS,
-                    remaining.isEmpty()
-                            ? "No eligible questions."
-                            : "Not enough eligible questions.",
-                    Map.of("requestedCount", questionCount, "availableCount", remaining.size()));
+    private List<PlannedSlot> validVocabularySlots(UUID setId, List<UUID> candidates, int limit) {
+        // A vocabulary set uses standalone questions, so only validated slots count toward its
+        // size.
+        List<PlannedSlot> selected = new ArrayList<>();
+        int batchSize = Math.max(limit, PracticeSetSnapshotValidator.MAX_LEARNER_QUESTION_COUNT);
+        for (int start = 0; start < candidates.size(); start += batchSize) {
+            List<UUID> batch =
+                    candidates.subList(start, Math.min(start + batchSize, candidates.size()));
+            LoadedSources sources = loadSources(Set.of(), batch, false);
+            for (UUID questionId : batch) {
+                PlannedSlot slot = new PlannedSlot(questionId, false, null);
+                if (validUnit(setId, "VOCABULARY", slot, sources) != null) {
+                    selected.add(slot);
+                    if (selected.size() == limit) {
+                        return selected;
+                    }
+                }
+            }
         }
-        return remaining.subList(0, questionCount).stream()
-                .map(id -> new PlannedSlot(id, false, null))
-                .toList();
+        return selected;
     }
 
     private SealSource prepareDynamicGrammar(
@@ -519,9 +745,17 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                             lastValidQuestionCount));
         }
 
+        return lockSelectedUnits(practiceSetId, category, convergedSlots);
+    }
+
+    private List<RawUnit> lockSelectedUnits(
+            UUID practiceSetId, String category, List<PlannedSlot> slots) {
+        if (slots.isEmpty()) {
+            return List.of();
+        }
         Set<UUID> finalGroupIds = new LinkedHashSet<>();
         Set<UUID> finalQuestionIds = new LinkedHashSet<>();
-        for (PlannedSlot slot : convergedSlots) {
+        for (PlannedSlot slot : slots) {
             if (slot.grouped()) {
                 finalGroupIds.add(slot.unitId());
             } else {
@@ -529,8 +763,8 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
             }
         }
         LoadedSources locked = loadSources(finalGroupIds, finalQuestionIds, true);
-        List<RawUnit> lockedUnits = new ArrayList<>(convergedSlots.size());
-        for (PlannedSlot slot : convergedSlots) {
+        List<RawUnit> lockedUnits = new ArrayList<>(slots.size());
+        for (PlannedSlot slot : slots) {
             RawUnit unit = validUnit(practiceSetId, category, slot, locked);
             if (unit == null) {
                 throw new StaleSealSelectionException(
@@ -571,6 +805,14 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
 
     private LoadedSources loadSources(
             Collection<UUID> groupIds, Collection<UUID> questionIds, boolean lock) {
+        return loadSources(groupIds, questionIds, lock, false);
+    }
+
+    private LoadedSources loadSources(
+            Collection<UUID> groupIds,
+            Collection<UUID> questionIds,
+            boolean lock,
+            boolean currentGroupOnly) {
         // S2: ORDER BY g.id (FOR SHARE OF g when sealing the converged selection)
         Map<UUID, SealGroupRow> groupRows = new HashMap<>();
         if (!groupIds.isEmpty()) {
@@ -596,6 +838,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                             ? questions.findSealQuestions(qParam, gParam)
                             : questions.findCandidateSealQuestions(qParam, gParam);
             for (SealQuestionRow q : rows) {
+                if (currentGroupOnly && q.getGroupId() != null && !q.getInCurrentGroup()) continue;
                 allLoadedQuestionIds.add(q.getQuestionId());
                 if (q.getGroupId() != null) {
                     groupQuestions.computeIfAbsent(q.getGroupId(), k -> new ArrayList<>()).add(q);

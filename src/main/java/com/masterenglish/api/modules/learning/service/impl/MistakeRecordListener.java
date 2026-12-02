@@ -1,9 +1,6 @@
 package com.masterenglish.api.modules.learning.service.impl;
 
 import com.masterenglish.api.common.events.ResultsEvents;
-import com.masterenglish.api.modules.learning.repository.MistakeRecordRepository;
-import java.time.Clock;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -18,29 +15,15 @@ public class MistakeRecordListener {
 
     private static final Logger LOG = LoggerFactory.getLogger(MistakeRecordListener.class);
 
-    private final MistakeRecordRepository mistakes;
-    private final Clock clock;
+    private final MistakeProjectionService projection;
 
-    public MistakeRecordListener(MistakeRecordRepository mistakes, Clock clock) {
-        this.mistakes = mistakes;
-        this.clock = clock;
+    public MistakeRecordListener(MistakeProjectionService projection) {
+        this.projection = projection;
     }
 
     @ApplicationModuleListener(id = LISTENER_ID)
     public void on(ResultsEvents.AttemptSubmitted event) {
-        UUID[] wrong =
-                event.outcomes().stream()
-                        .filter(outcome -> !outcome.correct())
-                        .map(ResultsEvents.QuestionOutcome::questionId)
-                        .distinct()
-                        .toArray(UUID[]::new);
-        int rows =
-                mistakes.recordSubmittedAttempt(
-                        event.attemptId(),
-                        event.userId(),
-                        event.effectiveFinishedAt(),
-                        wrong,
-                        clock.instant());
-        LOG.debug("Attempt {} applied to {} mistake records.", event.attemptId(), rows);
+        projection.apply(event);
+        LOG.debug("Attempt {} applied to mistake projection.", event.attemptId());
     }
 }

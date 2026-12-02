@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.dashboard.service.impl;
 import com.masterenglish.api.common.events.GrammarEvents.VisibleLessonView;
 import com.masterenglish.api.common.events.LearningEvents.LessonProgressSummaryView;
 import com.masterenglish.api.common.events.LearningEvents.VocabularyProgressView;
+import com.masterenglish.api.common.events.PracticeEvents.DashboardPracticeTargets;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.DueDeckItem;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.RecommendationItem;
 import com.masterenglish.api.modules.dashboard.dto.response.DashboardResponse.WeakTopicItem;
@@ -24,7 +25,9 @@ final class DashboardRecommendationBuilder {
             List<WeakTopicItem> weakTopics,
             List<VisibleLessonView> visibleLessons,
             LessonProgressSummaryView lessonProgress,
-            boolean grammarDeepLinksEnabled) {
+            boolean grammarDeepLinksEnabled,
+            DashboardPracticeTargets practice,
+            boolean retryMistakes) {
         List<RecommendationItem> items = new ArrayList<>();
         Set<String> seenTargets = new HashSet<>();
 
@@ -51,6 +54,40 @@ final class DashboardRecommendationBuilder {
                     break;
                 }
             }
+        }
+
+        if (practice != null && practice.toeicPart() != null) {
+            addUnique(
+                    items,
+                    seenTargets,
+                    "TOEIC_PRACTICE",
+                    "TOEIC",
+                    "WEAK_TOEIC_PART",
+                    "Cải thiện TOEIC Part " + practice.toeicPart(),
+                    "Chọn bài luyện của Part này trong danh mục TOEIC.",
+                    "/learn/toeic");
+        }
+        if (retryMistakes) {
+            addUnique(
+                    items,
+                    seenTargets,
+                    "MISTAKE_PRACTICE",
+                    "PRACTICE",
+                    "RETRY_ACTIVE_MISTAKES",
+                    "Luyện lại câu sai",
+                    "Mở kết quả để xem các câu cần ôn lại.",
+                    "/learn/results");
+        }
+        if (practice != null && practice.vocabularyAvailable()) {
+            addUnique(
+                    items,
+                    seenTargets,
+                    "VOCABULARY_PRACTICE",
+                    "VOCABULARY",
+                    "VOCABULARY_PRACTICE",
+                    "Luyện từ vựng đã học",
+                    "Chọn bài luyện của bộ từ vựng đã học.",
+                    "/learn/vocabulary");
         }
 
         if (grammarDeepLinksEnabled) {

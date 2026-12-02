@@ -9,6 +9,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -58,6 +60,11 @@ class UnifiedEngineRegressionTests {
 
     private static final UUID S01 = UUID.fromString("e5000000-0030-4000-8000-000000000001");
     private static final UUID S02 = UUID.fromString("e5000000-0030-4000-8000-000000000002");
+    private static final UUID WORD = UUID.fromString("e5000000-0040-4000-8000-000000000001");
+    private static final UUID WORD_REV = UUID.fromString("e5000000-0041-4000-8000-000000000001");
+    private static final UUID SENSE = UUID.fromString("e5000000-0042-4000-8000-000000000001");
+    private static final UUID VOCABULARY_AUDIO =
+            UUID.fromString("e5000000-0002-4000-8000-000000000009");
     private static final UUID T01 = UUID.fromString("e5000000-0050-4000-8000-000000000001");
     private static final Set<String> FORBIDDEN_SCORE_KEYS =
             Set.of("score", "scaledScore", "toeicScore", "listeningScore", "readingScore");
@@ -84,10 +91,14 @@ class UnifiedEngineRegressionTests {
                 .thenAnswer(inv -> URI.create("https://r2.example.test/" + inv.getArgument(0)));
         mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         api = new M05Api(mockMvc);
+        learner = UserPrincipal.create(verifiedUser((short) 1));
+    }
+
+    private User verifiedUser(short roleId) {
         User u = new User("reg-" + UUID.randomUUID() + "@example.com", "x", "Uni", "Reg");
-        u.addRole(entityManager.find(Role.class, (short) 1));
+        u.addRole(entityManager.find(Role.class, roleId));
         u.markEmailVerified(Instant.now());
-        learner = UserPrincipal.create(userRepository.saveAndFlush(u));
+        return userRepository.saveAndFlush(u);
     }
 
     @AfterEach
@@ -263,6 +274,136 @@ class UnifiedEngineRegressionTests {
                 .isEqualTo(200);
     }
 
+    @Test
+    void vocabularyTestRequiresStudiedDeckAndAcceptsExactCount() throws Exception {
+        UUID actor = verifiedUser((short) 2).getId();
+        UUID source = createSelfAuthoredSource(actor);
+        UUID deck = UUID.randomUUID();
+        UUID set = UUID.randomUUID();
+        publishItem(
+                deck,
+                "DECK",
+                mapper.writeValueAsString(
+                        Map.of(
+                                "title", "Selectable vocabulary deck",
+                                "level", "B2",
+                                "members",
+                                        List.of(
+                                                Map.of(
+                                                        "word_id", WORD,
+                                                        "word_sense_id", SENSE,
+                                                        "pinned_word_revision_id", WORD_REV,
+                                                        "position", 1)))),
+                source,
+                actor);
+        publishItem(
+                set,
+                "PRACTICE_SET",
+                mapper.writeValueAsString(
+                        Map.of(
+                                "title", "Selectable vocabulary test",
+                                "category", "VOCABULARY",
+                                "selection_mode", "DYNAMIC",
+                                "deck_id", deck,
+                                "selection_config",
+                                        Map.of(
+                                                "questionCount",
+                                                4,
+                                                "learnerSelectsQuestionCount",
+                                                true))),
+                source,
+                actor);
+        String availability = "/api/v1/practice-sets/{id}/availability";
+        mockMvc.perform(get(availability, set).with(user(learner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DECK_NOT_STUDIED"))
+                .andExpect(jsonPath("$.maxQuestionCount").value(0));
+        Map<String, Object> start =
+                Map.of("source", Map.of("type", "PRACTICE_SET", "practiceSetId", set));
+        MvcResult locked = api.start(learner, start, UUID.randomUUID());
+        assertThat(locked.getResponse().getStatus()).isEqualTo(409);
+        assertThat(mapper.readTree(locked.getResponse().getContentAsString()).path("code").asText())
+                .isEqualTo("DECK_NOT_STUDIED");
+
+        mockMvc.perform(
+                        post("/api/v1/vocabulary/reviews")
+                                .with(user(learner))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        mapper.writeValueAsString(
+                                                Map.of(
+                                                        "wordSenseId", SENSE,
+                                                        "sourceWordId", WORD,
+                                                        "sourceRevisionId", WORD_REV,
+                                                        "rating", "AGAIN",
+                                                        "reviewRequestId", UUID.randomUUID()))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get(availability, set).with(user(learner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("READY"))
+                .andExpect(jsonPath("$.maxQuestionCount").value(3));
+        UserPrincipal otherLearner = UserPrincipal.create(verifiedUser((short) 1));
+        mockMvc.perform(get(availability, set).with(user(otherLearner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DECK_NOT_STUDIED"));
+
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", VOCABULARY_AUDIO);
+        try {
+            mockMvc.perform(get(availability, set).with(user(learner)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("READY"))
+                    .andExpect(jsonPath("$.maxQuestionCount").value(2));
+            MvcResult shortage = api.start(learner, start, UUID.randomUUID());
+            assertThat(shortage.getResponse().getStatus()).isEqualTo(409);
+            JsonNode problem = mapper.readTree(shortage.getResponse().getContentAsString());
+            assertThat(problem.path("code").asText()).isEqualTo("INSUFFICIENT_QUESTIONS");
+            assertThat(problem.path("requestedCount").asInt()).isEqualTo(4);
+            assertThat(problem.path("availableCount").asInt()).isEqualTo(2);
+        } finally {
+            jdbc.update("UPDATE media_assets SET status = 'READY' WHERE id = ?", VOCABULARY_AUDIO);
+        }
+
+        Map<String, Object> chosen = new LinkedHashMap<>(start);
+        chosen.put("questionCount", 1.5);
+        assertThat(api.start(learner, chosen, UUID.randomUUID()).getResponse().getStatus())
+                .isEqualTo(400);
+        chosen.put("questionCount", 2);
+        UUID key = UUID.randomUUID();
+        MvcResult created = api.start(learner, chosen, key);
+        assertThat(created.getResponse().getStatus()).isEqualTo(201);
+        JsonNode attempt = mapper.readTree(created.getResponse().getContentAsString());
+        assertThat(attempt.path("totalCount").asInt()).isEqualTo(2);
+        assertThat(attempt.path("questions")).hasSize(2);
+        MvcResult replay = api.start(learner, chosen, key);
+        assertThat(replay.getResponse().getStatus()).isEqualTo(200);
+        assertThat(mapper.readTree(replay.getResponse().getContentAsString()).path("id"))
+                .isEqualTo(attempt.path("id"));
+        chosen.put("questionCount", 1);
+        MvcResult conflict = api.start(learner, chosen, key);
+        assertThat(conflict.getResponse().getStatus()).isEqualTo(409);
+        assertThat(
+                        mapper.readTree(conflict.getResponse().getContentAsString())
+                                .path("code")
+                                .asText())
+                .isEqualTo("IDEMPOTENCY_CONFLICT");
+
+        mockMvc.perform(get(availability, S02).with(user(learner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NOT_SELECTABLE"));
+        MvcResult fixedWithOverride =
+                api.start(
+                        learner,
+                        Map.of(
+                                "source",
+                                Map.of("type", "PRACTICE_SET", "practiceSetId", S02),
+                                "questionCount",
+                                2),
+                        UUID.randomUUID());
+        assertThat(fixedWithOverride.getResponse().getStatus()).isEqualTo(400);
+    }
+
     private static void assertNoForbiddenScoreKeys(String path, JsonNode node) {
         if (node.isObject()) {
             Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
@@ -285,25 +426,9 @@ class UnifiedEngineRegressionTests {
     }
 
     private UUID publishExtraGrammarTopic() throws Exception {
-        User admin = new User("reg-admin-" + UUID.randomUUID() + "@example.com", "x", "Ad", "Reg");
-        admin.addRole(entityManager.find(Role.class, (short) 2));
-        admin.markEmailVerified(Instant.now());
-        admin = userRepository.saveAndFlush(admin);
+        User admin = verifiedUser((short) 2);
 
-        UUID src =
-                authoring
-                        .createSource(
-                                UUID.randomUUID(),
-                                "Reg Src",
-                                "SELF_AUTHORED",
-                                null,
-                                "Author",
-                                "SELF_AUTHORED",
-                                null,
-                                "Attr",
-                                "Perm",
-                                admin.getId())
-                        .getId();
+        UUID src = createSelfAuthoredSource(admin.getId());
         UUID topic = UUID.randomUUID();
         publishItem(
                 topic,
@@ -360,5 +485,65 @@ class UnifiedEngineRegressionTests {
         authoring.submitForReview(rev, actor);
         authoring.approve(rev, actor, "ok");
         authoring.publish(rev, actor);
+    }
+
+    private UUID createSelfAuthoredSource(UUID actor) {
+        return authoring
+                .createSource(
+                        UUID.randomUUID(),
+                        "Reg Src",
+                        "SELF_AUTHORED",
+                        null,
+                        "Author",
+                        "SELF_AUTHORED",
+                        null,
+                        "Attr",
+                        "Perm",
+                        actor)
+                .getId();
+    }
+
+    @Test
+    void dashboardReadsSealedFullToeicAndVocabularyWithoutChangingAttemptState() throws Exception {
+        var toeic =
+                mapper.readTree(
+                        api.startPracticeSet(learner, S01, null, UUID.randomUUID())
+                                .getResponse()
+                                .getContentAsString());
+        UUID full = UUID.fromString(toeic.path("id").asText());
+        var vocabulary =
+                mapper.readTree(
+                        api.startPracticeSet(learner, S02, null, UUID.randomUUID())
+                                .getResponse()
+                                .getContentAsString());
+        UUID vocab = UUID.fromString(vocabulary.path("id").asText());
+        assertThat(api.submit(learner, full).getResponse().getStatus()).isEqualTo(200);
+        assertThat(api.submit(learner, vocab).getResponse().getStatus()).isEqualTo(200);
+        var active =
+                mapper.readTree(
+                        api.startPracticeSet(learner, S01, null, UUID.randomUUID())
+                                .getResponse()
+                                .getContentAsString());
+        UUID unfinished = UUID.fromString(active.path("id").asText());
+        var response =
+                mockMvc.perform(get("/api/v1/dashboard").with(user(learner)))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        var dashboard = mapper.readTree(response.getResponse().getContentAsString());
+        var practice = dashboard.path("practiceStatistics");
+        assertThat(practice.path("toeicListening").path("submittedAttempts").asLong()).isOne();
+        assertThat(practice.path("toeicReading").path("submittedAttempts").asLong()).isOne();
+        assertThat(practice.path("toeicListening").path("questionCount").asLong()).isPositive();
+        assertThat(practice.path("toeicReading").path("unansweredCount").asLong()).isPositive();
+        assertThat(practice.at("/categories/0/category").asText()).isEqualTo("VOCABULARY");
+        assertThat(practice.at("/categories/0/submittedAttempts").asLong()).isOne();
+        assertThat(practice.at("/categories/2/category").asText()).isEqualTo("TOEIC");
+        assertThat(practice.at("/categories/2/submittedAttempts").asLong()).isOne();
+        assertThat(practice.at("/categories/2/inProgressAttempts").asLong()).isOne();
+        assertThat(practice.path("submittedPracticeAttempts").asLong()).isZero();
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT status FROM attempts WHERE id=?", String.class, unfinished))
+                .isEqualTo("IN_PROGRESS");
     }
 }

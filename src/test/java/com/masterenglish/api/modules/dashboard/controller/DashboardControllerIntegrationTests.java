@@ -308,16 +308,16 @@ class DashboardControllerIntegrationTests {
         assertThat(dashboard.at("/practiceStatistics/grammarPractice/status").asText())
                 .isEqualTo("READY");
         assertThat(dashboard.at("/practiceStatistics/toeicListening/status").asText())
-                .isEqualTo("UNAVAILABLE_PENDING_MIGRATION");
+                .isEqualTo("NO_DATA");
         assertThat(dashboard.at("/practiceStatistics/toeicReading/status").asText())
-                .isEqualTo("UNAVAILABLE_PENDING_MIGRATION");
+                .isEqualTo("NO_DATA");
 
         assertThat(dashboard.at("/weaknessAnalysis/status").asText()).isEqualTo("READY");
         assertThat(dashboard.at("/weaknessAnalysis/grammar/status").asText()).isEqualTo("READY");
         assertThat(dashboard.at("/weaknessAnalysis/toeicListening/status").asText())
-                .isEqualTo("UNAVAILABLE_PENDING_MIGRATION");
+                .isEqualTo("NO_DATA");
         assertThat(dashboard.at("/weaknessAnalysis/toeicReading/status").asText())
-                .isEqualTo("UNAVAILABLE_PENDING_MIGRATION");
+                .isEqualTo("NO_DATA");
         assertThat(dashboard.at("/weaknessAnalysis/weakTopics").size()).isEqualTo(1);
         assertThat(dashboard.at("/weaknessAnalysis/weakTopics/0/topicId").asText())
                 .isEqualTo(topicId.toString());

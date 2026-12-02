@@ -28,6 +28,21 @@ public class ContentEvents {
                 reply -> new SnapshotRequested(itemId, revisionId, type, lock, reply));
     }
 
+    /**
+     * Checks every sealed revision against current revocation and external-AI source grants.
+     * Unknown revisions and revisions without an explicit source grant are denied.
+     */
+    public boolean isTutorProcessingAllowed(List<UUID> revisionIds) {
+        return isTutorProcessingAllowed(revisionIds, false);
+    }
+
+    public boolean isTutorProcessingAllowed(List<UUID> revisionIds, boolean lock) {
+        return events.request(
+                reply ->
+                        new TutorProcessingPermissionRequested(
+                                List.copyOf(revisionIds), lock, reply));
+    }
+
     public String audioUrl(UUID wordId, UUID revisionId) {
         return events.request(reply -> new AudioUrlRequested(wordId, revisionId, reply));
     }
@@ -177,6 +192,9 @@ public class ContentEvents {
             String type,
             boolean lock,
             EventReply<Optional<String>> reply) {}
+
+    public record TutorProcessingPermissionRequested(
+            List<UUID> revisionIds, boolean lock, EventReply<Boolean> reply) {}
 
     public record AudioUrlRequested(UUID wordId, UUID revisionId, EventReply<String> reply) {}
 
@@ -792,4 +810,27 @@ public class ContentEvents {
             UUID actorId, UUID jobId, EventReply<ConfirmImportJobResult> reply) {}
 
     public record GroupedQuestionCheckRequested(UUID questionId, EventReply<Boolean> reply) {}
+
+    public void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId) {
+        events.<Boolean>request(
+                reply -> new AdminSetAiPermission(id, allowed, reason, actorId, reply));
+    }
+
+    public record AdminSetAiPermission(
+            UUID id, boolean allowed, String reason, UUID actorId, EventReply<Boolean> reply) {}
+
+    public void contentFirstPublished(ContentFirstPublished event) {
+        events.publish(event);
+    }
+
+    public record ContentFirstPublished(
+            UUID itemId, UUID revisionId, String contentType, String title, String category) {}
+
+    public boolean lockPublishedForNotification(UUID itemId, String contentType) {
+        return events.request(
+                reply -> new NotificationPublicationRequested(itemId, contentType, reply));
+    }
+
+    public record NotificationPublicationRequested(
+            UUID itemId, String contentType, EventReply<Boolean> reply) {}
 }

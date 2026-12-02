@@ -167,4 +167,26 @@ public class AdminNotificationServiceImpl implements AdminNotificationService {
                                                 d.finishedAt()))
                         .toList());
     }
+
+    @Override
+    public NotificationEvents.QuotaPolicy getQuotaPolicy() {
+        return notifications.notificationQuotaPolicy();
+    }
+
+    @Override
+    public NotificationEvents.QuotaPolicy updateQuotaPolicy(
+            com.masterenglish.api.modules.admin.dto.request.UpdateNotificationQuotaRequest request,
+            UUID actorId) {
+        return notifications.updateNotificationQuotaPolicy(
+                new NotificationEvents.QuotaPolicy(
+                        request.userDailyEmailLimit(),
+                        request.userDailyInAppLimit(),
+                        request.globalDailyEmailLimit()),
+                actorId);
+    }
+
+    @Override
+    public NotificationEvents.QuotaUsage getQuotaUsage() {
+        return notifications.notificationQuotaUsage();
+    }
 }
