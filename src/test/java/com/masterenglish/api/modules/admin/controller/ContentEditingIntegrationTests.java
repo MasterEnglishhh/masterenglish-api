@@ -1052,6 +1052,61 @@ class ContentEditingIntegrationTests {
     }
 
     @Test
+    @DisplayName(
+            "Nguồn trả đủ metadata giấy phép và quyền AI; PUT đổi tên giữ nguyên các field còn lại")
+    void sourceResponsesCarryFullMetadataAndTitleUpdateKeepsIt() throws Exception {
+        ContentSource src =
+                sourceRepository.saveAndFlush(
+                        new ContentSource(
+                                UUID.randomUUID(),
+                                "Nguồn đủ metadata",
+                                "EXTERNAL",
+                                "https://a.example/x",
+                                "Tác giả A",
+                                "CC-BY",
+                                "https://a.example/l",
+                                "Ghi công A",
+                                "Đã xin phép",
+                                "ACTIVE",
+                                contentAdminUser.getId()));
+        src.changeAiProcessingPermission(true);
+        sourceRepository.saveAndFlush(src);
+
+        mockMvc.perform(
+                        get("/api/v1/admin/content/sources")
+                                .param("search", "Nguồn đủ metadata")
+                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].sourceUrl").value("https://a.example/x"))
+                .andExpect(jsonPath("$.items[0].author").value("Tác giả A"))
+                .andExpect(jsonPath("$.items[0].licenseUrl").value("https://a.example/l"))
+                .andExpect(jsonPath("$.items[0].attribution").value("Ghi công A"))
+                .andExpect(jsonPath("$.items[0].permissionNote").value("Đã xin phép"))
+                .andExpect(jsonPath("$.items[0].aiProcessingAllowed").value(true));
+
+        mockMvc.perform(
+                        put("/api/v1/admin/content/sources/{id}", src.getId())
+                                .with(csrf())
+                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new UpdateContentSourceRequest(
+                                                        "Nguồn đủ metadata (đổi tên)",
+                                                        "EXTERNAL",
+                                                        "https://a.example/x",
+                                                        "Tác giả A",
+                                                        "CC-BY",
+                                                        "https://a.example/l",
+                                                        "Ghi công A",
+                                                        "Đã xin phép",
+                                                        "ACTIVE"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.licenseUrl").value("https://a.example/l"))
+                .andExpect(jsonPath("$.aiProcessingAllowed").value(true));
+    }
+
+    @Test
     @DisplayName("T3 - Preview / validate là thao tác read-only không thay đổi trạng thái hay DB")
     void previewValidationIsReadOnly() throws Exception {
         long wordsBefore = wordRepository.count();

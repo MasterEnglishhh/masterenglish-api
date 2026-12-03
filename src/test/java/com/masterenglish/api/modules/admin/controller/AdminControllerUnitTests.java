@@ -258,7 +258,11 @@ class AdminControllerUnitTests {
                         "A",
                         "CC",
                         "ACTIVE",
-                        Instant.now());
+                        Instant.now(),
+                        "https://s.com/license",
+                        "Ghi công",
+                        "Đã xin phép",
+                        true);
 
         when(contentServiceMock.findContentItems(any(), any(), any(), any()))
                 .thenReturn(new PageResponse<>(List.of(mockItem), 0, 10, 1, 1, false));

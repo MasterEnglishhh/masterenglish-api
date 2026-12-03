@@ -342,7 +342,11 @@ public class AdminContentServiceImpl implements AdminContentService {
                 view.author(),
                 view.licenseCode(),
                 view.status(),
-                view.createdAt());
+                view.createdAt(),
+                view.licenseUrl(),
+                view.attribution(),
+                view.permissionNote(),
+                view.aiProcessingAllowed());
     }
 
     @Override

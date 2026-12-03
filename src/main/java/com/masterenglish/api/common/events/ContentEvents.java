@@ -577,7 +577,11 @@ public class ContentEvents {
             String author,
             String licenseCode,
             String status,
-            Instant createdAt) {}
+            Instant createdAt,
+            String licenseUrl,
+            String attribution,
+            String permissionNote,
+            boolean aiProcessingAllowed) {}
 
     public record AuditEntry(
             UUID id,
