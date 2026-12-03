@@ -11,4 +11,8 @@ public record ContentSourceDto(
         String author,
         String licenseCode,
         String status,
-        Instant createdAt) {}
+        Instant createdAt,
+        String licenseUrl,
+        String attribution,
+        String permissionNote,
+        boolean aiProcessingAllowed) {}

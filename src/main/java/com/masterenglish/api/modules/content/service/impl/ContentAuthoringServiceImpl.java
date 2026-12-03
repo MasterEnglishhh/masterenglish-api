@@ -1988,7 +1988,8 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                 source.getAttribution(),
                 source.getPermissionNote(),
                 source.getStatus(),
-                source.getCreatedAt());
+                source.getCreatedAt(),
+                source.isAiProcessingAllowed());
     }
 
     @Override

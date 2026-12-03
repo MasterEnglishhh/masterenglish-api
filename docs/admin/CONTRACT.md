@@ -660,6 +660,7 @@ Hoặc khi có lỗi:
 
 #### `GET /api/v1/admin/content/sources`
 - **Mô tả:** Danh sách nguồn trích dẫn & giấy phép bản quyền.
+- **ContentSourceDto:** `id`, `title`, `sourceType`, `sourceUrl`, `author`, `licenseCode`, `status`, `createdAt`, `licenseUrl`, `attribution`, `permissionNote`, `aiProcessingAllowed` (boolean). Bốn trường sau `createdAt` là metadata giấy phép và quyền AI; cả `POST` và `PUT` đều trả đủ các trường này.
 - **Query params:** `search`, `page`, `size`.
 - **Response:** `200 OK` (`PageResponse<ContentSourceDto>`).
 
@@ -681,7 +682,7 @@ Hoặc khi có lỗi:
 - **Response:** `201 Created` (`ContentSourceDto`).
 
 #### `PUT /api/v1/admin/content/sources/{id}`
-- **Mô tả:** Cập nhật thông tin nguồn trích dẫn hoặc thay đổi trạng thái nguồn (`ACTIVE` / `ARCHIVED`). Việc sửa nguồn trích dẫn không làm thay đổi các snapshot nguồn (`source_snapshot`) đã được lưu trữ bất biến trong các revision đã xuất bản trước đây.
+- **Mô tả:** Cập nhật thông tin nguồn trích dẫn hoặc thay đổi trạng thái nguồn (`ACTIVE` / `ARCHIVED`). `PUT` thay thế toàn bộ metadata: trường không gửi sẽ thành `null`, và nếu metadata đổi thì quyền AI của nguồn bị thu hồi. Đổi `title` không làm thu hồi quyền AI. Việc sửa nguồn trích dẫn không làm thay đổi các snapshot nguồn (`source_snapshot`) đã được lưu trữ bất biến trong các revision đã xuất bản trước đây.
 - **Request Body:**
 ```json
 {

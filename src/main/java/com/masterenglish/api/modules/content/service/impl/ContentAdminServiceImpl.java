@@ -921,7 +921,11 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 source.getAuthor(),
                 source.getLicenseCode(),
                 source.getStatus(),
-                source.getCreatedAt());
+                source.getCreatedAt(),
+                source.getLicenseUrl(),
+                source.getAttribution(),
+                source.getPermissionNote(),
+                source.isAiProcessingAllowed());
     }
 
     @Override
@@ -948,7 +952,11 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 source.getAuthor(),
                 source.getLicenseCode(),
                 source.getStatus(),
-                source.getCreatedAt());
+                source.getCreatedAt(),
+                source.getLicenseUrl(),
+                source.getAttribution(),
+                source.getPermissionNote(),
+                source.isAiProcessingAllowed());
     }
 
     @Override
@@ -1035,7 +1043,11 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 source.getAuthor(),
                 source.getLicenseCode(),
                 source.getStatus(),
-                source.getCreatedAt());
+                source.getCreatedAt(),
+                source.getLicenseUrl(),
+                source.getAttribution(),
+                source.getPermissionNote(),
+                source.isAiProcessingAllowed());
     }
 
     private static AuditEntry auditEntry(AuditLog log) {
