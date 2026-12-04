@@ -8,4 +8,5 @@ public record FeatureFlagDto(
         String description,
         boolean enabled,
         String category,
-        Instant updatedAt) {}
+        Instant updatedAt,
+        boolean controllable) {}

@@ -398,7 +398,7 @@ class AdminControllerUnitTests {
     @DisplayName("AdminSystemController - Feature Flags, Quotas, Audit Logs")
     void testSystemController() throws Exception {
         FeatureFlagDto mockFlag =
-                new FeatureFlagDto("flag_1", "Flag 1", "Desc", true, "AI", Instant.now());
+                new FeatureFlagDto("flag_1", "Flag 1", "Desc", true, "AI", Instant.now(), false);
         StorageQuotaDto mockQuota =
                 new StorageQuotaDto("bucket", 1000L, 5000L, "1 KB", "5 KB", 20.0, 10L);
         AuditLogEntryDto mockAudit =

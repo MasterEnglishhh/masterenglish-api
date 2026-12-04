@@ -173,6 +173,10 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 latestByItem.put(rev.getContentItemId(), rev);
             }
         }
+        Set<UUID> actorIds = new HashSet<>();
+        itemsPage.getContent().forEach(item -> actorIds.add(item.getCreatedBy()));
+        latestByItem.values().forEach(revision -> actorIds.add(revision.getReviewedBy()));
+        var labels = userLabels(actorIds);
         List<ItemView> dtos = new ArrayList<>();
 
         for (ContentItem item : itemsPage.getContent()) {
@@ -249,9 +253,9 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                             itemStatus,
                             versionNo,
                             summary,
-                            "Admin",
+                            displayName(labels, item.getCreatedBy()),
                             latest != null && latest.getReviewedBy() != null
-                                    ? latest.getReviewedBy().toString()
+                                    ? displayName(labels, latest.getReviewedBy())
                                     : null,
                             latest != null ? latest.getUpdatedAt() : item.getUpdatedAt(),
                             level,
@@ -479,7 +483,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 "DRAFT",
                 1,
                 request.meaningVi().trim(),
-                "Admin",
+                displayName(userLabels(Set.of(actorId)), actorId),
                 null,
                 item.getCreatedAt(),
                 request.cefrLevel().trim().toUpperCase(),
@@ -560,11 +564,11 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 request.title().trim(),
                 "DECK-" + itemId.toString().substring(0, 8),
                 "VOCABULARY",
-                "FLASHCARD_DECK",
+                "DECK",
                 "DRAFT",
                 1,
                 request.description() != null ? request.description().trim() : "",
-                "Admin",
+                displayName(userLabels(Set.of(actorId)), actorId),
                 null,
                 item.getCreatedAt(),
                 request.level() != null ? request.level().trim().toUpperCase() : "B1",
@@ -634,7 +638,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 "DRAFT",
                 1,
                 summary,
-                "Admin",
+                displayName(userLabels(Set.of(actorId)), actorId),
                 null,
                 item.getCreatedAt(),
                 level,
@@ -688,7 +692,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 "DRAFT",
                 1,
                 request.changeSummary() != null ? request.changeSummary() : "",
-                "Admin",
+                displayName(userLabels(Set.of(actorId)), actorId),
                 null,
                 item.getCreatedAt(),
                 null,
@@ -741,7 +745,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 "DRAFT",
                 1,
                 request.changeSummary() != null ? request.changeSummary() : "",
-                "Admin",
+                displayName(userLabels(Set.of(actorId)), actorId),
                 null,
                 item.getCreatedAt(),
                 null,
@@ -802,7 +806,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 "DRAFT",
                 1,
                 summary,
-                "Admin",
+                displayName(userLabels(Set.of(actorId)), actorId),
                 null,
                 item.getCreatedAt(),
                 level,
@@ -972,7 +976,8 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         String searchPattern = SearchPatterns.lowerContainsPattern(cleanSearch);
         Page<AuditLog> page =
                 auditLogRepository.findAuditLogs(searchPattern, cleanEntity, pageable);
-        return PageResponse.from(page, log -> auditEntry(log));
+        var labels = actorLabels(page.getContent());
+        return PageResponse.from(page, log -> auditEntry(log, labels));
     }
 
     @Override
@@ -1007,7 +1012,8 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         Page<AuditLog> page =
                 auditLogRepository.findAll(
                         PageRequest.of(0, size, Sort.by(Sort.Direction.DESC, "createdAt")));
-        return page.getContent().stream().map(log -> auditEntry(log)).toList();
+        var labels = actorLabels(page.getContent());
+        return page.getContent().stream().map(log -> auditEntry(log, labels)).toList();
     }
 
     private RevisionView toRevisionDto(ContentRevisionResponse revision) {
@@ -1050,7 +1056,26 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 source.isAiProcessingAllowed());
     }
 
-    private static AuditEntry auditEntry(AuditLog log) {
+    private Map<UUID, IdentityEvents.UserLabel> userLabels(Set<UUID> userIds) {
+        Set<UUID> known = new HashSet<>(userIds);
+        known.remove(null);
+        return known.isEmpty() ? Map.of() : identityEvents.findUserLabels(known);
+    }
+
+    private Map<UUID, IdentityEvents.UserLabel> actorLabels(List<AuditLog> logs) {
+        Set<UUID> ids = new HashSet<>();
+        logs.forEach(log -> ids.add(log.getActorUserId()));
+        return userLabels(ids);
+    }
+
+    private static String displayName(Map<UUID, IdentityEvents.UserLabel> labels, UUID userId) {
+        var label = userId == null ? null : labels.get(userId);
+        return label != null ? label.displayName() : "Không xác định";
+    }
+
+    private static AuditEntry auditEntry(AuditLog log, Map<UUID, IdentityEvents.UserLabel> labels) {
+        UUID actorId = log.getActorUserId();
+        var actor = actorId == null ? null : labels.get(actorId);
         String severity = "INFO";
         if (log.getAction().contains("LOCK")
                 || log.getAction().contains("DELETE")
@@ -1060,7 +1085,8 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         }
         return new AuditEntry(
                 log.getId(),
-                log.getActorUserId() != null ? log.getActorUserId().toString() : "SYSTEM",
+                actor != null ? actor.email() : actorId != null ? actorId.toString() : "SYSTEM",
+                actorId == null ? "Hệ thống" : displayName(labels, actorId),
                 log.getAction(),
                 log.getEntityType(),
                 log.getEntityId(),

@@ -586,6 +586,7 @@ public class ContentEvents {
     public record AuditEntry(
             UUID id,
             String actorEmail,
+            String actorName,
             String action,
             String entityType,
             UUID entityId,

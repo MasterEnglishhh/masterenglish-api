@@ -130,6 +130,15 @@ public class IdentityEvents {
         return events.request(reply -> new ActiveEmailsRequested(Set.copyOf(userIds), reply));
     }
 
+    /** Email and display name of the given users, whatever their status. */
+    public Map<UUID, UserLabel> findUserLabels(Set<UUID> userIds) {
+        return events.request(reply -> new UserLabelsRequested(Set.copyOf(userIds), reply));
+    }
+
+    public record UserLabel(String email, String displayName) {}
+
+    public record UserLabelsRequested(Set<UUID> userIds, EventReply<Map<UUID, UserLabel>> reply) {}
+
     /**
      * Verified ACTIVE learners (excluding CONTENT_ADMIN and SYSTEM_ADMIN) eligible for content
      * announcements (ADR-01, BR-01).

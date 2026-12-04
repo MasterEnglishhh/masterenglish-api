@@ -289,6 +289,7 @@ class AdminServiceUnitTests {
                                 new AuditEntry(
                                         UUID.randomUUID(),
                                         "admin@test.com",
+                                        "Admin Test",
                                         "USER_LOCKED",
                                         "USER",
                                         UUID.randomUUID(),
