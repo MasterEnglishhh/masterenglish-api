@@ -49,6 +49,12 @@ public class IdentityEvents {
 
     public record VerifyContentAuthor(UUID userId, EventReply<Void> reply) {}
 
+    public boolean isSystemAdmin(UUID userId) {
+        return events.request(reply -> new CheckSystemAdmin(userId, reply));
+    }
+
+    public record CheckSystemAdmin(UUID userId, EventReply<Boolean> reply) {}
+
     public PageResponse<UserView> findUsers(
             String search, RoleCode role, String status, Pageable pageable) {
         return events.request(reply -> new AdminFindUsers(search, role, status, pageable, reply));

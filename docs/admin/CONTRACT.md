@@ -302,9 +302,20 @@
   "examplesEn": ["He was meticulous about keeping his records clean."],
   "examplesVi": ["Anh ấy rất tỉ mỉ trong việc giữ sổ sách sạch sẽ."],
   "sourceId": null,
-  "changeSummary": "Bổ sung từ vựng C1 học thuật"
+  "changeSummary": "Bổ sung từ vựng C1 học thuật",
+  "extraSenses": [
+    {
+      "partOfSpeech": "NOUN",
+      "cefrLevel": "C1",
+      "meaningVi": "Nghĩa thứ hai",
+      "definitionEn": null,
+      "examplesEn": ["Example."],
+      "examplesVi": [null]
+    }
+  ]
 }
 ```
+- Các trường phẳng là nghĩa thứ nhất. `extraSenses` (tùy chọn, tối đa 19) là nghĩa thứ 2 trở đi, `sense_no` đánh theo thứ tự. `examplesVi` ghép với `examplesEn` theo vị trí; `null` là ví dụ không có bản dịch.
 - **Response:** `201 Created` (`AdminContentItemDto`).
 
 #### `POST /api/v1/admin/content/decks`
@@ -650,6 +661,12 @@ Hoặc khi có lỗi:
 }
 ```
 
+#### Tra cứu cho form soạn và màn duyệt
+Quyền `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`, không cần `LEARNER`.
+- `GET /api/v1/admin/content/lookup/topics`: chủ điểm ngữ pháp đã xuất bản, mảng `{ id, slug, name, difficulty, sortOrder }`.
+- `GET /api/v1/admin/content/lookup/senses?q=`: nghĩa của từ đã xuất bản khớp `q` (1–100 ký tự, tối đa 10 từ), mảng `{ senseId, lemma, partOfSpeech, cefrLevel, meaningVi }`. `q` rỗng trả `400`.
+- `POST /api/v1/admin/content/lookup/refs` với `{ "ids": [UUID] }` (tối đa 300): tên của các id trong snapshot, mảng `{ id, kind, type, title, status }`. `kind` là `ITEM` (mục nội dung, `status` là trạng thái phiên bản mới nhất) hoặc `SENSE` (nghĩa từ đã xuất bản). Id không tìm thấy vắng trong kết quả.
+
 #### `GET /api/v1/admin/content/sources`
 - **Mô tả:** Danh sách nguồn trích dẫn & giấy phép bản quyền.
 - **ContentSourceDto:** `id`, `title`, `sourceType`, `sourceUrl`, `author`, `licenseCode`, `status`, `createdAt`, `licenseUrl`, `attribution`, `permissionNote`, `aiProcessingAllowed` (boolean). Bốn trường sau `createdAt` là metadata giấy phép và quyền AI; cả `POST` và `PUT` đều trả đủ các trường này.
@@ -884,6 +901,10 @@ Hoặc khi có lỗi:
 - **Mô tả:** Đọc chi tiết media asset kèm thông số kỹ thuật (chiều rộng, chiều cao, thời lượng phát, dung lượng, sha256 checksum) và trạng thái `PENDING`/`READY`/`FAILED`/`ARCHIVED`.
 - **Response:** `200 OK` (`MediaAssetView`).
 
+#### `GET /api/v1/admin/media/assets/{id}/content`
+- **Mô tả:** Xem ảnh hoặc nghe audio. Quyền như xem chi tiết (tệp của mình, hoặc tệp CONTENT `READY` của người khác).
+- **Response:** `302 Found`, `Location` là URL ký sẵn hết hạn sau 5 phút, `Cache-Control: no-store`. `404` khi không thấy hoặc không được xem; `503` khi kho lưu trữ chưa cấu hình hoặc tệp chưa sẵn sàng.
+
 #### `POST /api/v1/admin/media/assets/{id}/archive`
 - **Mô tả:** Đánh dấu media asset là `ARCHIVED`. Chỉ asset `READY` không còn được tham chiếu bởi nội dung đã xuất bản mới được archive.
 - **Response:** `200 OK` (`MediaAssetView`).
@@ -985,7 +1006,9 @@ Các mã lỗi thường gặp:
 Các thay đổi dưới đây chỉ thêm, client cũ vẫn chạy. Web mới cần API này được triển khai trước.
 
 #### `GET /api/v1/admin/media/assets?page=0&size=20`
-- Quyền `CONTENT_ADMIN`. Trả `PageResponse<MediaAssetView>` gồm tệp do chính người gọi tải lên, mới nhất trước. `size` từ 1 đến 100.
+- Quyền `CONTENT_ADMIN`. Trả `PageResponse<MediaAssetView>` gồm tệp do chính người gọi tải lên và học liệu `CONTENT` trạng thái `READY` của người khác, mới nhất trước. `size` từ 1 đến 100.
+- Lọc tùy chọn: `mediaType` = `IMAGE` | `AUDIO`; `search` khớp một phần tên file, không phân biệt hoa thường.
+- `GET /assets/{id}` cũng đọc được học liệu `READY` của người khác. Lưu trữ vẫn chỉ chủ tệp.
 
 #### `GET /api/v1/admin/import/jobs?page=0&size=20`
 - Quyền `CONTENT_ADMIN`. Trả `PageResponse<ImportJobView>` gồm lượt import do chính người gọi tạo, mới nhất trước. `size` từ 1 đến 100.
@@ -996,3 +1019,35 @@ Các thay đổi dưới đây chỉ thêm, client cũ vẫn chạy. Web mới c
 
 #### Nhật ký kiểm toán
 - `ipAddress` là địa chỉ của request tạo bản ghi (theo `server.forward-headers-strategy`); `null` với bản ghi cũ và tác vụ nền. Sự kiện đăng nhập không được ghi.
+
+## Duyệt và xuất bản đề
+
+### Không tự duyệt
+`POST /api/v1/admin/content/revisions/{id}/approve` trả `403 ACCESS_DENIED` khi người duyệt là người tạo revision, trừ `SYSTEM_ADMIN`.
+
+### `POST /api/v1/admin/content/practice-sets/{id}/bundle/{submit|publish}`
+- Quyền `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`. `{id}` là ID content item của bộ đề.
+- `submit` gửi duyệt mọi bản nháp trong bộ (bộ đề, câu lẻ, nhóm, câu con). `publish` duyệt rồi xuất bản cả bộ trong một transaction.
+- Luôn trả `200` với `{ "success": bool, "processed": number, "issues": [{ "itemId", "contentType", "code", "message" }] }`. `code` là external key hoặc mã mục. `success=false` thì không mục nào được xuất bản.
+
+## Nhập đề
+
+`POST /api/v1/admin/import/jobs` (`module=QUESTION_BANK`) nhận JSON hoặc `.xlsx`, tối đa 5 MiB.
+
+### JSON rút gọn
+Mục có trường `correct` được hiểu là dạng rút gọn; dạng đầy đủ cũ vẫn dùng được.
+- Gốc: `schema_version: 1`, `items`, `source_id` (mặc định cho mọi mục), `set` (tùy chọn: `title`, `difficulty`, `time_limit_minutes`, `source_id`, `external_key`).
+- Câu lẻ: `external_key`, `part`, `prompt`, `options` (mảng chuỗi), `correct` (`"A"`...), `explanation`, `speaker`, `question` (`{speaker,text}` cho Part 2), `audio`, `image`, `image_alt`.
+- Nhóm: `external_key`, `part`, `title`, `audio`, `image`, `image_alt`, `table`, `transcript` (`[{speaker,text}]`), `documents` (`[{kind,title,text}]`, ô trống viết `{{blank:b1}}`), `children`.
+- `audio`/`image` là tên file đã tải lên (`READY`, `CONTENT`). Không thấy hoặc trùng tên thì dòng `INVALID`.
+- Có `set` và mọi dòng thành công sau confirm: tạo thêm bản nháp bộ đề theo thứ tự trong tệp.
+
+### Excel
+- Sheet `SetInfo`: cột A tên trường, cột B giá trị (`title`, `source_id`, `difficulty`, `time_limit_minutes`).
+- Sheet `Groups`: `external_key`, `part`, `title`, `audio`, `audio_seconds`, `image`, `image_alt`, `transcript` (mỗi dòng `W-Am: lời`), `table` (mỗi dòng `ô | ô`, dòng đầu là tiêu đề), `doc1_kind`, `doc1_title`, `doc1_text` (đến `doc3`).
+- Sheet `Questions`: `external_key`, `group`, `part`, `prompt`, `A`, `B`, `C`, `D`, `correct`, `speaker`, `audio`, `image`, `image_alt`, `question_text`, `question_speaker`, `question_kind`, `blank_key`, `insert_sentence`, `explanation`. Tối đa 2.000 dòng.
+
+## Soạn đề trên web
+
+- `POST /api/v1/admin/content/question-groups`: `data.children` có thể là mảng câu hỏi viết thẳng (khi `materials` dùng `material_key`). Máy chủ tạo nhóm rồi tạo từng câu con trỏ về nhóm, trong một transaction.
+- `GET /api/v1/admin/content/items`: nhận thêm `domain=PRACTICE`; tìm được theo tiêu đề nhóm và bộ đề; tiêu đề câu hỏi, nhóm, bộ đề có tiền tố `Part N · ` khi có `part_number`.

@@ -295,7 +295,11 @@ class SecurityHardeningUnitTests {
                 }
                 """;
 
-        var result = parser.parse(json.getBytes(StandardCharsets.UTF_8), Set.of());
+        var result =
+                parser.parse(
+                        json.getBytes(StandardCharsets.UTF_8),
+                        Set.of(),
+                        name -> java.util.List.of());
         assertThat(result.invalidRows()).isEqualTo(1);
         assertThat(result.rows().getFirst().errorsJson()).contains("materials");
     }
@@ -326,7 +330,10 @@ class SecurityHardeningUnitTests {
                         new QuestionBankJsonParser(mapper),
                         mock(IdentityEvents.class),
                         mapper,
-                        mediaStorage);
+                        mediaStorage,
+                        mock(
+                                com.masterenglish.api.modules.content.repository
+                                        .MediaAssetRepository.class));
 
         UUID actorId = UUID.randomUUID();
         assertThatThrownBy(

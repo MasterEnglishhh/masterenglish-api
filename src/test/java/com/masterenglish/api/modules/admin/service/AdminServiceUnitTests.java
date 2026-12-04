@@ -190,7 +190,7 @@ class AdminServiceUnitTests {
 
         CreateWordDraftRequest wordReq =
                 new CreateWordDraftRequest(
-                        "test", "NOUN", "B1", "nghĩa", null, null, null, null, null, null);
+                        "test", "NOUN", "B1", "nghĩa", null, null, null, null, null, null, null);
         AdminContentItemDto created = adminContentService.createWordDraft(wordReq, actorId);
         assertThat(created.title()).isEqualTo("test");
 

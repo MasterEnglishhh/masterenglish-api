@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.content.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.masterenglish.api.common.api.PageResponse;
@@ -16,6 +17,7 @@ import com.masterenglish.api.modules.content.entity.StorageAllocation;
 import com.masterenglish.api.modules.content.repository.ContentSourceRepository;
 import com.masterenglish.api.modules.content.repository.ImportJobRepository;
 import com.masterenglish.api.modules.content.repository.ImportJobRowRepository;
+import com.masterenglish.api.modules.content.repository.MediaAssetRepository;
 import com.masterenglish.api.modules.content.service.ImportJobService;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -54,6 +56,7 @@ public class ImportJobServiceImpl implements ImportJobService {
     private final IdentityEvents identity;
     private final ObjectMapper mapper;
     private final MediaStorage mediaStorage;
+    private final MediaAssetRepository mediaAssetRepository;
 
     public ImportJobServiceImpl(
             ImportJobRepository jobRepository,
@@ -64,7 +67,8 @@ public class ImportJobServiceImpl implements ImportJobService {
             QuestionBankJsonParser jsonParser,
             IdentityEvents identity,
             ObjectMapper mapper,
-            MediaStorage mediaStorage) {
+            MediaStorage mediaStorage,
+            MediaAssetRepository mediaAssetRepository) {
         this.jobRepository = jobRepository;
         this.rowRepository = rowRepository;
         this.sourceRepository = sourceRepository;
@@ -74,6 +78,7 @@ public class ImportJobServiceImpl implements ImportJobService {
         this.identity = identity;
         this.mapper = mapper;
         this.mediaStorage = mediaStorage;
+        this.mediaAssetRepository = mediaAssetRepository;
     }
 
     @Override
@@ -191,6 +196,15 @@ public class ImportJobServiceImpl implements ImportJobService {
         String normalizedNamespace = normalizeNamespace(namespace);
         String sanitizedFilename = sanitizeOriginalFilename(originalFilename, "import.json");
 
+        // Excel được đổi sang JSON rút gọn ngay tại đây, các bước sau không cần biết
+        if (XlsxImportConverter.isXlsx(fileBytes)) {
+            fileBytes = XlsxImportConverter.toJson(fileBytes, mapper);
+            if (fileBytes.length > MAX_FILE_SIZE) {
+                throw new BusinessException(
+                        ErrorCode.PAYLOAD_TOO_LARGE, "Imported content exceeds 5 MiB limit.");
+            }
+        }
+
         String fileSha256 = sha256Hex(fileBytes);
         String requestHash = sha256Hex("QUESTIONS_JSON:" + normalizedNamespace + ":" + fileSha256);
 
@@ -219,7 +233,21 @@ public class ImportJobServiceImpl implements ImportJobService {
                                 .toList());
 
         QuestionBankJsonParser.ParseResult parseResult =
-                jsonParser.parse(fileBytes, existingSources);
+                jsonParser.parse(
+                        fileBytes,
+                        existingSources,
+                        filename ->
+                                mediaAssetRepository
+                                        .findByPurposeAndStatusAndOriginalFilename(
+                                                "CONTENT", "READY", filename)
+                                        .stream()
+                                        .map(
+                                                asset ->
+                                                        new SimpleImportNormalizer.MediaRef(
+                                                                asset.getId(),
+                                                                asset.getMediaType(),
+                                                                asset.getDurationMs()))
+                                        .toList());
 
         UUID jobId = UUID.randomUUID();
         String objectKey = "imports/" + jobId + "/input";
@@ -532,6 +560,12 @@ public class ImportJobServiceImpl implements ImportJobService {
             }
         }
 
+        if ("QUESTIONS_JSON".equals(job.getImportType())
+                && success == rows.size()
+                && !rows.isEmpty()) {
+            createImportedSet(job, actorId);
+        }
+
         ImportJob finalized =
                 txService.finalizeJob(jobId, job.getClaimToken(), success, failed, skipped);
 
@@ -542,6 +576,26 @@ public class ImportJobServiceImpl implements ImportJobService {
                 finalized.getSuccessRows(),
                 finalized.getFailedRows(),
                 finalized.getSkippedRows());
+    }
+
+    /** Tệp có "set" ở gốc: tạo bản nháp bộ đề gồm mọi dòng theo thứ tự trong tệp. */
+    private void createImportedSet(ImportJob job, UUID actorId) {
+        JsonNode root;
+        try (var input = mediaStorage.openStream(job.getInputObjectKey())) {
+            root = mapper.readTree(input.readNBytes(Math.toIntExact(MAX_FILE_SIZE)));
+        } catch (java.io.IOException ex) {
+            throw new BusinessException(
+                    ErrorCode.SERVICE_UNAVAILABLE, "Could not read import input.");
+        }
+        if (root.has("set")) {
+            txService.createImportedSet(
+                    job.getId(),
+                    job.getClaimToken(),
+                    actorId,
+                    job.getImportNamespace(),
+                    root,
+                    rowRepository.findByJobIdOrderByRowNumberAsc(job.getId()));
+        }
     }
 
     private ContentEvents.ImportJobView toView(ImportJob j) {

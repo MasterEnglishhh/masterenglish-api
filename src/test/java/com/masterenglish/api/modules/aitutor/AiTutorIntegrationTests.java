@@ -8,6 +8,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.*;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.ai.AiGeneration;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
@@ -174,7 +175,7 @@ class AiTutorIntegrationTests {
                 source);
         var revision = revisions.findByContentItemIdOrderByVersionNoDesc(id).getFirst().getId();
         authoring.submitForReview(revision, actor);
-        authoring.approve(revision, actor, "Fixture");
+        authoring.approve(revision, TestReviewers.insert(db), "Fixture");
         authoring.publish(revision, actor);
     }
 
@@ -733,7 +734,7 @@ class AiTutorIntegrationTests {
                 "Change current question",
                 publisher);
         authoring.submitForReview(draft.getId(), publisher);
-        authoring.approve(draft.getId(), publisher, "Fixture");
+        authoring.approve(draft.getId(), TestReviewers.insert(db), "Fixture");
         authoring.publish(draft.getId(), publisher);
 
         var resultsBefore = body(practice.results(learner, attempt));
@@ -1001,7 +1002,7 @@ class AiTutorIntegrationTests {
                 "Change fixture",
                 publisher);
         authoring.submitForReview(draft.getId(), publisher);
-        authoring.approve(draft.getId(), publisher, "Fixture");
+        authoring.approve(draft.getId(), TestReviewers.insert(db), "Fixture");
         authoring.publish(draft.getId(), publisher);
         startAttempt();
         submit();

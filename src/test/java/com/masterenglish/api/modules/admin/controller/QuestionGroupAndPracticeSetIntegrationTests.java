@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.security.RoleCode;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
@@ -255,7 +256,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -342,7 +343,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -429,6 +430,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 .isEqualTo(snapshot);
     }
 
+    private UUID lastReviewerId;
+
     private UUID approveQuestionRevision(UUID questionId) throws Exception {
         UUID publishedRevisionId =
                 itemRepository.findById(questionId).orElseThrow().getPublishedRevisionId();
@@ -457,9 +460,11 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                                 .with(user(adminPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
+        UserPrincipal reviewer = reviewerPrincipal();
+        lastReviewerId = reviewer.getId();
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revisionId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewer))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -528,7 +533,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + groupRevisionId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -558,7 +563,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revisionId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -717,7 +722,8 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         var publishedChild = revisionRepository.findById(approvedRevisionId).orElseThrow();
         assertThat(publishedChild.getStatus()).isEqualTo("PUBLISHED");
-        assertThat(publishedChild.getReviewedBy()).isEqualTo(contentAdminUser.getId());
+        // Người duyệt giữ nguyên khi nhóm publish dây chuyền; tác giả không tự duyệt được.
+        assertThat(publishedChild.getReviewedBy()).isEqualTo(lastReviewerId);
         assertThat(itemRepository.findById(questionId).orElseThrow().getPublishedRevisionId())
                 .isEqualTo(approvedRevisionId);
         assertThat(questionRepository.findById(questionId).orElseThrow().getPublishedRevisionId())
@@ -799,7 +805,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -889,7 +895,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -1084,7 +1090,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -1183,7 +1189,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + groupRevId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -1250,7 +1256,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + setRevId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -1355,7 +1361,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + setRevId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -1495,7 +1501,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -1621,7 +1627,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -1684,7 +1690,7 @@ class QuestionGroupAndPracticeSetIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -3006,5 +3012,9 @@ class QuestionGroupAndPracticeSetIntegrationTests {
 
         assertThat(catalogQuestionCount(setId)).isEqualTo(1);
         assertThat(startPracticeSetAttempt(setId).path("totalCount").asInt()).isEqualTo(1);
+    }
+
+    private com.masterenglish.api.infrastructure.security.UserPrincipal reviewerPrincipal() {
+        return TestReviewers.principal(userRepository, roleRepository);
     }
 }

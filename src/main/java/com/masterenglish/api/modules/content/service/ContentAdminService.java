@@ -18,6 +18,7 @@ import com.masterenglish.api.common.events.ContentEvents.UpdateSource;
 import com.masterenglish.api.common.events.ContentEvents.ValidationView;
 import com.masterenglish.api.common.events.ContentEvents.WordDraft;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 
@@ -28,6 +29,8 @@ public interface ContentAdminService {
 
     PageResponse<ItemView> findContentItems(
             String domain, String search, String contentType, String status, Pageable pageable);
+
+    List<ItemView> findContentItemsByIds(Set<UUID> ids);
 
     ItemDetailView getContentItemDetail(UUID itemId);
 
@@ -108,7 +111,8 @@ public interface ContentAdminService {
 
     ContentEvents.UploadStatusView getMediaUploadStatus(UUID actorId, UUID uploadRequestId);
 
-    PageResponse<ContentEvents.MediaAssetView> findMediaAssets(UUID actorId, Pageable pageable);
+    PageResponse<ContentEvents.MediaAssetView> findMediaAssets(
+            UUID actorId, String mediaType, String search, Pageable pageable);
 
     ContentEvents.MediaAssetView getMediaAsset(UUID actorId, UUID assetId);
 

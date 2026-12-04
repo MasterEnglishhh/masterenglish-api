@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
@@ -272,7 +273,9 @@ class QuestionPublicationIntegrationTests {
 
     private UUID approve(UUID draftRevision) {
         var inReview = authoring.submitForReview(draftRevision, author);
-        return authoring.approve(inReview.getId(), author, "Content verified").getId();
+        return authoring
+                .approve(inReview.getId(), TestReviewers.insert(jdbc), "Content verified")
+                .getId();
     }
 
     private UUID publish(UUID approvedRevision) {

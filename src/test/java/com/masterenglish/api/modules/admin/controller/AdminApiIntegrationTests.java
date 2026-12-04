@@ -249,7 +249,8 @@ class AdminApiIntegrationTests {
                         List.of("Courage and resilience are essential."),
                         List.of("Lòng dũng cảm và sự kiên cường là cần thiết."),
                         null,
-                        "Thêm từ vựng mới");
+                        "Thêm từ vựng mới",
+                        null);
 
         mockMvc.perform(
                         post("/api/v1/admin/content/words")
@@ -397,7 +398,9 @@ class AdminApiIntegrationTests {
         postJson(
                 "/api/v1/admin/content/revisions/" + revisionId + "/approve",
                 Map.of("reviewNote", "ok"),
-                admin,
+                SecurityMockMvcRequestPostProcessors.user(
+                        com.masterenglish.api.TestReviewers.principal(
+                                userRepository, roleRepository)),
                 200);
         postJson(
                 "/api/v1/admin/content/revisions/" + revisionId + "/publish", Map.of(), admin, 200);
@@ -454,8 +457,7 @@ class AdminApiIntegrationTests {
                 .andExpect(
                         jsonPath("$.items[?(@.title=='pinnedword')].author").value("Admin Content"))
                 .andExpect(
-                        jsonPath("$.items[?(@.title=='pinnedword')].reviewer")
-                                .value("Admin Content"));
+                        jsonPath("$.items[?(@.title=='pinnedword')].reviewer").value("Viewer Re"));
     }
 
     @Test
@@ -608,6 +610,7 @@ class AdminApiIntegrationTests {
                         "ADJECTIVE",
                         "B2",
                         "kiên định",
+                        null,
                         null,
                         null,
                         null,

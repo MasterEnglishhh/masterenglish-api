@@ -230,6 +230,37 @@ public class ImportJobTxService {
                 cleanGroupData.remove("external_key");
                 cleanGroupData.remove("source_id");
 
+                // Học liệu dạng material_key: nhóm tạo trước, câu con trỏ về nhóm bằng "group".
+                // Nhờ vậy câu con giữ được question_kind, refs và blank_key khi xuất bản.
+                // Dạng cũ (usage_role) vẫn giữ danh sách children trong nhóm.
+                if (cleanGroupData.path("materials").path(0).has("material_key")
+                        && cleanGroupData.path("children").isArray()) {
+                    ArrayNode inlineChildren = (ArrayNode) cleanGroupData.remove("children");
+                    UUID groupId = UUID.randomUUID();
+                    authoringService.createItemWithDraft(
+                            groupId,
+                            "QUESTION_GROUP",
+                            actorId,
+                            namespace,
+                            externalKey,
+                            cleanGroupData.toString(),
+                            "Imported Question Group from JSON row " + rowNumber,
+                            sourceId != null ? List.of(sourceId) : List.of());
+                    for (int i = 0; i < inlineChildren.size(); i++) {
+                        createGroupChild(
+                                (ObjectNode) inlineChildren.get(i),
+                                groupId,
+                                i + 1,
+                                actorId,
+                                namespace,
+                                externalKey,
+                                sourceId);
+                    }
+                    row.markSuccess(groupId, null, Instant.now());
+                    rowRepository.save(row);
+                    return true;
+                }
+
                 if (cleanGroupData.has("children") && cleanGroupData.path("children").isArray()) {
                     ArrayNode childrenArr = (ArrayNode) cleanGroupData.path("children");
                     for (int i = 0; i < childrenArr.size(); i++) {
@@ -303,6 +334,89 @@ public class ImportJobTxService {
             throw new BusinessException(
                     ErrorCode.INTERNAL_ERROR, "Row processing failed due to an internal error.");
         }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void createImportedSet(
+            UUID jobId,
+            UUID claimToken,
+            UUID actorId,
+            String namespace,
+            JsonNode root,
+            List<ImportJobRow> rows) {
+        lockActiveClaim(jobId, claimToken);
+        identityEvents.verifyContentAdmin(actorId);
+
+        JsonNode set = root.path("set");
+        ObjectNode data = mapper.createObjectNode();
+        data.put("title", set.path("title").asText().strip());
+        data.put("difficulty", set.path("difficulty").asText("MEDIUM"));
+        data.put("selection_mode", "FIXED");
+        data.putObject("selection_config");
+        if (set.hasNonNull("time_limit_minutes")) {
+            data.put("time_limit_seconds", set.path("time_limit_minutes").asInt() * 60);
+        }
+        ArrayNode items = data.putArray("items");
+        for (ImportJobRow row : rows) {
+            try {
+                JsonNode payload = mapper.readTree(row.getPayload());
+                data.put("category", payload.path("category").asText());
+                boolean group =
+                        payload.has("children")
+                                || "QUESTION_GROUP".equals(payload.path("type").asText());
+                items.addObject()
+                        .put("position", items.size())
+                        .put(
+                                group ? "group_id" : "question_id",
+                                row.getResultContentItemId().toString());
+            } catch (java.io.IOException ex) {
+                throw new BusinessException(
+                        ErrorCode.INTERNAL_ERROR, "Stored import row is unreadable.");
+            }
+        }
+        String sourceId =
+                set.hasNonNull("source_id")
+                        ? set.path("source_id").asText()
+                        : root.path("source_id").asText();
+        authoringService.createItemWithDraft(
+                UUID.randomUUID(),
+                "PRACTICE_SET",
+                actorId,
+                namespace,
+                set.path("external_key").asText("set"),
+                data.toString(),
+                "Imported Practice Set",
+                List.of(UUID.fromString(sourceId.strip())));
+    }
+
+    private void createGroupChild(
+            ObjectNode child,
+            UUID groupId,
+            int position,
+            UUID actorId,
+            String namespace,
+            String groupExternalKey,
+            UUID groupSourceId) {
+        ObjectNode data = child.deepCopy();
+        String externalKey =
+                data.hasNonNull("external_key")
+                        ? data.path("external_key").asText()
+                        : groupExternalKey + "#" + position;
+        UUID sourceId =
+                data.hasNonNull("source_id")
+                        ? UUID.fromString(data.path("source_id").asText())
+                        : groupSourceId;
+        data.remove(List.of("external_key", "source_id", "position"));
+        data.putObject("group").put("group_id", groupId.toString()).put("group_position", position);
+        authoringService.createItemWithDraft(
+                UUID.randomUUID(),
+                "QUESTION",
+                actorId,
+                namespace,
+                externalKey,
+                data.toString(),
+                "Imported group child " + externalKey,
+                sourceId != null ? List.of(sourceId) : List.of());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

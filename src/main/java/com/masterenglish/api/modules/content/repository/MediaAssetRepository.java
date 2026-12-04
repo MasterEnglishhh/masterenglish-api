@@ -21,8 +21,22 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
 
     long countByStatus(String status);
 
-    org.springframework.data.domain.Page<MediaAsset> findByUploadedByOrderByCreatedAtDescIdDesc(
-            UUID uploadedBy, org.springframework.data.domain.Pageable pageable);
+    java.util.List<MediaAsset> findByPurposeAndStatusAndOriginalFilename(
+            String purpose, String status, String originalFilename);
+
+    @Query(
+            """
+            SELECT m FROM MediaAsset m
+            WHERE (m.uploadedBy = :actor OR (m.purpose = 'CONTENT' AND m.status = 'READY'))
+              AND (:mediaType = '' OR m.mediaType = :mediaType)
+              AND lower(m.originalFilename) LIKE :pattern ESCAPE '\\'
+            ORDER BY m.createdAt DESC, m.id DESC
+            """)
+    org.springframework.data.domain.Page<MediaAsset> findVisible(
+            @Param("actor") UUID actor,
+            @Param("mediaType") String mediaType,
+            @Param("pattern") String pattern,
+            org.springframework.data.domain.Pageable pageable);
 
     @Query(
             value =

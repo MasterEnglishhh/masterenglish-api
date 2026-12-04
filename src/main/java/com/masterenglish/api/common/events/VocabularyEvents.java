@@ -52,6 +52,17 @@ public class VocabularyEvents {
         return events.request(reply -> new AiTutorDecksRequested(List.copyOf(senseIds), reply));
     }
 
+    /** Nghĩa của các từ đã xuất bản khớp {@code query}, lấy tối đa {@code wordLimit} từ. */
+    public List<SenseOption> searchPublishedSenses(String query, int wordLimit) {
+        return events.request(reply -> new PublishedSensesSearchRequested(query, wordLimit, reply));
+    }
+
+    public record SenseOption(
+            UUID senseId, String lemma, String partOfSpeech, String cefrLevel, String meaningVi) {}
+
+    public record PublishedSensesSearchRequested(
+            String query, int wordLimit, EventReply<List<SenseOption>> reply) {}
+
     public record DeckSummaryView(UUID id, String title, String level) {}
 
     public record ActiveDecksByIdsRequested(

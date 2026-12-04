@@ -196,8 +196,10 @@ public class ContentEvents {
                 reply -> new AdminGetMediaUploadStatus(actorId, uploadRequestId, reply));
     }
 
-    public PageResponse<MediaAssetView> findMediaAssets(UUID actorId, Pageable pageable) {
-        return events.request(reply -> new AdminFindMediaAssets(actorId, pageable, reply));
+    public PageResponse<MediaAssetView> findMediaAssets(
+            UUID actorId, String mediaType, String search, Pageable pageable) {
+        return events.request(
+                reply -> new AdminFindMediaAssets(actorId, mediaType, search, pageable, reply));
     }
 
     public PageResponse<ImportJobView> findImportJobs(UUID actorId, Pageable pageable) {
@@ -352,6 +354,11 @@ public class ContentEvents {
                                 domain, search, contentType, status, pageable, reply));
     }
 
+    /** Mục nội dung theo id; id không phải mục nội dung thì vắng trong kết quả. */
+    public List<ItemView> findContentItemsByIds(Set<UUID> ids) {
+        return events.request(reply -> new AdminFindContentItemsByIds(Set.copyOf(ids), reply));
+    }
+
     public ItemView createWordDraft(WordDraft request, UUID actorId) {
         return events.request(reply -> new AdminCreateWordDraft(request, actorId, reply));
     }
@@ -397,6 +404,22 @@ public class ContentEvents {
     public RevisionView publishRevision(UUID revisionId, UUID actorId) {
         return events.request(reply -> new AdminPublishRevision(revisionId, actorId, reply));
     }
+
+    public BundleResult submitBundle(UUID setId, UUID actorId) {
+        return events.request(reply -> new AdminSubmitBundle(setId, actorId, reply));
+    }
+
+    public BundleResult publishBundle(UUID setId, UUID actorId) {
+        return events.request(reply -> new AdminPublishBundle(setId, actorId, reply));
+    }
+
+    public record AdminSubmitBundle(UUID setId, UUID actorId, EventReply<BundleResult> reply) {}
+
+    public record AdminPublishBundle(UUID setId, UUID actorId, EventReply<BundleResult> reply) {}
+
+    public record BundleIssue(UUID itemId, String contentType, String code, String message) {}
+
+    public record BundleResult(boolean success, int processed, List<BundleIssue> issues) {}
 
     public void archiveContentItem(UUID itemId, String reason, UUID actorId) {
         events.<Void>request(reply -> new AdminArchiveContentItem(itemId, reason, actorId, reply));
@@ -618,7 +641,17 @@ public class ContentEvents {
             List<String> examplesEn,
             List<String> examplesVi,
             UUID sourceId,
-            String changeSummary) {}
+            String changeSummary,
+            List<WordSenseDraft> extraSenses) {}
+
+    /** Nghĩa thứ 2 trở đi của từ mới; nghĩa đầu nằm ở các trường phẳng của {@link WordDraft}. */
+    public record WordSenseDraft(
+            String partOfSpeech,
+            String cefrLevel,
+            String meaningVi,
+            String definitionEn,
+            List<String> examplesEn,
+            List<String> examplesVi) {}
 
     public record DeckDraft(
             String title,
@@ -657,6 +690,8 @@ public class ContentEvents {
             String status,
             Pageable pageable,
             EventReply<PageResponse<ItemView>> reply) {}
+
+    public record AdminFindContentItemsByIds(Set<UUID> ids, EventReply<List<ItemView>> reply) {}
 
     public record AdminCreateWordDraft(
             WordDraft request, UUID actorId, EventReply<ItemView> reply) {}
@@ -822,7 +857,11 @@ public class ContentEvents {
             UUID actorId, UUID uploadRequestId, EventReply<UploadStatusView> reply) {}
 
     public record AdminFindMediaAssets(
-            UUID actorId, Pageable pageable, EventReply<PageResponse<MediaAssetView>> reply) {}
+            UUID actorId,
+            String mediaType,
+            String search,
+            Pageable pageable,
+            EventReply<PageResponse<MediaAssetView>> reply) {}
 
     public record AdminFindImportJobs(
             UUID actorId, Pageable pageable, EventReply<PageResponse<ImportJobView>> reply) {}

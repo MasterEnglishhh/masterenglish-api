@@ -10,10 +10,23 @@ import org.springframework.stereotype.Component;
 class ContentAdminEventHandler {
     private final ContentAdminService admin;
     private final ImportJobService importJobs;
+    private final ContentBundleService bundles;
 
-    ContentAdminEventHandler(ContentAdminService admin, ImportJobService importJobs) {
+    ContentAdminEventHandler(
+            ContentAdminService admin, ImportJobService importJobs, ContentBundleService bundles) {
         this.admin = admin;
         this.importJobs = importJobs;
+        this.bundles = bundles;
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminSubmitBundle event) {
+        event.reply().complete(bundles.submit(event.setId(), event.actorId()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminPublishBundle event) {
+        event.reply().complete(bundles.publish(event.setId(), event.actorId()));
     }
 
     @EventListener
@@ -26,6 +39,11 @@ class ContentAdminEventHandler {
                                 event.contentType(),
                                 event.status(),
                                 event.pageable()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminFindContentItemsByIds event) {
+        event.reply().complete(admin.findContentItemsByIds(event.ids()));
     }
 
     @EventListener
@@ -217,7 +235,13 @@ class ContentAdminEventHandler {
 
     @EventListener
     void on(ContentEvents.AdminFindMediaAssets event) {
-        event.reply().complete(admin.findMediaAssets(event.actorId(), event.pageable()));
+        event.reply()
+                .complete(
+                        admin.findMediaAssets(
+                                event.actorId(),
+                                event.mediaType(),
+                                event.search(),
+                                event.pageable()));
     }
 
     @EventListener

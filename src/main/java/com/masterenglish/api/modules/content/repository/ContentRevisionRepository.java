@@ -33,6 +33,19 @@ public interface ContentRevisionRepository
 
     List<ContentRevision> findByContentItemIdOrderByVersionNoDesc(UUID contentItemId);
 
+    /** Câu hỏi khai mình thuộc nhóm (mô hình M05), theo bất kỳ revision nào. */
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT r.content_item_id
+                    FROM content_revisions r
+                    JOIN content_items i ON i.id = r.content_item_id
+                    WHERE i.content_type = 'QUESTION' AND NOT i.is_archived
+                      AND COALESCE(r.snapshot -> 'data', r.snapshot) -> 'group' ->> 'group_id' = :groupId
+                    """,
+            nativeQuery = true)
+    List<UUID> findQuestionIdsNamingGroup(@Param("groupId") String groupId);
+
     @Query(
             value =
                     """

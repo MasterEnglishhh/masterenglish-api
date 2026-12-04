@@ -53,6 +53,15 @@ public class UserLockServiceImpl implements UserLockService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public boolean isSystemAdmin(UUID userId) {
+        return userRepository
+                .findById(userId)
+                .map(user -> user.getRoleNames().contains("SYSTEM_ADMIN"))
+                .orElse(false);
+    }
+
+    @Override
     @Transactional
     public void verifyContentAuthor(UUID userId) {
         verifyContentRole(userId, true);

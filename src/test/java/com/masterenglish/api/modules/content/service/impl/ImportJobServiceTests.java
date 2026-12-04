@@ -45,7 +45,10 @@ class ImportJobServiceTests {
                         new QuestionBankJsonParser(mapper),
                         identity,
                         mapper,
-                        storage);
+                        storage,
+                        mock(
+                                com.masterenglish.api.modules.content.repository
+                                        .MediaAssetRepository.class));
 
         UUID actorId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();

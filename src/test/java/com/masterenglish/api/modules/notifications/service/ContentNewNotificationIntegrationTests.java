@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.notifications.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.DeckDraft;
@@ -110,10 +111,11 @@ class ContentNewNotificationIntegrationTests {
                                 List.of("Clarity helps readers."),
                                 List.of("Sự rõ ràng giúp người đọc."),
                                 VocabularySeedServiceImpl.DEFAULT_SOURCE_ID,
-                                "Initial word"),
+                                "Initial word",
+                                null),
                         admin);
         var wordRev = contentEvents.submitRevision(latestRevisionId(wordItem.id()), admin);
-        contentEvents.approveRevision(wordRev.revisionId(), "ok", admin);
+        contentEvents.approveRevision(wordRev.revisionId(), "ok", TestReviewers.insert(jdbc));
         contentEvents.publishRevision(wordRev.revisionId(), admin);
 
         // Wait briefly for Modulith listener and confirm still 0 notifications for optedInLearner
@@ -135,7 +137,7 @@ class ContentNewNotificationIntegrationTests {
                         admin);
         UUID deckRev1Id = latestRevisionId(deckItem.id());
         contentEvents.submitRevision(deckRev1Id, admin);
-        contentEvents.approveRevision(deckRev1Id, "approved", admin);
+        contentEvents.approveRevision(deckRev1Id, "approved", TestReviewers.insert(jdbc));
         contentEvents.publishRevision(deckRev1Id, admin);
 
         awaitFeedCount(optedInLearner, 1L);
@@ -203,7 +205,7 @@ class ContentNewNotificationIntegrationTests {
                         VocabularySeedServiceImpl.DEFAULT_SOURCE_ID);
         UUID v2RevId = latestRevisionId(v2Draft.getId());
         authoringService.submitForReview(v2RevId, admin);
-        authoringService.approve(v2RevId, admin, "v2 approved");
+        authoringService.approve(v2RevId, TestReviewers.insert(jdbc), "v2 approved");
         authoringService.publish(v2RevId, admin);
 
         Thread.sleep(300);
@@ -403,7 +405,8 @@ class ContentNewNotificationIntegrationTests {
                 VocabularySeedServiceImpl.DEFAULT_SOURCE_ID);
         UUID revision = latestRevisionId(id);
         authoringService.submitForReview(revision, admin);
-        authoringService.approve(revision, admin, "Approved notification test");
+        authoringService.approve(
+                revision, TestReviewers.insert(jdbc), "Approved notification test");
         authoringService.publish(revision, admin);
         return revision;
     }

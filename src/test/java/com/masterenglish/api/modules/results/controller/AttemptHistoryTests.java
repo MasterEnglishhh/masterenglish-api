@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.infrastructure.runner.LocalM05SeedRunner;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
@@ -557,7 +558,7 @@ class AttemptHistoryTests {
                 item, "GRAMMAR_TOPIC", authorId, null, null, json, "draft", sourceId);
         UUID revId = revisions.findByContentItemIdOrderByVersionNoDesc(item).get(0).getId();
         authoring.submitForReview(revId, authorId);
-        authoring.approve(revId, authorId, "ok");
+        authoring.approve(revId, TestReviewers.insert(jdbc), "ok");
         authoring.publish(revId, authorId);
         return item;
     }
@@ -599,7 +600,7 @@ class AttemptHistoryTests {
                 sourceId);
         UUID revId = revisions.findByContentItemIdOrderByVersionNoDesc(item).get(0).getId();
         authoring.submitForReview(revId, authorId);
-        authoring.approve(revId, authorId, "ok");
+        authoring.approve(revId, TestReviewers.insert(jdbc), "ok");
         authoring.publish(revId, authorId);
         return item;
     }

@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.identity.service.impl;
 import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.events.IdentityEvents.ActiveEmailsRequested;
 import com.masterenglish.api.common.events.IdentityEvents.ActiveLearnerEmailsRequested;
+import com.masterenglish.api.common.events.IdentityEvents.CheckSystemAdmin;
 import com.masterenglish.api.common.events.IdentityEvents.DailyGoalTargetsRequested;
 import com.masterenglish.api.common.events.IdentityEvents.LearningGoalRequested;
 import com.masterenglish.api.common.events.IdentityEvents.LockUser;
@@ -64,6 +65,11 @@ class IdentityEventHandler {
     void on(LockUser event) {
         users.verifyAndLockUser(event.userId());
         event.reply().complete(null);
+    }
+
+    @EventListener
+    void on(CheckSystemAdmin event) {
+        event.reply().complete(users.isSystemAdmin(event.userId()));
     }
 
     @EventListener

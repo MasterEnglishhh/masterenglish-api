@@ -166,7 +166,23 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         Page<ContentItem> itemsPage =
                 itemRepository.findContentItems(
                         normDomain, normType, normalizeFilter(status), searchFilter, pageable);
-        List<UUID> itemIds = itemsPage.getContent().stream().map(ContentItem::getId).toList();
+        return new PageResponse<>(
+                toItemViews(itemsPage.getContent()),
+                itemsPage.getNumber(),
+                itemsPage.getSize(),
+                itemsPage.getTotalElements(),
+                itemsPage.getTotalPages(),
+                itemsPage.hasNext());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ItemView> findContentItemsByIds(Set<UUID> ids) {
+        return ids.isEmpty() ? List.of() : toItemViews(itemRepository.findAllById(ids));
+    }
+
+    private List<ItemView> toItemViews(List<ContentItem> items) {
+        List<UUID> itemIds = items.stream().map(ContentItem::getId).toList();
         Map<UUID, ContentRevision> latestByItem = new HashMap<>();
         if (!itemIds.isEmpty()) {
             for (ContentRevision rev : revisionRepository.findLatestByContentItemIds(itemIds)) {
@@ -174,12 +190,12 @@ public class ContentAdminServiceImpl implements ContentAdminService {
             }
         }
         Set<UUID> actorIds = new HashSet<>();
-        itemsPage.getContent().forEach(item -> actorIds.add(item.getCreatedBy()));
+        items.forEach(item -> actorIds.add(item.getCreatedBy()));
         latestByItem.values().forEach(revision -> actorIds.add(revision.getReviewedBy()));
         var labels = userLabels(actorIds);
         List<ItemView> dtos = new ArrayList<>();
 
-        for (ContentItem item : itemsPage.getContent()) {
+        for (ContentItem item : items) {
             ContentRevision latest = latestByItem.get(item.getId());
 
             String title = item.getContentType();
@@ -225,9 +241,12 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                         title = node.path("title").asText(title);
                         level = "BASIC";
                     } else if ("QUESTION".equals(item.getContentType())) {
-                        title = node.path("prompt").asText(title);
+                        title = partTitle(node, node.path("prompt").asText(code));
                         level = node.path("difficulty").asText("MEDIUM");
                         summary = node.path("explanation").asText(summary);
+                    } else if ("QUESTION_GROUP".equals(item.getContentType())
+                            || "PRACTICE_SET".equals(item.getContentType())) {
+                        title = partTitle(node, node.path("title").asText(code));
                     }
                 } catch (Exception ignored) {
                 }
@@ -261,14 +280,45 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                             level,
                             latest != null ? latest.getId() : null));
         }
+        return dtos;
+    }
 
-        return new PageResponse<>(
-                dtos,
-                itemsPage.getNumber(),
-                itemsPage.getSize(),
-                itemsPage.getTotalElements(),
-                itemsPage.getTotalPages(),
-                itemsPage.hasNext());
+    private static Map<String, Object> senseSnapshot(
+            int senseNo, ContentEvents.WordSenseDraft draft) {
+        Map<String, Object> sense = new HashMap<>();
+        sense.put("id", UUID.randomUUID().toString());
+        sense.put("sense_no", senseNo);
+        sense.put("part_of_speech", draft.partOfSpeech().trim().toUpperCase());
+        sense.put("cefr_level", draft.cefrLevel().trim().toUpperCase());
+        sense.put("meaning_vi", draft.meaningVi().trim());
+        if (draft.definitionEn() != null) {
+            sense.put("definition_en", draft.definitionEn().trim());
+        }
+        List<Map<String, Object>> examples = new ArrayList<>();
+        if (draft.examplesEn() != null) {
+            for (int i = 0; i < draft.examplesEn().size(); i++) {
+                String en = draft.examplesEn().get(i);
+                String vi =
+                        draft.examplesVi() != null && i < draft.examplesVi().size()
+                                ? draft.examplesVi().get(i)
+                                : null;
+                if (en != null && !en.isBlank()) {
+                    Map<String, Object> ex = new HashMap<>();
+                    ex.put("id", UUID.randomUUID().toString());
+                    ex.put("position", i + 1);
+                    ex.put("example_en", en.trim());
+                    if (vi != null) ex.put("example_vi", vi.trim());
+                    examples.add(ex);
+                }
+            }
+        }
+        sense.put("examples", examples);
+        return sense;
+    }
+
+    private static String partTitle(JsonNode data, String title) {
+        int part = data.path("part_number").asInt(0);
+        return part > 0 ? "Part " + part + " · " + title : title;
     }
 
     private static String normalizeDomain(String value) {
@@ -279,7 +329,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         if ("ALL".equals(normalized)) {
             return null;
         }
-        if (!"GRAMMAR".equals(normalized) && !"VOCABULARY".equals(normalized)) {
+        if (!Set.of("GRAMMAR", "VOCABULARY", "PRACTICE").contains(normalized)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Invalid domain: " + value);
         }
         return normalized;
@@ -409,7 +459,6 @@ public class ContentAdminServiceImpl implements ContentAdminService {
     @Transactional
     public ItemView createWordDraft(WordDraft request, UUID actorId) {
         UUID itemId = UUID.randomUUID();
-        UUID senseId = UUID.randomUUID();
 
         Map<String, Object> snapshot = new HashMap<>();
         snapshot.put("lemma", request.lemma().trim());
@@ -418,36 +467,23 @@ public class ContentAdminServiceImpl implements ContentAdminService {
             snapshot.put("ipa", request.ipa().trim());
         }
 
-        Map<String, Object> sense = new HashMap<>();
-        sense.put("id", senseId.toString());
-        sense.put("sense_no", 1);
-        sense.put("part_of_speech", request.partOfSpeech().trim().toUpperCase());
-        sense.put("cefr_level", request.cefrLevel().trim().toUpperCase());
-        sense.put("meaning_vi", request.meaningVi().trim());
-        if (request.definitionEn() != null) {
-            sense.put("definition_en", request.definitionEn().trim());
+        List<ContentEvents.WordSenseDraft> senses = new ArrayList<>();
+        senses.add(
+                new ContentEvents.WordSenseDraft(
+                        request.partOfSpeech(),
+                        request.cefrLevel(),
+                        request.meaningVi(),
+                        request.definitionEn(),
+                        request.examplesEn(),
+                        request.examplesVi()));
+        if (request.extraSenses() != null) {
+            senses.addAll(request.extraSenses());
         }
-
-        List<Map<String, Object>> examples = new ArrayList<>();
-        if (request.examplesEn() != null) {
-            for (int i = 0; i < request.examplesEn().size(); i++) {
-                String en = request.examplesEn().get(i);
-                String vi =
-                        request.examplesVi() != null && i < request.examplesVi().size()
-                                ? request.examplesVi().get(i)
-                                : null;
-                if (en != null && !en.isBlank()) {
-                    Map<String, Object> ex = new HashMap<>();
-                    ex.put("id", UUID.randomUUID().toString());
-                    ex.put("position", i + 1);
-                    ex.put("example_en", en.trim());
-                    if (vi != null) ex.put("example_vi", vi.trim());
-                    examples.add(ex);
-                }
-            }
+        List<Map<String, Object>> senseSnapshots = new ArrayList<>();
+        for (ContentEvents.WordSenseDraft draft : senses) {
+            senseSnapshots.add(senseSnapshot(senseSnapshots.size() + 1, draft));
         }
-        sense.put("examples", examples);
-        snapshot.put("senses", List.of(sense));
+        snapshot.put("senses", senseSnapshots);
 
         String snapshotJson;
         try {
@@ -662,7 +698,14 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         }
 
         UUID itemId = UUID.randomUUID();
-        String snapshotJson = dataNode.toString();
+        // Câu con viết thẳng trong yêu cầu: tạo nhóm trước, mỗi câu con trỏ về nhóm
+        com.fasterxml.jackson.databind.node.ObjectNode groupData = dataNode.deepCopy();
+        JsonNode inlineChildren =
+                dataNode.path("materials").path(0).has("material_key")
+                                && dataNode.path("children").path(0).has("options")
+                        ? groupData.remove("children")
+                        : null;
+        String snapshotJson = groupData.toString();
 
         var item =
                 authoringService.createItemWithDraft(
@@ -676,6 +719,30 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                                 ? request.changeSummary()
                                 : "Tạo mới QUESTION_GROUP",
                         request.sourceIds());
+
+        if (inlineChildren != null) {
+            int position = 0;
+            for (JsonNode child : inlineChildren) {
+                if (!(child instanceof com.fasterxml.jackson.databind.node.ObjectNode object)) {
+                    throw new BusinessException(
+                            ErrorCode.VALIDATION_ERROR, "children must contain JSON objects.");
+                }
+                com.fasterxml.jackson.databind.node.ObjectNode data = object.deepCopy();
+                data.remove(List.of("external_key", "source_id", "position"));
+                data.putObject("group")
+                        .put("group_id", itemId.toString())
+                        .put("group_position", ++position);
+                authoringService.createItemWithDraft(
+                        UUID.randomUUID(),
+                        "QUESTION",
+                        actorId,
+                        null,
+                        null,
+                        data.toString(),
+                        "Câu con của nhóm " + dataNode.path("title").asText(),
+                        request.sourceIds());
+            }
+        }
 
         List<ContentRevision> revisions =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(item.getId());
@@ -1237,10 +1304,20 @@ public class ContentAdminServiceImpl implements ContentAdminService {
     @Override
     @Transactional
     public PageResponse<ContentEvents.MediaAssetView> findMediaAssets(
-            UUID actorId, Pageable pageable) {
+            UUID actorId, String mediaType, String search, Pageable pageable) {
         identityEvents.verifyContentAdmin(actorId);
+        if (mediaType != null && !mediaType.equals("IMAGE") && !mediaType.equals("AUDIO")) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "mediaType phải là IMAGE hoặc AUDIO.");
+        }
+        String pattern =
+                com.masterenglish.api.common.api.SearchPatterns.lowerContainsPattern(search);
         return PageResponse.from(
-                mediaAssetRepository.findByUploadedByOrderByCreatedAtDescIdDesc(actorId, pageable),
+                mediaAssetRepository.findVisible(
+                        actorId,
+                        mediaType == null ? "" : mediaType,
+                        pattern == null ? "%" : pattern,
+                        pageable),
                 this::toMediaAssetView);
     }
 
@@ -1257,7 +1334,9 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                                                 com.masterenglish.api.common.error.ErrorCode
                                                         .RESOURCE_NOT_FOUND,
                                                 "Media asset not found."));
-        if (!Objects.equals(asset.getUploadedBy(), actorId)) {
+        // Học liệu READY dùng chung giữa các content admin; còn lại chỉ chủ tệp
+        boolean shared = "CONTENT".equals(asset.getPurpose()) && "READY".equals(asset.getStatus());
+        if (!shared && !Objects.equals(asset.getUploadedBy(), actorId)) {
             throw new com.masterenglish.api.common.error.BusinessException(
                     com.masterenglish.api.common.error.ErrorCode.RESOURCE_NOT_FOUND,
                     "Media asset not found.");

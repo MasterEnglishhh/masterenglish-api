@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.events.VocabularyEvents;
 import com.masterenglish.api.common.security.RoleCode;
@@ -565,7 +566,7 @@ class QuestionAuthoringIntegrationTests {
         ReviewDecisionRequest approveReq = new ReviewDecisionRequest("Nội dung chuẩn xác");
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(approveReq)))
@@ -680,7 +681,7 @@ class QuestionAuthoringIntegrationTests {
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
 
@@ -1009,7 +1010,7 @@ class QuestionAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + rev1Id + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1057,7 +1058,7 @@ class QuestionAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + rev2Id + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1335,7 +1336,7 @@ class QuestionAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + top1Rev2Id + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -1494,7 +1495,7 @@ class QuestionAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1532,7 +1533,7 @@ class QuestionAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1570,7 +1571,7 @@ class QuestionAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1611,7 +1612,7 @@ class QuestionAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1888,7 +1889,7 @@ class QuestionAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + revisionId + "/approve")
-                                .with(user(adminPrincipal()))
+                                .with(user(reviewerPrincipal()))
                                 .with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
@@ -2072,5 +2073,9 @@ class QuestionAuthoringIntegrationTests {
                 UUID.randomUUID(),
                 Map.of("version", 1, "question_count", 1),
                 "deck_id phải tham chiếu bộ từ vựng đang hoạt động.");
+    }
+
+    private com.masterenglish.api.infrastructure.security.UserPrincipal reviewerPrincipal() {
+        return TestReviewers.principal(userRepository, roleRepository);
     }
 }

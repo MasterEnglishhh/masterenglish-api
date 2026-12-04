@@ -294,7 +294,7 @@ class AdminControllerUnitTests {
 
         CreateWordDraftRequest wordReq =
                 new CreateWordDraftRequest(
-                        "word", "NOUN", "B1", "nghĩa", null, null, null, null, null, null);
+                        "word", "NOUN", "B1", "nghĩa", null, null, null, null, null, null, null);
         contentMvc
                 .perform(
                         post("/api/v1/admin/content/words")

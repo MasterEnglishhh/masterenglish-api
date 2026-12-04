@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
@@ -577,7 +578,7 @@ class ToeicContentPublicationIntegrationTests {
                 sourceId);
         UUID revId = revisions.findByContentItemIdOrderByVersionNoDesc(itemId).get(0).getId();
         authoring.submitForReview(revId, authorId);
-        authoring.approve(revId, authorId, "Approved in test");
+        authoring.approve(revId, TestReviewers.insert(jdbc), "Approved in test");
         return revId;
     }
 

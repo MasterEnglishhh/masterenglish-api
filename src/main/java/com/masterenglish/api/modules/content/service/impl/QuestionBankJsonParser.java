@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.content.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.validation.NoHtmlValidator;
@@ -20,6 +21,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -30,7 +32,7 @@ public class QuestionBankJsonParser {
     private static final Pattern BLANK_PATTERN = Pattern.compile("\\{\\{blank:([^}]+)\\}\\}");
 
     private static final Set<String> ROOT_ALLOWED_FIELDS =
-            Set.of("schema_version", "items", "metadata", "namespace");
+            Set.of("schema_version", "items", "metadata", "namespace", "source_id", "set");
     private static final Set<String> ROW_COMMON_FIELDS =
             Set.of(
                     "type",
@@ -71,7 +73,10 @@ public class QuestionBankJsonParser {
     public record ParseResult(
             List<ParsedRow> rows, int totalRows, int validRows, int invalidRows) {}
 
-    public ParseResult parse(byte[] jsonBytes, Set<UUID> existingSourceIds) {
+    public ParseResult parse(
+            byte[] jsonBytes,
+            Set<UUID> existingSourceIds,
+            Function<String, List<SimpleImportNormalizer.MediaRef>> mediaByFilename) {
         if (jsonBytes == null || jsonBytes.length == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "JSON file is empty");
         }
@@ -129,6 +134,11 @@ public class QuestionBankJsonParser {
                     ErrorCode.PAYLOAD_TOO_LARGE, "Item count exceeds 5,000 logical items limit.");
         }
 
+        String defaultSourceId = text(root, "source_id");
+        if (root.has("set")) {
+            validateSet(root.path("set"), defaultSourceId, existingSourceIds);
+        }
+
         List<ParsedRow> parsedRows = new ArrayList<>(items.size());
         Set<String> seenExternalKeys = new HashSet<>();
         int validCount = 0;
@@ -152,6 +162,14 @@ public class QuestionBankJsonParser {
                                 "UNKNOWN"));
                 invalidCount++;
                 continue;
+            }
+
+            // Băm theo dòng gốc: dạng rút gọn sinh id mới ở mỗi lần phân tích
+            String inputHash = sha256Hex(itemNode.toString());
+            if (SimpleImportNormalizer.isSimple(itemNode)) {
+                itemNode =
+                        SimpleImportNormalizer.normalize(
+                                (ObjectNode) itemNode, defaultSourceId, mediaByFilename, errors);
             }
 
             String externalKey = text(itemNode, "external_key");
@@ -193,7 +211,6 @@ public class QuestionBankJsonParser {
                 validateQuestionGroupItem(itemNode, errors, existingSourceIds);
             }
 
-            String inputHash = sha256Hex(itemNode.toString());
             String status = errors.isEmpty() ? "VALID" : "INVALID";
             String errorsJson = errors.isEmpty() ? null : serializeErrors(errors);
 
@@ -216,6 +233,26 @@ public class QuestionBankJsonParser {
         }
 
         return new ParseResult(parsedRows, items.size(), validCount, invalidCount);
+    }
+
+    private void validateSet(JsonNode set, String defaultSourceId, Set<UUID> existingSourceIds) {
+        String title = text(set, "title");
+        if (title == null
+                || title.isBlank()
+                || title.length() > 200
+                || NoHtmlValidator.containsHtmlOrControlChars(title)) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "set.title là bắt buộc, tối đa 200 ký tự.");
+        }
+        String sourceId = set.hasNonNull("source_id") ? text(set, "source_id") : defaultSourceId;
+        try {
+            if (sourceId == null || !existingSourceIds.contains(UUID.fromString(sourceId))) {
+                throw new IllegalArgumentException();
+            }
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "set cần source_id của một nguồn đang dùng được.");
+        }
     }
 
     private void validateQuestionItem(JsonNode qNode, boolean isChildOfGroup, List<String> errors) {
@@ -242,8 +279,16 @@ public class QuestionBankJsonParser {
         }
 
         String prompt = text(qNode, "prompt");
-        if (prompt == null || prompt.isBlank()) {
-            errors.add("prompt là bắt buộc.");
+        // Cùng luật với lúc xuất bản: TOEIC Part 1/2 chỉ nghe, Part 6 hỏi bằng ô trống
+        boolean toeic = "TOEIC".equals(category);
+        if (toeic && part != null && (part == 1 || part == 2)) {
+            if (qNode.hasNonNull("prompt")) {
+                errors.add("prompt phải để trống cho TOEIC Part 1 và Part 2.");
+            }
+        } else if (prompt == null || prompt.isBlank()) {
+            if (!(toeic && part != null && part == 6)) {
+                errors.add("prompt là bắt buộc.");
+            }
         } else if (prompt.length() > 10000) {
             errors.add("prompt vượt quá 10000 ký tự.");
         } else if (NoHtmlValidator.containsHtmlOrControlChars(prompt)) {
@@ -379,7 +424,7 @@ public class QuestionBankJsonParser {
                     if (child.hasNonNull("blank_key")) {
                         blankKeys.add(child.path("blank_key").asText().strip());
                     }
-                    if (child.hasNonNull("prompt")) {
+                    if (child.has("options")) {
                         // Inline child validation
                         validateQuestionItem(child, true, errors);
                     }

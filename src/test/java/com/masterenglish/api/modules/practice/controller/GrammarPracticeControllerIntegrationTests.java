@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
 import com.masterenglish.api.modules.content.repository.ContentRevisionRepository;
@@ -130,7 +131,9 @@ class GrammarPracticeControllerIntegrationTests {
 
     private UUID approve(UUID draftRevision) {
         var inReview = authoring.submitForReview(draftRevision, author);
-        return authoring.approve(inReview.getId(), author, "Content verified").getId();
+        return authoring
+                .approve(inReview.getId(), TestReviewers.insert(jdbc), "Content verified")
+                .getId();
     }
 
     private UUID publish(UUID approvedRevision) {

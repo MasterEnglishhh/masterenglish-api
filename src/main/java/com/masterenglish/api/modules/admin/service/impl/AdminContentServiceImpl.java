@@ -89,7 +89,20 @@ public class AdminContentServiceImpl implements AdminContentService {
                                 request.examplesEn(),
                                 request.examplesVi(),
                                 request.sourceId(),
-                                request.changeSummary()),
+                                request.changeSummary(),
+                                request.extraSenses() == null
+                                        ? null
+                                        : request.extraSenses().stream()
+                                                .map(
+                                                        sense ->
+                                                                new ContentEvents.WordSenseDraft(
+                                                                        sense.partOfSpeech(),
+                                                                        sense.cefrLevel(),
+                                                                        sense.meaningVi(),
+                                                                        sense.definitionEn(),
+                                                                        sense.examplesEn(),
+                                                                        sense.examplesVi()))
+                                                .toList()),
                         actorId));
     }
 

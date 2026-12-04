@@ -1701,6 +1701,12 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
     public ContentRevisionResponse approve(UUID revisionId, UUID reviewerId, String reviewNote) {
         identity.verifyContentAuthor(reviewerId);
         ContentRevision revision = revisionForUpdate(revisionId);
+        // shortcut: "người soạn" là người tạo revision, không tính người sửa bản nháp sau đó;
+        // cần lưu người sửa cuối nếu nhiều người cùng sửa một bản.
+        if (reviewerId.equals(revision.getCreatedBy()) && !identity.isSystemAdmin(reviewerId)) {
+            throw new BusinessException(
+                    ErrorCode.ACCESS_DENIED, "Bạn không thể tự duyệt nội dung do chính mình soạn.");
+        }
         approveRevision(revision, reviewerId, reviewNote);
         revision = revisionRepository.saveAndFlush(revision);
         return response(revision);
