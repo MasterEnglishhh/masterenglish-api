@@ -79,6 +79,15 @@ public class AdminImportController {
         return ResponseEntity.status(HttpStatus.CREATED).body(result.job());
     }
 
+    @GetMapping
+    public ResponseEntity<PageResponse<ContentEvents.ImportJobView>> findImportJobs(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @CurrentUser AuthenticatedUser currentUser) {
+        return ResponseEntity.ok(
+                contentEvents.findImportJobs(currentUser.getId(), PageRequestUtils.of(page, size)));
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<ContentEvents.ImportJobView> getImportJob(
             @PathVariable UUID id, @CurrentUser AuthenticatedUser currentUser) {

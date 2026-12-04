@@ -21,6 +21,8 @@ public interface ImportJobService {
             String originalFilename,
             byte[] fileBytes);
 
+    PageResponse<ContentEvents.ImportJobView> findJobs(UUID actorId, Pageable pageable);
+
     ContentEvents.ImportJobView getJob(UUID actorId, UUID jobId);
 
     PageResponse<ContentEvents.ImportJobRowView> getJobRows(

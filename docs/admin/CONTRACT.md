@@ -27,7 +27,7 @@
 - **Mô tả:** Lấy danh sách thẻ KPI hiển thị đầu trang Dashboard. Không còn claim tăng trưởng hoặc sức khỏe hệ thống giả:
   - `total-users` và `content-bank`: `changePercent` và `trendText` trả về `null` do chưa có nguồn đo tăng trưởng thực tế.
   - `storage-r2`: giữ số liệu đo đạc thực tế từ Cloudflare R2 (`storage.percentUsed()`).
-  - `security-health`: trả về `value: "Chưa có dữ liệu"`, `subValue: null`, `changePercent: null`, `trendText: null`; không suy đoán chỉ số giả như `99.98%` hay `0 cảnh báo`.
+  - Không có thẻ trạng thái hệ thống: chưa có nguồn đo thật nên không trả thẻ giữ chỗ.
 - **Request:** Không tham số.
 - **Response:** `200 OK`
 ```json
@@ -61,16 +61,6 @@
     "trendText": "42.8% tổng bộ nhớ",
     "trendDirection": "neutral",
     "iconName": "database"
-  },
-  {
-    "id": "security-health",
-    "title": "Trạng thái hệ thống",
-    "value": "Chưa có dữ liệu",
-    "subValue": null,
-    "changePercent": null,
-    "trendText": null,
-    "trendDirection": "neutral",
-    "iconName": "shield-check"
   }
 ]
 ```
@@ -989,3 +979,20 @@ Các mã lỗi thường gặp:
 - `RESOURCE_NOT_FOUND` (`404`): Không tìm thấy User, Revision, Content Item hoặc Feature Flag.
 - `CONFLICT` (`409`): Sai trạng thái vòng đời (ví dụ: cố publish khi chưa approve, hoặc submit khi không phải DRAFT), hoặc thao tác cập nhật cờ tính năng chưa được hỗ trợ.
 - `VALIDATION_ERROR` (`400`): Dữ liệu đầu vào sai quy chuẩn.
+
+## Bổ sung cho màn quản trị
+
+Các thay đổi dưới đây chỉ thêm, client cũ vẫn chạy. Web mới cần API này được triển khai trước.
+
+#### `GET /api/v1/admin/media/assets?page=0&size=20`
+- Quyền `CONTENT_ADMIN`. Trả `PageResponse<MediaAssetView>` gồm tệp do chính người gọi tải lên, mới nhất trước. `size` từ 1 đến 100.
+
+#### `GET /api/v1/admin/import/jobs?page=0&size=20`
+- Quyền `CONTENT_ADMIN`. Trả `PageResponse<ImportJobView>` gồm lượt import do chính người gọi tạo, mới nhất trước. `size` từ 1 đến 100.
+
+#### Người dùng
+- `lastLoginAt` là thời điểm tạo phiên mới nhất còn lưu; `null` khi chưa đăng nhập hoặc phiên cũ đã bị dọn.
+- `GET /api/v1/admin/users/{id}` trả `lockReason` lấy từ bản ghi `USER_LOCKED` mới nhất khi tài khoản đang khóa. Danh sách không dùng trường này.
+
+#### Nhật ký kiểm toán
+- `ipAddress` là địa chỉ của request tạo bản ghi (theo `server.forward-headers-strategy`); `null` với bản ghi cũ và tác vụ nền. Sự kiện đăng nhập không được ghi.

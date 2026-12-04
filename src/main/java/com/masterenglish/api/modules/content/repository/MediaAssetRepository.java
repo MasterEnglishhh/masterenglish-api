@@ -21,6 +21,9 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
 
     long countByStatus(String status);
 
+    org.springframework.data.domain.Page<MediaAsset> findByUploadedByOrderByCreatedAtDescIdDesc(
+            UUID uploadedBy, org.springframework.data.domain.Pageable pageable);
+
     @Query(
             value =
                     """

@@ -8,6 +8,9 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface AuditLogRepository extends JpaRepository<AuditLog, UUID> {
 
+    java.util.Optional<AuditLog> findFirstByActionAndEntityTypeAndEntityIdOrderByCreatedAtDesc(
+            String action, String entityType, UUID entityId);
+
     @org.springframework.data.jpa.repository.Query(
             value =
                     """

@@ -216,6 +216,24 @@ class ContentAdminEventHandler {
     }
 
     @EventListener
+    void on(ContentEvents.AdminFindMediaAssets event) {
+        event.reply().complete(admin.findMediaAssets(event.actorId(), event.pageable()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminFindImportJobs event) {
+        event.reply().complete(importJobs.findJobs(event.actorId(), event.pageable()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminFindLatestAuditReason event) {
+        event.reply()
+                .complete(
+                        admin.findLatestAuditReason(
+                                event.action(), event.entityType(), event.entityId()));
+    }
+
+    @EventListener
     void on(ContentEvents.AdminGetMediaAsset event) {
         event.reply().complete(admin.getMediaAsset(event.actorId(), event.assetId()));
     }

@@ -348,6 +348,14 @@ public class ImportJobServiceImpl implements ImportJobService {
     }
 
     @Override
+    public PageResponse<ContentEvents.ImportJobView> findJobs(UUID actorId, Pageable pageable) {
+        identity.verifyContentAdmin(actorId);
+        return PageResponse.from(
+                jobRepository.findByCreatedByOrderByCreatedAtDescIdDesc(actorId, pageable),
+                this::toView);
+    }
+
+    @Override
     public ContentEvents.ImportJobView getJob(UUID actorId, UUID jobId) {
         identity.verifyContentAdmin(actorId);
         ImportJob job =

@@ -18,6 +18,9 @@ public interface ImportJobRepository extends JpaRepository<ImportJob, UUID> {
 
     Optional<ImportJob> findByCreatedByAndRequestId(UUID createdBy, UUID requestId);
 
+    org.springframework.data.domain.Page<ImportJob> findByCreatedByOrderByCreatedAtDescIdDesc(
+            UUID createdBy, Pageable pageable);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT j FROM ImportJob j WHERE j.id = :id")
     Optional<ImportJob> findByIdForUpdate(@Param("id") UUID id);

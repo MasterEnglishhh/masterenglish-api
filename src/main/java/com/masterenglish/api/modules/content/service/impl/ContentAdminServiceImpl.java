@@ -995,6 +995,16 @@ public class ContentAdminServiceImpl implements ContentAdminService {
 
     @Override
     @Transactional(readOnly = true)
+    public String findLatestAuditReason(String action, String entityType, UUID entityId) {
+        return auditLogRepository
+                .findFirstByActionAndEntityTypeAndEntityIdOrderByCreatedAtDesc(
+                        action, entityType, entityId)
+                .map(AuditLog::getReason)
+                .orElse(null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public long getStorageReadyBytes() {
         return mediaAssetRepository.sumReadyBytes();
     }
@@ -1222,6 +1232,16 @@ public class ContentAdminServiceImpl implements ContentAdminService {
                 grant.getStagedAt(),
                 grant.getFinishedAt(),
                 grant.getFailureCode());
+    }
+
+    @Override
+    @Transactional
+    public PageResponse<ContentEvents.MediaAssetView> findMediaAssets(
+            UUID actorId, Pageable pageable) {
+        identityEvents.verifyContentAdmin(actorId);
+        return PageResponse.from(
+                mediaAssetRepository.findByUploadedByOrderByCreatedAtDescIdDesc(actorId, pageable),
+                this::toMediaAssetView);
     }
 
     @Override

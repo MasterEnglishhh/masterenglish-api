@@ -196,6 +196,19 @@ public class ContentEvents {
                 reply -> new AdminGetMediaUploadStatus(actorId, uploadRequestId, reply));
     }
 
+    public PageResponse<MediaAssetView> findMediaAssets(UUID actorId, Pageable pageable) {
+        return events.request(reply -> new AdminFindMediaAssets(actorId, pageable, reply));
+    }
+
+    public PageResponse<ImportJobView> findImportJobs(UUID actorId, Pageable pageable) {
+        return events.request(reply -> new AdminFindImportJobs(actorId, pageable, reply));
+    }
+
+    public String findLatestAuditReason(String action, String entityType, UUID entityId) {
+        return events.request(
+                reply -> new AdminFindLatestAuditReason(action, entityType, entityId, reply));
+    }
+
     public MediaAssetView getMediaAsset(UUID actorId, UUID assetId) {
         return events.request(reply -> new AdminGetMediaAsset(actorId, assetId, reply));
     }
@@ -807,6 +820,15 @@ public class ContentEvents {
 
     public record AdminGetMediaUploadStatus(
             UUID actorId, UUID uploadRequestId, EventReply<UploadStatusView> reply) {}
+
+    public record AdminFindMediaAssets(
+            UUID actorId, Pageable pageable, EventReply<PageResponse<MediaAssetView>> reply) {}
+
+    public record AdminFindImportJobs(
+            UUID actorId, Pageable pageable, EventReply<PageResponse<ImportJobView>> reply) {}
+
+    public record AdminFindLatestAuditReason(
+            String action, String entityType, UUID entityId, EventReply<String> reply) {}
 
     public record AdminGetMediaAsset(
             UUID actorId, UUID assetId, EventReply<MediaAssetView> reply) {}

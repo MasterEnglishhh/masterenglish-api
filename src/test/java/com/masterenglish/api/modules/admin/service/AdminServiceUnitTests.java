@@ -299,7 +299,7 @@ class AdminServiceUnitTests {
                                         "WARNING")));
 
         List<AdminKpiDto> kpis = overviewService.getKpis();
-        assertThat(kpis).hasSize(4);
+        assertThat(kpis).hasSize(3);
         assertThat(kpis.get(0).title()).isEqualTo("Người dùng đăng ký");
         assertThat(kpis.get(0).value()).isEqualTo("1,200");
         assertThat(kpis.get(0).subValue()).isEqualTo("950 hoạt động");
@@ -312,11 +312,6 @@ class AdminServiceUnitTests {
         assertThat(kpis.get(1).trendText()).isNull();
         assertThat(kpis.get(2).title()).isEqualTo("Dung lượng Cloudflare R2");
         assertThat(kpis.get(2).changePercent()).isEqualTo(0.04);
-        assertThat(kpis.get(3).title()).isEqualTo("Trạng thái hệ thống");
-        assertThat(kpis.get(3).value()).isEqualTo("Chưa có dữ liệu");
-        assertThat(kpis.get(3).subValue()).isNull();
-        assertThat(kpis.get(3).changePercent()).isNull();
-        assertThat(kpis.get(3).trendText()).isNull();
 
         List<RecentActivityDto> activities = overviewService.getRecentActivities(10);
         assertThat(activities).hasSize(1);

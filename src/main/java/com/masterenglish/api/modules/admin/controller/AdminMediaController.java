@@ -1,8 +1,10 @@
 package com.masterenglish.api.modules.admin.controller;
 
+import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
+import com.masterenglish.api.common.pagination.PageRequestUtils;
 import com.masterenglish.api.common.security.AuthenticatedUser;
 import com.masterenglish.api.common.security.CurrentUser;
 import com.masterenglish.api.modules.admin.dto.request.ReserveMediaUploadHttpRequest;
@@ -104,6 +106,16 @@ public class AdminMediaController {
         ContentEvents.UploadStatusView status =
                 contentEvents.getMediaUploadStatus(currentUser.getId(), id);
         return ResponseEntity.ok(status);
+    }
+
+    @GetMapping("/assets")
+    public ResponseEntity<PageResponse<ContentEvents.MediaAssetView>> findAssets(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @CurrentUser AuthenticatedUser currentUser) {
+        return ResponseEntity.ok(
+                contentEvents.findMediaAssets(
+                        currentUser.getId(), PageRequestUtils.of(page, size)));
     }
 
     @GetMapping("/assets/{id}")
