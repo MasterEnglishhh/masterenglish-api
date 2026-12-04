@@ -434,6 +434,42 @@ class AdminApiIntegrationTests {
                 word.path("id").asText(), members.get(0).path("word_id").asText());
         org.junit.jupiter.api.Assertions.assertEquals(
                 revisionId, members.get(0).path("pinned_word_revision_id").asText());
+
+        // Phản hồi tạo bộ thẻ dùng đúng loại mà danh sách và DB dùng.
+        org.junit.jupiter.api.Assertions.assertEquals("DECK", deck.path("type").asText());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "Admin Content", deck.path("author").asText());
+
+        // Danh sách hiện tên người tạo và người duyệt, không phải "Admin" cứng hay UUID.
+        mockMvc.perform(get("/api/v1/admin/content/items").param("size", "100").with(admin))
+                .andExpect(status().isOk())
+                .andExpect(
+                        jsonPath("$.items[?(@.title=='pinnedword')].author").value("Admin Content"))
+                .andExpect(
+                        jsonPath("$.items[?(@.title=='pinnedword')].reviewer")
+                                .value("Admin Content"));
+    }
+
+    @Test
+    @DisplayName("Admin System - nhật ký và hoạt động gần đây hiện email, tên người thực hiện")
+    void auditAndActivities_showActorEmailAndName() throws Exception {
+        var admin =
+                SecurityMockMvcRequestPostProcessors.user(UserPrincipal.create(systemAdminUser));
+        content.recordAuditLog(
+                systemAdminUser.getId(),
+                "UPDATE_ROLES",
+                "USER",
+                systemAdminUser.getId(),
+                "{}",
+                "Đổi vai trò");
+
+        mockMvc.perform(get("/api/v1/admin/system/audit-logs").with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].actorEmail").value("sysadmin@test.com"));
+        mockMvc.perform(get("/api/v1/admin/overview/activities").with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].actorEmail").value("sysadmin@test.com"))
+                .andExpect(jsonPath("$[0].actorName").value("Admin System"));
     }
 
     @Test
@@ -558,7 +594,10 @@ class AdminApiIntegrationTests {
                                         SecurityMockMvcRequestPostProcessors.user(
                                                 UserPrincipal.create(systemAdminUser))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isArray());
+                .andExpect(jsonPath("$[?(@.key=='ai_tutor_chat')].controllable").value(true))
+                .andExpect(jsonPath("$[?(@.key=='r2_direct_upload')].controllable").value(false))
+                .andExpect(
+                        jsonPath("$[?(@.key=='srs_spaced_repetition')].controllable").value(false));
 
         // AI flag is writable by the system administrator
         UpdateFeatureFlagRequest flagReq = new UpdateFeatureFlagRequest(false);

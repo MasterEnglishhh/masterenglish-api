@@ -96,7 +96,7 @@ public class AdminOverviewServiceImpl implements AdminOverviewService {
                     new RecentActivityDto(
                             log.id().toString(),
                             log.actorEmail(),
-                            "Admin",
+                            log.actorName(),
                             log.action(),
                             target,
                             module,

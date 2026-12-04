@@ -85,7 +85,7 @@
   {
     "id": "7b0d876a-5c20-41bf-9e12-bdf94291f0c2",
     "actorEmail": "admin@masterenglish.edu.vn",
-    "actorName": "Admin",
+    "actorName": "Quản Trị Viên",
     "action": "USER_ROLES_UPDATED",
     "target": "USER",
     "module": "IDENTITY",
@@ -205,7 +205,7 @@
       "status": "PUBLISHED",
       "versionNo": 1,
       "summary": "Khả năng phục hồi, kiên cường",
-      "author": "Admin",
+      "author": "Nguyễn An",
       "reviewer": null,
       "updatedAt": "2026-11-05T10:00:00Z",
       "level": "B2",
@@ -330,7 +330,9 @@
   "changeSummary": "Khởi tạo bộ thẻ mới"
 }
 ```
-- **Response:** `201 Created` (`AdminContentItemDto`).
+- **Response:** `201 Created` (`AdminContentItemDto`, `type` = `DECK`).
+
+`author` là tên hiển thị của người tạo, `reviewer` là tên hiển thị của người duyệt (`null` khi chưa duyệt).
 
 #### `POST /api/v1/admin/content/grammar/topics`
 - **Mô tả:** Tạo bản thảo chủ điểm ngữ pháp mới (`GRAMMAR_TOPIC`) kèm revision DRAFT (versionNo = 1). Hỗ trợ lưu partial draft (không bắt buộc đủ toàn bộ các trường publish khi tạo draft).
@@ -708,7 +710,7 @@ Hoặc khi có lỗi:
 *Yêu cầu quyền:* `SYSTEM_ADMIN`
 
 #### `GET /api/v1/admin/system/feature-flags`
-- **Mô tả:** Lấy danh sách toàn bộ cờ tính năng hệ thống (chỉ xem; trạng thái lưu hiện chưa phản ánh hoạt động thực tế hoặc điều khiển runtime).
+- **Mô tả:** Lấy danh sách toàn bộ cờ tính năng hệ thống. `controllable = true` là cờ có tác dụng thật lúc chạy và đổi được bằng `PUT` (hiện chỉ `ai_tutor_chat`); các cờ còn lại chỉ để xem.
 - **Response:** `200 OK`
 ```json
 [
@@ -718,7 +720,8 @@ Hoặc khi có lỗi:
     "description": "Kích hoạt mô hình giải thích câu hỏi chuyên sâu và đối thoại ngữ cảnh khi làm bài.",
     "enabled": true,
     "category": "AI",
-    "updatedAt": "2026-11-10T10:00:00Z"
+    "updatedAt": "2026-11-10T10:00:00Z",
+    "controllable": true
   },
   {
     "key": "r2_direct_upload",
@@ -726,7 +729,8 @@ Hoặc khi có lỗi:
     "description": "Cho phép client upload media trực tiếp lên Cloudflare R2 qua presigned URL.",
     "enabled": true,
     "category": "STORAGE",
-    "updatedAt": "2026-11-10T10:00:00Z"
+    "updatedAt": "2026-11-10T10:00:00Z",
+    "controllable": false
   },
   {
     "key": "otp_registration_strict",
@@ -734,7 +738,8 @@ Hoặc khi có lỗi:
     "description": "Bắt buộc xác thực mã OTP 6 số qua email trước khi kích hoạt tài khoản.",
     "enabled": true,
     "category": "AUTH",
-    "updatedAt": "2026-11-10T10:00:00Z"
+    "updatedAt": "2026-11-10T10:00:00Z",
+    "controllable": false
   },
   {
     "key": "srs_spaced_repetition",
@@ -742,7 +747,8 @@ Hoặc khi có lỗi:
     "description": "Kích hoạt thuật toán lặp lại ngắt quãng SM-2 tùy biến trong ôn tập từ vựng.",
     "enabled": true,
     "category": "LEARNING",
-    "updatedAt": "2026-11-10T10:00:00Z"
+    "updatedAt": "2026-11-10T10:00:00Z",
+    "controllable": false
   }
 ]
 ```

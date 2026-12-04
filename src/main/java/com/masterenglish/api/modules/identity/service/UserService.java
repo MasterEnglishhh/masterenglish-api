@@ -35,6 +35,10 @@ public interface UserService {
      */
     Map<UUID, String> findActiveLearnerEmails(Set<UUID> userIds);
 
+    /** Email and display name of the given users, whatever their status. */
+    Map<UUID, com.masterenglish.api.common.events.IdentityEvents.UserLabel> findUserLabels(
+            Set<UUID> userIds);
+
     /** Active users among the given IDs that have a daily learning goal configured. */
     Map<UUID, DailyGoalTarget> findDailyGoalTargets(Set<UUID> userIds);
 }
