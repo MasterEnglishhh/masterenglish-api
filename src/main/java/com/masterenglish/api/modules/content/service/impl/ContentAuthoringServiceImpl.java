@@ -1587,7 +1587,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
             JsonNode data = snapshots.data(revision.getSnapshot());
             contentEvents.validateSnapshot(item.getId(), item.getContentType(), data);
         } catch (BusinessException ex) {
-            errors.add(new FieldViolation("data", ex.getMessage()));
+            errors.add(new FieldViolation(inferViolationField(ex.getMessage()), ex.getMessage()));
         }
 
         List<ContentSourceLink> links = sourceLinkRepository.findByIdRevisionId(revision.getId());
@@ -1671,6 +1671,26 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
 
     private boolean hasRevisionMediaRefs(UUID revisionId) {
         return revisionRepository.hasRevisionMediaRefs(revisionId);
+    }
+
+    private static String inferViolationField(String message) {
+        if (message == null || message.isBlank()) {
+            return "data";
+        }
+        String lower = message.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("topic_ids")) {
+            return "topic_ids";
+        }
+        if (lower.contains("explanation")) {
+            return "explanation";
+        }
+        if (lower.contains("materials")
+                || lower.contains("audio")
+                || lower.contains("transcript")
+                || lower.contains("blank_key")) {
+            return "materials";
+        }
+        return "data";
     }
 
     @Override

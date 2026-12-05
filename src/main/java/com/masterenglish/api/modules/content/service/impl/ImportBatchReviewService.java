@@ -113,6 +113,7 @@ class ImportBatchReviewService {
         Set<UUID> itemIds = new LinkedHashSet<>();
         Set<UUID> revIds = new LinkedHashSet<>();
         Set<UUID> mediaIds = new LinkedHashSet<>();
+        Set<UUID> topicIds = new LinkedHashSet<>();
         Map<Integer, JsonNode> validPayloads = new LinkedHashMap<>();
 
         for (ImportJobRow row : pageRows) {
@@ -123,13 +124,16 @@ class ImportBatchReviewService {
                 for (ContentRevision rev : rowRevs) {
                     itemIds.add(rev.getContentItemId());
                     revIds.add(rev.getId());
-                    collectMediaIds(snapshots.data(rev.getSnapshot()), mediaIds);
+                    JsonNode snapshotData = snapshots.data(rev.getSnapshot());
+                    collectMediaIds(snapshotData, mediaIds);
+                    collectTopicIds(snapshotData, topicIds);
                 }
             } else if (owner && "VALID".equals(row.getStatus())) {
                 JsonNode payload = parseJsonSafely(row.getPayload());
                 if (payload != null) {
                     validPayloads.put(row.getRowNumber(), payload);
                     collectMediaIds(payload, mediaIds);
+                    collectTopicIds(payload, topicIds);
                 }
             }
         }
@@ -139,6 +143,18 @@ class ImportBatchReviewService {
                         ? Map.of()
                         : items.findAllById(itemIds).stream()
                                 .collect(Collectors.toMap(ContentItem::getId, Function.identity()));
+
+        Set<UUID> publishedGrammarTopicIds =
+                topicIds.isEmpty()
+                        ? Set.of()
+                        : items.findAllById(topicIds).stream()
+                                .filter(
+                                        item ->
+                                                "GRAMMAR_TOPIC".equals(item.getContentType())
+                                                        && item.getPublishedRevisionId() != null
+                                                        && !item.isArchived())
+                                .map(ContentItem::getId)
+                                .collect(Collectors.toSet());
 
         Map<UUID, Set<UUID>> sourcesByRev = new HashMap<>();
         if (!revIds.isEmpty()) {
@@ -188,7 +204,12 @@ class ImportBatchReviewService {
                                 sourcesByRev.getOrDefault(rev.getId(), Set.of()).stream()
                                         .anyMatch(availableSources::contains);
                         collectPayloadPublishIssues(
-                                data, contentType, hasActiveSource, mediaStatuses, issueSet);
+                                data,
+                                contentType,
+                                hasActiveSource,
+                                mediaStatuses,
+                                publishedGrammarTopicIds,
+                                issueSet);
                     }
                 }
                 reviewItemsOut.put(row.getRowNumber(), itemsList);
@@ -202,7 +223,12 @@ class ImportBatchReviewService {
                     boolean hasActiveSource = hasActivePayloadSource(payload, availableSources);
                     String inferred = inferContentType(job, payload);
                     collectPayloadPublishIssues(
-                            payload, inferred, hasActiveSource, mediaStatuses, issueSet);
+                            payload,
+                            inferred,
+                            hasActiveSource,
+                            mediaStatuses,
+                            publishedGrammarTopicIds,
+                            issueSet);
                     if (!issueSet.isEmpty()) {
                         issuesOut.put(row.getRowNumber(), List.copyOf(issueSet.values()));
                     }
@@ -285,11 +311,46 @@ class ImportBatchReviewService {
         }
     }
 
+    private static boolean isPart7ReadingImage(JsonNode mat) {
+        String role = mat.path("body").path("document_role").asText("");
+        if ("READING_DOCUMENT".equals(role)) {
+            return true;
+        }
+        if ("ILLUSTRATION".equals(role)) {
+            return false;
+        }
+        return mat.path("material_key").asText("").startsWith("doc");
+    }
+
+    private static boolean hasRichTextInsertAnchor(JsonNode mat) {
+        for (JsonNode block : mat.path("body").path("blocks")) {
+            for (JsonNode inline : block.path("inlines")) {
+                if ("insert".equals(inline.path("type").asText(""))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void collectTopicIds(JsonNode data, Set<UUID> out) {
+        if (data == null || !data.isObject() || !data.path("topic_ids").isArray()) {
+            return;
+        }
+        for (JsonNode topicNode : data.path("topic_ids")) {
+            try {
+                out.add(UUID.fromString(topicNode.asText().strip()));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
     private static void collectPayloadPublishIssues(
             JsonNode data,
             String contentType,
             boolean hasActiveSource,
             Map<UUID, String> mediaStatuses,
+            Set<UUID> publishedGrammarTopicIds,
             Map<String, ImportRowIssue> out) {
         if (!hasActiveSource) {
             putIssue(
@@ -309,7 +370,9 @@ class ImportBatchReviewService {
             int part = data.path("part_number").asInt(0);
             boolean hasAudio = false;
             boolean hasTranscript = false;
-            boolean hasDocument = false;
+            boolean hasTextDoc = false;
+            boolean hasPart7ReadingDoc = false;
+            boolean hasInsertAnchor = false;
             for (JsonNode mat : data.path("materials")) {
                 String matType = mat.path("material_type").asText("");
                 if ("AUDIO".equals(matType)) {
@@ -317,7 +380,15 @@ class ImportBatchReviewService {
                 } else if ("TRANSCRIPT".equals(matType)) {
                     hasTranscript = true;
                 } else if ("RICH_TEXT".equals(matType) || "TEXT".equals(matType)) {
-                    hasDocument = true;
+                    hasTextDoc = true;
+                    hasPart7ReadingDoc = true;
+                    if (hasRichTextInsertAnchor(mat)) {
+                        hasInsertAnchor = true;
+                    }
+                } else if ("TABLE".equals(matType) || "CHAT".equals(matType)) {
+                    hasPart7ReadingDoc = true;
+                } else if ("IMAGE".equals(matType) && isPart7ReadingImage(mat)) {
+                    hasPart7ReadingDoc = true;
                 }
             }
             if ("TOEIC".equals(category)) {
@@ -335,15 +406,30 @@ class ImportBatchReviewService {
                             "TOEIC Part " + part + " thiếu TRANSCRIPT để xuất bản.",
                             "Bổ sung transcript hội thoại cho nhóm câu hỏi nghe.");
                 }
-                if ((part == 6 || part == 7) && !hasDocument) {
+                if (part == 6 && !hasTextDoc) {
                     putIssue(
                             out,
                             "materials",
-                            "TOEIC Part " + part + " thiếu đoạn văn đọc hiểu.",
-                            "Thêm ít nhất 1 đoạn văn (RICH_TEXT/TEXT) vào materials/documents.");
+                            "TOEIC Part 6 thiếu đoạn văn đọc hiểu.",
+                            "Thêm ít nhất 1 đoạn văn (RICH_TEXT/TEXT) chứa 4 chỗ trống b1..b4.");
+                }
+                if (part == 7 && !hasPart7ReadingDoc) {
+                    putIssue(
+                            out,
+                            "materials",
+                            "TOEIC Part 7 thiếu văn bản hoặc ảnh tài liệu đọc hiểu.",
+                            "Thêm ít nhất 1 văn bản (RICH_TEXT/TABLE/CHAT) hoặc ảnh tài liệu đọc (document_role=READING_DOCUMENT).");
                 }
             }
             for (JsonNode child : data.path("children")) {
+                if ("INSERTION_POSITION".equals(child.path("question_kind").asText(""))
+                        && !hasInsertAnchor) {
+                    putIssue(
+                            out,
+                            "materials",
+                            "Câu chèn vị trí (INSERTION_POSITION) bắt buộc phải có văn bản chứa vị trí [1]..[4].",
+                            "Chuyển tài liệu đọc từ ảnh thuần sang văn bản có [1]..[4] hoặc bỏ loại câu INSERTION_POSITION.");
+                }
                 if ((child.has("options") || child.has("prompt"))
                         && child.path("explanation").asText("").isBlank()) {
                     putIssue(
@@ -364,13 +450,38 @@ class ImportBatchReviewService {
                     "Thiếu giải thích đáp án (explanation) để xuất bản.",
                     "Mở 'Xem / Sửa bản nháp' hoặc điền explanation trong file import.");
         }
-        if ("GRAMMAR".equals(data.path("category").asText(""))
-                && (!data.path("topic_ids").isArray() || data.path("topic_ids").isEmpty())) {
-            putIssue(
-                    out,
-                    "topic_ids",
-                    "Câu hỏi Ngữ pháp cần ít nhất 1 chủ điểm đã xuất bản (topic_ids).",
-                    "Mở 'Xem / Sửa bản nháp' để chọn chủ điểm ngữ pháp trước khi xuất bản.");
+        if ("GRAMMAR".equals(data.path("category").asText(""))) {
+            JsonNode topicsNode = data.path("topic_ids");
+            if (!topicsNode.isArray() || topicsNode.isEmpty()) {
+                putIssue(
+                        out,
+                        "topic_ids",
+                        "Câu hỏi Ngữ pháp cần ít nhất 1 chủ điểm đã xuất bản (topic_ids).",
+                        "Chọn Chủ điểm mặc định khi import hoặc mở 'Xem / Sửa bản nháp' để gắn chủ"
+                                + " điểm trước khi xuất bản.");
+            } else {
+                for (JsonNode topicNode : topicsNode) {
+                    String raw = topicNode.asText("").strip();
+                    try {
+                        UUID topicId = UUID.fromString(raw);
+                        if (!publishedGrammarTopicIds.contains(topicId)) {
+                            putIssue(
+                                    out,
+                                    "topic_ids",
+                                    "Chủ điểm ngữ pháp chưa xuất bản hoặc không tồn tại: "
+                                            + topicId,
+                                    "Xuất bản chủ điểm này trước hoặc chọn lại chủ điểm đã xuất"
+                                            + " bản ở bản nháp.");
+                        }
+                    } catch (IllegalArgumentException ex) {
+                        putIssue(
+                                out,
+                                "topic_ids",
+                                "topic_ids chứa UUID không hợp lệ: " + raw,
+                                "Sửa lại UUID chủ điểm hợp lệ ở bản nháp hoặc file import.");
+                    }
+                }
+            }
         }
     }
 
@@ -494,6 +605,28 @@ class ImportBatchReviewService {
                                                                                         .getSnapshot())
                                                                         .has("group_type")))
                                         .toList();
+                        Set<UUID> batchItemIds =
+                                members.values().stream()
+                                        .map(m -> m.revision().getContentItemId())
+                                        .collect(Collectors.toSet());
+                        List<BundleIssue> validationIssues = new ArrayList<>();
+                        for (Member member : pending) {
+                            JsonNode data = snapshots.data(member.revision().getSnapshot());
+                            if (referencesBatchGroup(data, batchItemIds)) {
+                                continue;
+                            }
+                            var validation = authoring.validateRevision(member.revision().getId());
+                            if (!validation.valid()) {
+                                String summary =
+                                        validation.errors().stream()
+                                                .map(err -> err.message())
+                                                .collect(Collectors.joining("; "));
+                                validationIssues.add(member.issue(summary));
+                            }
+                        }
+                        if (!validationIssues.isEmpty()) {
+                            return new BundleResult(false, 0, validationIssues);
+                        }
                     }
                     for (Member member : pending) {
                         try {
@@ -507,6 +640,18 @@ class ImportBatchReviewService {
                     }
                     return new BundleResult(true, pending.size(), List.of());
                 });
+    }
+
+    private static boolean referencesBatchGroup(JsonNode data, Set<UUID> batchItemIds) {
+        String rawGroupId = data.path("group").path("group_id").asText("").strip();
+        if (rawGroupId.isEmpty()) {
+            return false;
+        }
+        try {
+            return batchItemIds.contains(UUID.fromString(rawGroupId));
+        } catch (IllegalArgumentException ignored) {
+            return false;
+        }
     }
 
     private Map<UUID, Member> membersFor(ImportJob job) {

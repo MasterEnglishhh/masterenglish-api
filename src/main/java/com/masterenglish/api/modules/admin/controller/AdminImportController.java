@@ -42,6 +42,7 @@ public class AdminImportController {
             @RequestParam("requestId") UUID requestId,
             @RequestParam(value = "namespace", defaultValue = "default") String namespace,
             @RequestParam(value = "sourceId", required = false) UUID sourceId,
+            @RequestParam(value = "defaultTopicId", required = false) UUID defaultTopicId,
             @CurrentUser AuthenticatedUser currentUser) {
 
         if (!"VOCABULARY".equalsIgnoreCase(module) && !"QUESTION_BANK".equalsIgnoreCase(module)) {
@@ -73,7 +74,8 @@ public class AdminImportController {
                         namespace,
                         file.getOriginalFilename(),
                         bytes,
-                        sourceId);
+                        sourceId,
+                        defaultTopicId);
 
         if (result.isReplay()) {
             return ResponseEntity.ok(result.job());

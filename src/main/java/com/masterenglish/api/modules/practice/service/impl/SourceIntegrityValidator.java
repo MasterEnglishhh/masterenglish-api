@@ -155,7 +155,8 @@ final class SourceIntegrityValidator {
                     }
                 }
                 case 7 -> {
-                    if (audioCount != 0) {
+                    if (audioCount != 0
+                            || group.materials().stream().noneMatch(this::isPart7ReadingDocument)) {
                         violations.add("V-14");
                     }
                 }
@@ -379,7 +380,10 @@ final class SourceIntegrityValidator {
                 }
             }
             case 7 -> {
-                if (audioCount != 0 || questions.size() < 2 || questions.size() > 5) {
+                if (audioCount != 0
+                        || questions.size() < 2
+                        || questions.size() > 5
+                        || group.materials().stream().noneMatch(this::isPart7ReadingDocument)) {
                     violations.add("V-14");
                 }
             }
@@ -573,6 +577,28 @@ final class SourceIntegrityValidator {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private boolean isPart7ReadingDocument(RawMaterial m) {
+        if ("RICH_TEXT".equals(m.materialType())
+                || "TABLE".equals(m.materialType())
+                || "CHAT".equals(m.materialType())) {
+            return true;
+        }
+        if (!"IMAGE".equals(m.materialType())) {
+            return false;
+        }
+        JsonNode body = parseJson(m.bodyJson());
+        String role = body != null ? body.path("document_role").asText("") : "";
+        if ("READING_DOCUMENT".equals(role)) {
+            return true;
+        }
+        if ("ILLUSTRATION".equals(role)) {
+            return false;
+        }
+        // Tương thích ngược: tài liệu ảnh đặt khóa doc* nhưng chưa khai document_role vẫn tính là
+        // tài liệu đọc.
+        return m.materialKey() != null && m.materialKey().startsWith("doc");
     }
 
     private JsonNode parseJson(String json) {
