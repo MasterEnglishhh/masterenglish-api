@@ -27,6 +27,9 @@ public interface ContentRevisionRepository
 
     Optional<ContentRevision> findByContentItemIdAndVersionNo(UUID contentItemId, int versionNo);
 
+    List<ContentRevision> findByContentItemIdInAndVersionNo(
+            Collection<UUID> itemIds, int versionNo);
+
     @Query(
             "SELECT coalesce(max(r.versionNo), 0) FROM ContentRevision r WHERE r.contentItemId = :contentItemId")
     int findMaxVersionNoByContentItemId(@Param("contentItemId") UUID contentItemId);

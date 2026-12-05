@@ -1011,7 +1011,9 @@ Các thay đổi dưới đây chỉ thêm, client cũ vẫn chạy. Web mới c
 - `GET /assets/{id}` cũng đọc được học liệu `READY` của người khác. Lưu trữ vẫn chỉ chủ tệp.
 
 #### `GET /api/v1/admin/import/jobs?page=0&size=20`
-- Quyền `CONTENT_ADMIN`. Trả `PageResponse<ImportJobView>` gồm lượt import do chính người gọi tạo, mới nhất trước. `size` từ 1 đến 100.
+- Quyền `CONTENT_ADMIN`. Trả `PageResponse<ImportJobView>` gồm lượt import của người gọi và các đợt đã xác nhận thành công toàn bộ hoặc một phần của admin khác, mới nhất trước. `size` từ 1 đến 100.
+- `GET /{id}/rows` trả `preview` của dòng hợp lệ trước xác nhận cho chủ đợt, và `reviewItems` gồm nội dung đã tạo cùng trạng thái revision. Admin khác chỉ thấy các dòng import thành công.
+- `POST /{id}/review/submit` gửi duyệt các bản nháp của đợt đã xác nhận. Chủ đợt hoặc System Admin thực hiện được. `POST /{id}/review/approve` duyệt các bản đang chờ duyệt trong một transaction, áp dụng cùng quy tắc tự duyệt như duyệt từng mục. Hai thao tác trả `BundleResult` và có thể gọi lại để xử lý các bản còn ở trạng thái đích.
 
 #### Người dùng
 - `lastLoginAt` là thời điểm tạo phiên mới nhất còn lưu; `null` khi chưa đăng nhập hoặc phiên cũ đã bị dọn.

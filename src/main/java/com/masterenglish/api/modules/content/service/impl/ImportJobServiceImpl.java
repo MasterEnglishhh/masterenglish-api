@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -57,6 +58,7 @@ public class ImportJobServiceImpl implements ImportJobService {
     private final ObjectMapper mapper;
     private final MediaStorage mediaStorage;
     private final MediaAssetRepository mediaAssetRepository;
+    private final ImportBatchReviewService importReview;
 
     public ImportJobServiceImpl(
             ImportJobRepository jobRepository,
@@ -68,7 +70,8 @@ public class ImportJobServiceImpl implements ImportJobService {
             IdentityEvents identity,
             ObjectMapper mapper,
             MediaStorage mediaStorage,
-            MediaAssetRepository mediaAssetRepository) {
+            MediaAssetRepository mediaAssetRepository,
+            ImportBatchReviewService importReview) {
         this.jobRepository = jobRepository;
         this.rowRepository = rowRepository;
         this.sourceRepository = sourceRepository;
@@ -79,6 +82,7 @@ public class ImportJobServiceImpl implements ImportJobService {
         this.mapper = mapper;
         this.mediaStorage = mediaStorage;
         this.mediaAssetRepository = mediaAssetRepository;
+        this.importReview = importReview;
     }
 
     @Override
@@ -378,9 +382,7 @@ public class ImportJobServiceImpl implements ImportJobService {
     @Override
     public PageResponse<ContentEvents.ImportJobView> findJobs(UUID actorId, Pageable pageable) {
         identity.verifyContentAdmin(actorId);
-        return PageResponse.from(
-                jobRepository.findByCreatedByOrderByCreatedAtDescIdDesc(actorId, pageable),
-                this::toView);
+        return PageResponse.from(jobRepository.findReviewableJobs(actorId, pageable), this::toView);
     }
 
     @Override
@@ -395,8 +397,7 @@ public class ImportJobServiceImpl implements ImportJobService {
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Import job not found: " + jobId));
 
-        if (!job.getCreatedBy().equals(actorId)) {
-            // Cross-owner 404
+        if (!job.getCreatedBy().equals(actorId) && !ImportBatchReviewService.isReviewable(job)) {
             throw new BusinessException(
                     ErrorCode.RESOURCE_NOT_FOUND, "Import job not found: " + jobId);
         }
@@ -417,16 +418,19 @@ public class ImportJobServiceImpl implements ImportJobService {
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Import job not found: " + jobId));
 
-        if (!job.getCreatedBy().equals(actorId)) {
+        boolean owner = job.getCreatedBy().equals(actorId);
+        if (!owner && !ImportBatchReviewService.isReviewable(job)) {
             throw new BusinessException(
                     ErrorCode.RESOURCE_NOT_FOUND, "Import job not found: " + jobId);
         }
 
+        String filter = owner ? status : "SUCCESS";
         Page<ImportJobRow> page =
-                (status != null && !status.isBlank())
+                (filter != null && !filter.isBlank())
                         ? rowRepository.findByJobIdAndStatusOrderByRowNumberAsc(
-                                jobId, status.toUpperCase(), pageable)
+                                jobId, filter.toUpperCase(java.util.Locale.ROOT), pageable)
                         : rowRepository.findByJobIdOrderByRowNumberAsc(jobId, pageable);
+        var imported = importReview.importedRevisions(page.getContent());
 
         List<ContentEvents.ImportJobRowView> rowViews =
                 page.getContent().stream()
@@ -439,7 +443,17 @@ public class ImportJobServiceImpl implements ImportJobService {
                                                 r.getStatus(),
                                                 r.getResultContentItemId(),
                                                 r.getErrors(),
-                                                r.getProcessedAt()))
+                                                r.getProcessedAt(),
+                                                owner && "VALID".equals(r.getStatus())
+                                                        ? readRowPreview(r)
+                                                        : null,
+                                                r.getResultContentItemId() != null
+                                                        ? importReview.preview(
+                                                                job,
+                                                                r,
+                                                                imported.get(
+                                                                        r.getResultContentItemId()))
+                                                        : List.of()))
                         .toList();
 
         return new PageResponse<>(
@@ -449,6 +463,14 @@ public class ImportJobServiceImpl implements ImportJobService {
                 page.getTotalElements(),
                 page.getTotalPages(),
                 page.hasNext());
+    }
+
+    private Map<String, Object> readRowPreview(ImportJobRow row) {
+        try {
+            return importReview.previewData(mapper.readTree(row.getPayload()));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException("Stored import row is unreadable.", ex);
+        }
     }
 
     @Override

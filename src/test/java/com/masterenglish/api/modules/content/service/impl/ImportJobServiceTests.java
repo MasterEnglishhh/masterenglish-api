@@ -48,7 +48,8 @@ class ImportJobServiceTests {
                         storage,
                         mock(
                                 com.masterenglish.api.modules.content.repository
-                                        .MediaAssetRepository.class));
+                                        .MediaAssetRepository.class),
+                        mock(ImportBatchReviewService.class));
 
         UUID actorId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();

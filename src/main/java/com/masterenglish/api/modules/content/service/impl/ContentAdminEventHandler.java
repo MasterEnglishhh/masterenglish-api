@@ -11,12 +11,22 @@ class ContentAdminEventHandler {
     private final ContentAdminService admin;
     private final ImportJobService importJobs;
     private final ContentBundleService bundles;
+    private final ImportBatchReviewService importReview;
 
     ContentAdminEventHandler(
-            ContentAdminService admin, ImportJobService importJobs, ContentBundleService bundles) {
+            ContentAdminService admin,
+            ImportJobService importJobs,
+            ContentBundleService bundles,
+            ImportBatchReviewService importReview) {
         this.admin = admin;
         this.importJobs = importJobs;
         this.bundles = bundles;
+        this.importReview = importReview;
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminReviewImportJob event) {
+        event.reply().complete(importReview.review(event.jobId(), event.actorId(), event.action()));
     }
 
     @EventListener

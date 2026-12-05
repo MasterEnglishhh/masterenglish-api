@@ -904,7 +904,23 @@ public class ContentEvents {
             String status,
             UUID resultContentItemId,
             String errors,
-            Instant processedAt) {}
+            Instant processedAt,
+            Map<String, Object> preview,
+            List<ImportReviewItem> reviewItems) {}
+
+    public record ImportReviewItem(UUID itemId, String status, Map<String, Object> data) {}
+
+    public enum ImportReviewAction {
+        SUBMIT,
+        APPROVE
+    }
+
+    public BundleResult reviewImportJob(UUID jobId, UUID actorId, ImportReviewAction action) {
+        return events.request(reply -> new AdminReviewImportJob(jobId, actorId, action, reply));
+    }
+
+    public record AdminReviewImportJob(
+            UUID jobId, UUID actorId, ImportReviewAction action, EventReply<BundleResult> reply) {}
 
     public record CreateImportJobResult(boolean isReplay, ImportJobView job) {}
 

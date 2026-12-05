@@ -18,8 +18,14 @@ public interface ImportJobRepository extends JpaRepository<ImportJob, UUID> {
 
     Optional<ImportJob> findByCreatedByAndRequestId(UUID createdBy, UUID requestId);
 
-    org.springframework.data.domain.Page<ImportJob> findByCreatedByOrderByCreatedAtDescIdDesc(
-            UUID createdBy, Pageable pageable);
+    @Query(
+            """
+            SELECT j FROM ImportJob j
+            WHERE j.createdBy = :actorId OR j.status IN ('COMPLETED', 'PARTIAL_SUCCESS')
+            ORDER BY j.createdAt DESC, j.id DESC
+            """)
+    org.springframework.data.domain.Page<ImportJob> findReviewableJobs(
+            UUID actorId, Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT j FROM ImportJob j WHERE j.id = :id")

@@ -617,6 +617,13 @@ class AdminQuestionBankImportIntegrationTests {
                                 .get("id")
                                 .asText());
 
+        String importPath = "/api/v1/admin/import/jobs/" + jobId;
+        mockMvc.perform(get(importPath + "/rows").with(user(contentAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].preview.prompt").isString());
+        mockMvc.perform(get(importPath + "/rows").with(user(otherAdminPrincipal)))
+                .andExpect(status().isNotFound());
+
         // Confirm the job
         mockMvc.perform(
                         post("/api/v1/admin/import/jobs/" + jobId + "/confirm")
@@ -677,5 +684,43 @@ class AdminQuestionBankImportIntegrationTests {
                 allocationRepository.findByAllocationKey("import:" + jobId).orElseThrow();
         assertThat(alloc.getState()).isEqualTo("RESERVED");
         assertThat(alloc.getReleasedAt()).isNull();
+
+        mockMvc.perform(get(importPath + "/rows").with(user(otherAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(2))
+                .andExpect(jsonPath("$.items[0].reviewItems[0].status").value("DRAFT"));
+        mockMvc.perform(
+                        post(importPath + "/review/submit")
+                                .with(user(contentAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(4));
+        mockMvc.perform(
+                        post(importPath + "/review/approve")
+                                .with(user(contentAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.processed").value(0));
+        mockMvc.perform(
+                        post(importPath + "/review/approve")
+                                .with(user(otherAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(4));
+        mockMvc.perform(
+                        post(importPath + "/review/approve")
+                                .with(user(otherAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(0));
+        assertThat(
+                        revisionRepository
+                                .findByContentItemIdAndVersionNo(q1Item.getId(), 1)
+                                .orElseThrow()
+                                .getStatus())
+                .isEqualTo("APPROVED");
+        assertThat(itemRepository.findById(q1Item.getId()).orElseThrow().getPublishedRevisionId())
+                .isNull();
     }
 }

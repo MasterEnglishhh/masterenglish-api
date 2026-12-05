@@ -333,7 +333,8 @@ class SecurityHardeningUnitTests {
                         mediaStorage,
                         mock(
                                 com.masterenglish.api.modules.content.repository
-                                        .MediaAssetRepository.class));
+                                        .MediaAssetRepository.class),
+                        null);
 
         UUID actorId = UUID.randomUUID();
         assertThatThrownBy(

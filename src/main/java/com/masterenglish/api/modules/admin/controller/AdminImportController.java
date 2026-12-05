@@ -111,4 +111,17 @@ public class AdminImportController {
             @PathVariable UUID id, @CurrentUser AuthenticatedUser currentUser) {
         return ResponseEntity.ok(contentEvents.confirmImportJob(currentUser.getId(), id));
     }
+
+    @PostMapping("/{id}/review/{action:submit|approve}")
+    public ContentEvents.BundleResult reviewImportJob(
+            @PathVariable UUID id,
+            @PathVariable String action,
+            @CurrentUser AuthenticatedUser currentUser) {
+        return contentEvents.reviewImportJob(
+                id,
+                currentUser.getId(),
+                "submit".equals(action)
+                        ? ContentEvents.ImportReviewAction.SUBMIT
+                        : ContentEvents.ImportReviewAction.APPROVE);
+    }
 }
