@@ -68,11 +68,15 @@ jobs:
             --tag masterenglish-api:ci .
 
       - name: Save verified Docker image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
         run: docker save masterenglish-api:ci | gzip > "$RUNNER_TEMP/backend-image.tar.gz"
 
       - name: Transfer verified image to publish job
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
         uses: actions/upload-artifact@v7
         with:
           name: backend-image-${{ github.sha }}
@@ -84,7 +88,9 @@ jobs:
   publish:
     name: Publish verified backend image
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -101,7 +107,11 @@ jobs:
         id: image
         run: |
           docker load --input "$RUNNER_TEMP/backend-image/backend-image.tar.gz"
-          backend_image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
+          tag_prefix=sha
+          if [[ "$GITHUB_REF" == refs/heads/dev ]]; then
+            tag_prefix=staging
+          fi
+          backend_image="ghcr.io/${GITHUB_REPOSITORY,,}:${tag_prefix}-${GITHUB_SHA}"
           docker tag masterenglish-api:ci "$backend_image"
           printf 'image=%s\n' "$backend_image" >> "$GITHUB_OUTPUT"
 
@@ -119,10 +129,11 @@ jobs:
           docker push "$BACKEND_IMAGE"
           backend_digest_ref="$(docker image inspect --format '{{index .RepoDigests 0}}' "$BACKEND_IMAGE")"
           {
-            printf '### Backend image automatically published\n\n'
-            printf 'Commit: `%s`\n\n' "$GITHUB_SHA"
-            printf 'Image tag: `%s`\n\n' "$BACKEND_IMAGE"
-            printf 'Deploy by digest: `%s`\n' "$backend_digest_ref"
+            printf '### Verified backend image published\n\n'
+            printf "Branch: \`%s\`\n\n" "$GITHUB_REF_NAME"
+            printf "Commit: \`%s\`\n\n" "$GITHUB_SHA"
+            printf "Image tag: \`%s\`\n\n" "$BACKEND_IMAGE"
+            printf "Deploy by digest: \`%s\`\n" "$backend_digest_ref"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log out of GHCR
