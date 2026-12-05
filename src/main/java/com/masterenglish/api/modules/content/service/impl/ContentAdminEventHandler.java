@@ -288,7 +288,8 @@ class ContentAdminEventHandler {
                                     event.namespace(),
                                     event.originalFilename(),
                                     event.fileBytes(),
-                                    event.sourceId()));
+                                    event.sourceId(),
+                                    event.defaultTopicId()));
         } else {
             event.reply()
                     .complete(

@@ -11,10 +11,12 @@ import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.storage.MediaStorage;
 import com.masterenglish.api.common.validation.NoHtmlValidator;
+import com.masterenglish.api.modules.content.entity.ContentItem;
 import com.masterenglish.api.modules.content.entity.ContentSource;
 import com.masterenglish.api.modules.content.entity.ImportJob;
 import com.masterenglish.api.modules.content.entity.ImportJobRow;
 import com.masterenglish.api.modules.content.entity.StorageAllocation;
+import com.masterenglish.api.modules.content.repository.ContentItemRepository;
 import com.masterenglish.api.modules.content.repository.ContentSourceRepository;
 import com.masterenglish.api.modules.content.repository.ImportJobRepository;
 import com.masterenglish.api.modules.content.repository.ImportJobRowRepository;
@@ -36,6 +38,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -51,6 +54,7 @@ public class ImportJobServiceImpl implements ImportJobService {
 
     private final ImportJobRepository jobRepository;
     private final ImportJobRowRepository rowRepository;
+    private final ContentItemRepository contentItemRepository;
     private final ContentSourceRepository sourceRepository;
     private final ImportJobTxService txService;
     private final WordCsvParser csvParser;
@@ -60,6 +64,34 @@ public class ImportJobServiceImpl implements ImportJobService {
     private final MediaStorage mediaStorage;
     private final MediaAssetRepository mediaAssetRepository;
     private final ImportBatchReviewService importReview;
+
+    @Autowired
+    public ImportJobServiceImpl(
+            ImportJobRepository jobRepository,
+            ImportJobRowRepository rowRepository,
+            ContentItemRepository contentItemRepository,
+            ContentSourceRepository sourceRepository,
+            ImportJobTxService txService,
+            WordCsvParser csvParser,
+            QuestionBankJsonParser jsonParser,
+            IdentityEvents identity,
+            ObjectMapper mapper,
+            MediaStorage mediaStorage,
+            MediaAssetRepository mediaAssetRepository,
+            ImportBatchReviewService importReview) {
+        this.jobRepository = jobRepository;
+        this.rowRepository = rowRepository;
+        this.contentItemRepository = contentItemRepository;
+        this.sourceRepository = sourceRepository;
+        this.txService = txService;
+        this.csvParser = csvParser;
+        this.jsonParser = jsonParser;
+        this.identity = identity;
+        this.mapper = mapper;
+        this.mediaStorage = mediaStorage;
+        this.mediaAssetRepository = mediaAssetRepository;
+        this.importReview = importReview;
+    }
 
     public ImportJobServiceImpl(
             ImportJobRepository jobRepository,
@@ -73,17 +105,19 @@ public class ImportJobServiceImpl implements ImportJobService {
             MediaStorage mediaStorage,
             MediaAssetRepository mediaAssetRepository,
             ImportBatchReviewService importReview) {
-        this.jobRepository = jobRepository;
-        this.rowRepository = rowRepository;
-        this.sourceRepository = sourceRepository;
-        this.txService = txService;
-        this.csvParser = csvParser;
-        this.jsonParser = jsonParser;
-        this.identity = identity;
-        this.mapper = mapper;
-        this.mediaStorage = mediaStorage;
-        this.mediaAssetRepository = mediaAssetRepository;
-        this.importReview = importReview;
+        this(
+                jobRepository,
+                rowRepository,
+                null,
+                sourceRepository,
+                txService,
+                csvParser,
+                jsonParser,
+                identity,
+                mapper,
+                mediaStorage,
+                mediaAssetRepository,
+                importReview);
     }
 
     @Override
@@ -198,7 +232,8 @@ public class ImportJobServiceImpl implements ImportJobService {
             String namespace,
             String originalFilename,
             byte[] fileBytes,
-            UUID defaultSourceId) {
+            UUID defaultSourceId,
+            UUID defaultTopicId) {
         identity.verifyContentAdmin(actorId);
 
         if (fileBytes == null || fileBytes.length == 0) {
@@ -222,6 +257,7 @@ public class ImportJobServiceImpl implements ImportJobService {
         }
 
         fileBytes = injectDefaultSourceId(fileBytes, defaultSourceId);
+        fileBytes = injectDefaultTopicId(fileBytes, defaultTopicId);
         if (fileBytes.length > MAX_FILE_SIZE) {
             throw new BusinessException(
                     ErrorCode.PAYLOAD_TOO_LARGE, "Imported content exceeds 5 MiB limit.");
@@ -234,7 +270,8 @@ public class ImportJobServiceImpl implements ImportJobService {
                                 + normalizedNamespace
                                 + ":"
                                 + fileSha256
-                                + (defaultSourceId != null ? ":" + defaultSourceId : ""));
+                                + (defaultSourceId != null ? ":" + defaultSourceId : "")
+                                + (defaultTopicId != null ? ":topic:" + defaultTopicId : ""));
 
         Optional<ImportJob> existing =
                 jobRepository.findByCreatedByAndRequestId(actorId, requestId);
@@ -254,6 +291,7 @@ public class ImportJobServiceImpl implements ImportJobService {
         }
 
         requirePublishableSource(defaultSourceId);
+        requirePublishedGrammarTopic(defaultTopicId);
 
         Set<UUID> existingSources =
                 new HashSet<>(
@@ -507,6 +545,28 @@ public class ImportJobServiceImpl implements ImportJobService {
         }
     }
 
+    private void requirePublishedGrammarTopic(UUID topicId) {
+        if (topicId == null) {
+            return;
+        }
+        ContentItem topic =
+                contentItemRepository
+                        .findById(topicId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.VALIDATION_ERROR,
+                                                "Chủ điểm mặc định phải là chủ điểm ngữ pháp đã"
+                                                        + " xuất bản."));
+        if (!"GRAMMAR_TOPIC".equals(topic.getContentType())
+                || topic.getPublishedRevisionId() == null
+                || topic.isArchived()) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Chủ điểm mặc định phải là chủ điểm ngữ pháp đã xuất bản.");
+        }
+    }
+
     private byte[] injectDefaultSourceId(byte[] fileBytes, UUID defaultSourceId) {
         if (defaultSourceId == null) {
             return fileBytes;
@@ -517,6 +577,39 @@ public class ImportJobServiceImpl implements ImportJobService {
                     && (!obj.hasNonNull("source_id")
                             || obj.path("source_id").asText("").isBlank())) {
                 obj.put("source_id", defaultSourceId.toString());
+                return mapper.writeValueAsBytes(obj);
+            }
+        } catch (Exception ignored) {
+            // Giữ nguyên bytes lỗi để jsonParser trả đúng lỗi cú pháp chuẩn.
+        }
+        return fileBytes;
+    }
+
+    private byte[] injectDefaultTopicId(byte[] fileBytes, UUID defaultTopicId) {
+        if (defaultTopicId == null) {
+            return fileBytes;
+        }
+        try {
+            JsonNode root = mapper.readTree(fileBytes);
+            JsonNode itemsNode = root.path("items");
+            if (!(root instanceof ObjectNode obj) || !itemsNode.isArray()) {
+                return fileBytes;
+            }
+            boolean changed = false;
+            for (JsonNode entry : itemsNode) {
+                if (!(entry instanceof ObjectNode itemObj) || itemObj.has("children")) {
+                    continue;
+                }
+                if (!"GRAMMAR".equalsIgnoreCase(itemObj.path("category").asText("").strip())) {
+                    continue;
+                }
+                JsonNode existing = itemObj.path("topic_ids");
+                if (!existing.isArray() || existing.isEmpty()) {
+                    itemObj.putArray("topic_ids").add(defaultTopicId.toString());
+                    changed = true;
+                }
+            }
+            if (changed) {
                 return mapper.writeValueAsBytes(obj);
             }
         } catch (Exception ignored) {

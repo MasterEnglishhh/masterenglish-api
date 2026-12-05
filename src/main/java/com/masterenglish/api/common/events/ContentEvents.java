@@ -238,6 +238,19 @@ public class ContentEvents {
             String originalFilename,
             byte[] fileBytes,
             UUID sourceId) {
+        return createImportJob(
+                actorId, requestId, module, namespace, originalFilename, fileBytes, sourceId, null);
+    }
+
+    public CreateImportJobResult createImportJob(
+            UUID actorId,
+            UUID requestId,
+            String module,
+            String namespace,
+            String originalFilename,
+            byte[] fileBytes,
+            UUID sourceId,
+            UUID defaultTopicId) {
         return events.request(
                 reply ->
                         new AdminCreateImportJob(
@@ -248,6 +261,7 @@ public class ContentEvents {
                                 originalFilename,
                                 fileBytes,
                                 sourceId,
+                                defaultTopicId,
                                 reply));
     }
 
@@ -989,6 +1003,7 @@ public class ContentEvents {
             String originalFilename,
             byte[] fileBytes,
             UUID sourceId,
+            UUID defaultTopicId,
             EventReply<CreateImportJobResult> reply) {
         public AdminCreateImportJob(
                 UUID actorId,
@@ -997,8 +1012,38 @@ public class ContentEvents {
                 String namespace,
                 String originalFilename,
                 byte[] fileBytes,
+                UUID sourceId,
                 EventReply<CreateImportJobResult> reply) {
-            this(actorId, requestId, module, namespace, originalFilename, fileBytes, null, reply);
+            this(
+                    actorId,
+                    requestId,
+                    module,
+                    namespace,
+                    originalFilename,
+                    fileBytes,
+                    sourceId,
+                    null,
+                    reply);
+        }
+
+        public AdminCreateImportJob(
+                UUID actorId,
+                UUID requestId,
+                String module,
+                String namespace,
+                String originalFilename,
+                byte[] fileBytes,
+                EventReply<CreateImportJobResult> reply) {
+            this(
+                    actorId,
+                    requestId,
+                    module,
+                    namespace,
+                    originalFilename,
+                    fileBytes,
+                    null,
+                    null,
+                    reply);
         }
     }
 

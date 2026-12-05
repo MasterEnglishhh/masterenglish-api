@@ -922,6 +922,7 @@ Quyền `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`, không cần `LEARNER`.
   - `requestId`: `UUID` (Idempotency key).
   - `namespace`: `string` (Không gian định danh nguồn dữ liệu).
   - `sourceId`: `UUID` (tùy chọn — nguồn trích dẫn mặc định áp cho các mục/bộ đề chưa khai `source_id` trong file).
+  - `defaultTopicId`: `UUID` (tùy chọn — chủ điểm ngữ pháp đã xuất bản mặc định áp cho câu hỏi `GRAMMAR` chưa khai `topic_ids`; giữ nguyên câu hỏi đã tự khai `topic_ids`).
 - **Response:** `201 Created` (hoặc `200 OK` khi replay idempotent)
 ```json
 {
@@ -1015,7 +1016,7 @@ Các thay đổi dưới đây chỉ thêm, client cũ vẫn chạy. Web mới c
 - Quyền `CONTENT_ADMIN`. Trả `PageResponse<ImportJobView>` gồm lượt import của người gọi và các đợt đã xác nhận thành công toàn bộ hoặc một phần của admin khác, mới nhất trước. `size` từ 1 đến 100.
 - `GET /{id}/rows` trả `preview` của dòng hợp lệ trước xác nhận cho chủ đợt, và `reviewItems` gồm nội dung đã tạo cùng trạng thái revision. Admin khác chỉ thấy các dòng import thành công.
 - `POST /{id}/review/submit` gửi duyệt các bản nháp của đợt đã xác nhận. Chủ đợt hoặc System Admin thực hiện được. `POST /{id}/review/approve` duyệt các bản đang chờ duyệt trong một transaction, áp dụng cùng quy tắc tự duyệt như duyệt từng mục. Hai thao tác trả `BundleResult` và có thể gọi lại để xử lý các bản còn ở trạng thái đích.
-- `POST /{id}/review/publish` xuất bản các revision đã duyệt của các dòng import thành công, bao gồm câu con được tạo cùng nhóm. Nội dung đang ở trạng thái khác `APPROVED` hoặc `PUBLISHED` chặn thao tác. Tất cả nội dung được xuất bản trong một transaction theo quy tắc kiểm tra nguồn và dữ liệu hiện có. Mục đã xuất bản được bỏ qua khi gọi lại. Bộ đề sinh từ trường `set` được xuất bản qua API của bộ đề.
+- `POST /{id}/review/publish` xuất bản các revision đã duyệt của các dòng import thành công, bao gồm câu con được tạo cùng nhóm. Hệ thống kiểm tra toàn bộ revision thuộc đợt trước khi xuất bản; nếu bất kỳ mục nào chưa đủ điều kiện nguồn, dữ liệu hoặc chủ điểm, trả về `success: false` kèm danh sách `issues` và giữ nguyên trạng thái các trang trước. Nội dung đang ở trạng thái khác `APPROVED` hoặc `PUBLISHED` chặn thao tác. Tất cả nội dung được xuất bản trong một transaction theo quy tắc kiểm tra nguồn và dữ liệu hiện có. Mục đã xuất bản được bỏ qua khi gọi lại. Bộ đề sinh từ trường `set` được xuất bản qua API của bộ đề.
 
 #### Người dùng
 - `lastLoginAt` là thời điểm tạo phiên mới nhất còn lưu; `null` khi chưa đăng nhập hoặc phiên cũ đã bị dọn.
@@ -1042,13 +1043,13 @@ Các thay đổi dưới đây chỉ thêm, client cũ vẫn chạy. Web mới c
 Mục có trường `correct` được hiểu là dạng rút gọn; dạng đầy đủ cũ vẫn dùng được.
 - Gốc: `schema_version: 1`, `items`, `source_id` (mặc định cho mọi mục), `set` (tùy chọn: `title`, `difficulty`, `time_limit_minutes`, `source_id`, `external_key`).
 - Câu lẻ: `external_key`, `part`, `prompt`, `options` (mảng chuỗi), `correct` (`"A"`...), `explanation`, `speaker`, `question` (`{speaker,text}` cho Part 2), `audio`, `image`, `image_alt`.
-- Nhóm: `external_key`, `part`, `title`, `audio`, `image`, `image_alt`, `table`, `transcript` (`[{speaker,text}]`), `documents` (`[{kind,title,text}]`, ô trống viết `{{blank:b1}}`), `children`.
+- Nhóm: `external_key`, `part`, `title`, `audio`, `image`, `image_alt`, `table`, `transcript` (`[{speaker,text}]`), `documents` (`[{kind,title,text,image,image_alt}]`, mỗi tài liệu hỗ trợ chỉ text, chỉ ảnh `READING_DOCUMENT`, hoặc ảnh kèm text; ô trống viết `{{blank:b1}}`), `children`. Với Part 7 dùng `IMAGE` làm tài liệu đọc chính, `body.document_role` đặt `"READING_DOCUMENT"` (khác ảnh minh họa `"ILLUSTRATION"`).
 - `audio`/`image` là tên file đã tải lên (`READY`, `CONTENT`). Không thấy hoặc trùng tên thì dòng `INVALID`.
 - Có `set` và mọi dòng thành công sau confirm: tạo thêm bản nháp bộ đề theo thứ tự trong tệp.
 
 ### Excel
 - Sheet `SetInfo`: cột A tên trường, cột B giá trị (`title`, `source_id`, `difficulty`, `time_limit_minutes`).
-- Sheet `Groups`: `external_key`, `part`, `title`, `audio`, `audio_seconds`, `image`, `image_alt`, `transcript` (mỗi dòng `W-Am: lời`), `table` (mỗi dòng `ô | ô`, dòng đầu là tiêu đề), `doc1_kind`, `doc1_title`, `doc1_text` (đến `doc3`).
+- Sheet `Groups`: `external_key`, `part`, `title`, `audio`, `audio_seconds`, `image`, `image_alt`, `transcript` (mỗi dòng `W-Am: lời`), `table` (mỗi dòng `ô | ô`, dòng đầu là tiêu đề), `doc1_kind`, `doc1_title`, `doc1_text`, `doc1_image`, `doc1_image_alt` (đến `doc3`).
 - Sheet `Questions`: `external_key`, `group`, `part`, `prompt`, `A`, `B`, `C`, `D`, `correct`, `speaker`, `audio`, `image`, `image_alt`, `question_text`, `question_speaker`, `question_kind`, `blank_key`, `insert_sentence`, `explanation`. Tối đa 2.000 dòng.
 
 ## Soạn đề trên web

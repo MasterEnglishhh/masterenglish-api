@@ -226,10 +226,20 @@ final class XlsxImportConverter {
         ArrayNode documents = mapper.createArrayNode();
         for (int i = 1; i <= 3; i++) {
             String text = row.get("doc" + i + "_text");
-            if (text == null) {
+            String image = row.get("doc" + i + "_image");
+            if (text == null && image == null) {
                 continue;
             }
-            ObjectNode document = documents.addObject().put("text", text);
+            ObjectNode document = documents.addObject();
+            if (text != null) {
+                document.put("text", text);
+            }
+            if (image != null) {
+                document.put("image", image);
+            }
+            if (row.containsKey("doc" + i + "_image_alt")) {
+                document.put("image_alt", row.get("doc" + i + "_image_alt"));
+            }
             if (row.containsKey("doc" + i + "_kind")) {
                 document.put("kind", row.get("doc" + i + "_kind"));
             }
