@@ -16,6 +16,8 @@ Intent gồm EXPLAIN_MISTAKE, EXPLAIN_CORRECT, EXPLAIN_OPTIONS, EXPLAIN_CONCEPT.
 
 Lỗi trước khi nhận xử lý dùng ProblemDetail. 400 VALIDATION_ERROR, 401 UNAUTHENTICATED, 403 ACCESS_DENIED hoặc AI_CONTENT_NOT_ALLOWED, 404 RESOURCE_NOT_FOUND nếu sai owner hoặc snapshot, 409 ATTEMPT_NOT_SUBMITTED hoặc AI_CONTEXT_UNAVAILABLE, 429 AI_QUOTA_EXCEEDED, 503 AI_DISABLED hoặc AI_PROVIDER_UNAVAILABLE. Timeout sau dispatch ghi AI_PROVIDER_TIMEOUT và giữ chi phí bảo thủ. Output sai ghi AI_INVALID_OUTPUT. Việc chấm điểm và lời giải chuẩn thuộc Results.
 
+Khi nhà cung cấp LLM bên ngoài trả HTTP 429 sau dispatch, adapter phân loại thành `AI_PROVIDER_RATE_LIMITED` với `uncertain=false` (không thuộc `ErrorCode` dùng cho `ProblemDetail`), giải phóng phần token và chi phí giữ chỗ nhưng vẫn tính một lượt ngày cho bản ghi đã reserve; ledger lưu trạng thái `FAILED`, endpoint `/ai/explain-question` và `/ai/requests/{id}` vẫn trả HTTP 200 với `TutorResultResponse` chứa `errorCode="AI_PROVIDER_RATE_LIMITED"`. Cả backend và client không tự động retry khi gặp lỗi này.
+
 Cờ vận hành kiểm tra khi nhận và ngay trước khi chuyển PROCESSING. Yêu cầu đã được phép dispatch ở thời điểm tắt có thể hoàn tất. Quyền xem lại và quyền dùng học liệu kiểm tra lại khi trả kết quả và feedback. Việc tắt sinh lời giải mới vẫn cho đọc lại kết quả còn quyền.
 
 Chi phí tính theo micro-USD. Reservation giữ trần input/output theo giá versioned tại lúc nhận. Sau lỗi không rõ mức sử dụng, ledger ghi mức dự phòng thành ước tính bảo thủ. Ngày ghi sổ cố định lúc reserve theo UTC. Mỗi hàng đã reserve dùng một lượt trong ngày, kể cả khi chuyển FAILED. Replay cùng khóa dùng lại hàng đó. FAILED trước dispatch giải phóng phần token và chi phí giữ chỗ.
