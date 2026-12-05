@@ -11,43 +11,60 @@ import java.util.UUID;
 @Table(name = "vocab_typing_session_items")
 public class TypingSessionItem {
 
-  @Id
-  private UUID id;
+    @Id private UUID id;
 
-  @Column(name = "session_id", nullable = false)
-  private UUID sessionId;
+    @Column(name = "session_id", nullable = false)
+    private UUID sessionId;
 
-  @Column(name = "word_sense_id", nullable = false)
-  private UUID wordSenseId;
+    @Column(name = "word_sense_id", nullable = false)
+    private UUID wordSenseId;
 
-  @Column(nullable = false, length = 16)
-  private String outcome;
+    @Column(nullable = false, length = 16)
+    private String outcome;
 
-  @Column(name = "typed_ms", nullable = false)
-  private int typedMs;
+    @Column(name = "typed_ms", nullable = false)
+    private int typedMs;
 
-  @Column(nullable = false)
-  private int mistakes;
+    @Column(nullable = false)
+    private int mistakes;
 
-  @Column(name = "created_at", nullable = false)
-  private Instant createdAt;
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
 
-  protected TypingSessionItem() {}
+    protected TypingSessionItem() {}
 
-  public TypingSessionItem(UUID id, UUID sessionId, UUID wordSenseId, String outcome, int typedMs, int mistakes) {
-    this.id = id;
-    this.sessionId = sessionId;
-    this.wordSenseId = wordSenseId;
-    this.outcome = outcome;
-    this.typedMs = typedMs;
-    this.mistakes = mistakes;
-    this.createdAt = Instant.now();
-  }
+    public TypingSessionItem(
+            UUID id, UUID sessionId, UUID wordSenseId, String outcome, int typedMs, int mistakes) {
+        this.id = id;
+        this.sessionId = sessionId;
+        this.wordSenseId = wordSenseId;
+        this.outcome = outcome;
+        this.typedMs = typedMs;
+        this.mistakes = mistakes;
+        this.createdAt = Instant.now();
+    }
 
-  public UUID getId() { return id; }
-  public UUID getSessionId() { return sessionId; }
-  public UUID getWordSenseId() { return wordSenseId; }
-  public String getOutcome() { return outcome; }
-  public int getTypedMs() { return typedMs; }
-  public int getMistakes() { return mistakes; }
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getSessionId() {
+        return sessionId;
+    }
+
+    public UUID getWordSenseId() {
+        return wordSenseId;
+    }
+
+    public String getOutcome() {
+        return outcome;
+    }
+
+    public int getTypedMs() {
+        return typedMs;
+    }
+
+    public int getMistakes() {
+        return mistakes;
+    }
 }
