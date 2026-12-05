@@ -13,7 +13,12 @@ public record StartAttemptRequest(
         @NotNull @Valid SourceRequest source,
         @JsonDeserialize(using = StartAttemptRequest.QuestionCountDeserializer.class)
                 Integer questionCount,
-        @Pattern(regexp = "PRACTICE", message = "Only PRACTICE mode is supported.") String mode) {
+        @Pattern(regexp = "PRACTICE|EXAM", message = "Mode must be PRACTICE or EXAM.") String mode,
+        Integer timeLimitSeconds) {
+    public StartAttemptRequest(SourceRequest source, Integer questionCount, String mode) {
+        this(source, questionCount, mode, null);
+    }
+
     static class QuestionCountDeserializer extends ValueDeserializer<Integer> {
         @Override
         public Integer deserialize(JsonParser parser, DeserializationContext context) {

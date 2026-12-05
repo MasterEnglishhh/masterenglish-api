@@ -171,6 +171,8 @@ class AttemptHistoryUnitTests {
                         0,
                         false,
                         new UUID(0, 0),
+                        false,
+                        new UUID(0, 0),
                         pageable))
                 .thenReturn(
                         new PageImpl<>(List.of(grammarV2, toeicSubmitted, mixedOpen), pageable, 3));
@@ -191,6 +193,8 @@ class AttemptHistoryUnitTests {
                         null,
                         null,
                         0,
+                        false,
+                        new UUID(0, 0),
                         false,
                         new UUID(0, 0),
                         pageable);
@@ -340,6 +344,21 @@ class AttemptHistoryUnitTests {
             @Override
             public Integer[] getPartNumbers() {
                 return new Integer[0];
+            }
+
+            @Override
+            public String getAttemptMode() {
+                return "PRACTICE";
+            }
+
+            @Override
+            public Integer getListeningCorrect() {
+                return null;
+            }
+
+            @Override
+            public Integer getReadingCorrect() {
+                return null;
             }
         };
     }

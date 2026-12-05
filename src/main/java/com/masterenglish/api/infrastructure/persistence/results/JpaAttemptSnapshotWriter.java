@@ -28,7 +28,7 @@ class JpaAttemptSnapshotWriter implements AttemptSnapshotWriteOperations {
                             CAST(:sourceSetId AS uuid), CAST(:sourceRevisionId AS uuid),
                             CAST(:sourceConfig AS jsonb), :requestId, :requestHash,
                             'IN_PROGRESS', :totalCount, :attemptMode, 2, :now,
-                            :now, :now, NULL, NULL, 0, :now)
+                            :now, :now, CAST(:deadlineAt AS timestamptz), CAST(:timeLimitSeconds AS integer), 0, :now)
                         """)
                 .setParameter("id", attempt.id())
                 .setParameter("userId", attempt.userId())
@@ -43,6 +43,8 @@ class JpaAttemptSnapshotWriter implements AttemptSnapshotWriteOperations {
                 .setParameter("totalCount", attempt.totalCount())
                 .setParameter("attemptMode", attempt.attemptMode())
                 .setParameter("now", attempt.now())
+                .setParameter("deadlineAt", attempt.deadlineAt())
+                .setParameter("timeLimitSeconds", attempt.timeLimitSeconds())
                 .executeUpdate();
     }
 

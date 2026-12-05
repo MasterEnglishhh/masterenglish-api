@@ -9,8 +9,18 @@ public record SourceRequest(
         UUID practiceSetId,
         UUID topicId,
         List<UUID> topicIds,
-        List<UUID> mistakeIds) {
+        List<UUID> mistakeIds,
+        List<Integer> partNumbers) {
     public SourceRequest(String type, UUID practiceSetId, UUID topicId, List<UUID> topicIds) {
-        this(type, practiceSetId, topicId, topicIds, null);
+        this(type, practiceSetId, topicId, topicIds, null, null);
+    }
+
+    public SourceRequest(
+            String type,
+            UUID practiceSetId,
+            UUID topicId,
+            List<UUID> topicIds,
+            List<UUID> mistakeIds) {
+        this(type, practiceSetId, topicId, topicIds, mistakeIds, null);
     }
 }

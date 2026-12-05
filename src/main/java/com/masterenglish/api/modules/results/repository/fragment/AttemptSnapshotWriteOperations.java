@@ -34,7 +34,41 @@ public interface AttemptSnapshotWriteOperations {
             String requestHash,
             int totalCount,
             String attemptMode,
-            Instant now) {}
+            Instant now,
+            Instant deadlineAt,
+            Integer timeLimitSeconds) {
+        public NewAttemptRow(
+                UUID id,
+                UUID userId,
+                String category,
+                String sourceType,
+                UUID sourceTopicId,
+                UUID sourceSetId,
+                UUID sourceRevisionId,
+                String sourceConfigJson,
+                UUID requestId,
+                String requestHash,
+                int totalCount,
+                String attemptMode,
+                Instant now) {
+            this(
+                    id,
+                    userId,
+                    category,
+                    sourceType,
+                    sourceTopicId,
+                    sourceSetId,
+                    sourceRevisionId,
+                    sourceConfigJson,
+                    requestId,
+                    requestHash,
+                    totalCount,
+                    attemptMode,
+                    now,
+                    null,
+                    null);
+        }
+    }
 
     record GroupSnapshotRow(
             UUID id,

@@ -120,4 +120,46 @@ class RequestHasherTests {
 
         assertThat(h1).isEqualTo(h2).hasSize(64);
     }
+
+    @Test
+    void partNumbersOrderIrrelevantAndDistinctSelectionOrTimeLimitChangesHash() {
+        StartAttemptRequest firstOrder =
+                new StartAttemptRequest(
+                        new SourceRequest("PRACTICE_SET", SET_ID, null, null, null, List.of(1, 5)),
+                        null,
+                        "PRACTICE",
+                        900);
+        StartAttemptRequest reversedOrder =
+                new StartAttemptRequest(
+                        new SourceRequest("PRACTICE_SET", SET_ID, null, null, null, List.of(5, 1)),
+                        null,
+                        null,
+                        900);
+        StartAttemptRequest differentParts =
+                new StartAttemptRequest(
+                        new SourceRequest("PRACTICE_SET", SET_ID, null, null, null, List.of(1)),
+                        null,
+                        "PRACTICE",
+                        900);
+        StartAttemptRequest differentTime =
+                new StartAttemptRequest(
+                        new SourceRequest("PRACTICE_SET", SET_ID, null, null, null, List.of(1, 5)),
+                        null,
+                        "PRACTICE",
+                        1800);
+        StartAttemptRequest emptyParts =
+                new StartAttemptRequest(
+                        new SourceRequest("PRACTICE_SET", SET_ID, null, null, null, List.of()),
+                        null,
+                        "PRACTICE",
+                        null);
+        StartAttemptRequest omittedParts =
+                new StartAttemptRequest(
+                        new SourceRequest("PRACTICE_SET", SET_ID, null, null), null, "PRACTICE");
+
+        assertThat(RequestHasher.hash(firstOrder)).isEqualTo(RequestHasher.hash(reversedOrder));
+        assertThat(RequestHasher.hash(firstOrder)).isNotEqualTo(RequestHasher.hash(differentParts));
+        assertThat(RequestHasher.hash(firstOrder)).isNotEqualTo(RequestHasher.hash(differentTime));
+        assertThat(RequestHasher.hash(emptyParts)).isEqualTo(RequestHasher.hash(omittedParts));
+    }
 }

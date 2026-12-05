@@ -49,6 +49,7 @@ public class AttemptController {
             @RequestParam(required = false) String category,
             @RequestParam(required = false) Integer partNumber,
             @RequestParam(required = false) UUID topicId,
+            @RequestParam(required = false) UUID sourceSetId,
             @RequestParam(required = false)
                     @org.springframework.format.annotation.DateTimeFormat(
                             iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
@@ -63,7 +64,15 @@ public class AttemptController {
         return attempts.listAttempts(
                 currentUser.getId(),
                 new com.masterenglish.api.modules.results.dto.request.AttemptHistoryQuery(
-                        status, sourceType, category, partNumber, topicId, from, to, timezone),
+                        status,
+                        sourceType,
+                        category,
+                        partNumber,
+                        topicId,
+                        from,
+                        to,
+                        timezone,
+                        sourceSetId),
                 PageRequestUtils.of(page, size));
     }
 
