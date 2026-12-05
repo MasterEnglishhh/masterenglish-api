@@ -294,7 +294,7 @@ class VocabularyRegressionTests {
 
     private void approve(UUID revision) {
         authoring.submitForReview(revision, admin.getId());
-        authoring.approve(revision, admin.getId(), "Checked");
+        authoring.approve(revision, TestReviewers.insert(jdbc), "Checked");
     }
 
     @Test

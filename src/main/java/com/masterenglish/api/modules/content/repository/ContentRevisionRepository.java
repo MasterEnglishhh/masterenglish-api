@@ -5,6 +5,7 @@ import com.masterenglish.api.modules.content.repository.fragment.ContentRevision
 import com.masterenglish.api.modules.content.repository.fragment.PronunciationOperations;
 import com.masterenglish.api.modules.content.repository.fragment.PublishedContentOperations;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,11 +27,38 @@ public interface ContentRevisionRepository
 
     Optional<ContentRevision> findByContentItemIdAndVersionNo(UUID contentItemId, int versionNo);
 
+    List<ContentRevision> findByContentItemIdInAndVersionNo(
+            Collection<UUID> itemIds, int versionNo);
+
     @Query(
             "SELECT coalesce(max(r.versionNo), 0) FROM ContentRevision r WHERE r.contentItemId = :contentItemId")
     int findMaxVersionNoByContentItemId(@Param("contentItemId") UUID contentItemId);
 
     List<ContentRevision> findByContentItemIdOrderByVersionNoDesc(UUID contentItemId);
+
+    /** Câu hỏi khai mình thuộc nhóm (mô hình M05), theo bất kỳ revision nào. */
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT r.content_item_id
+                    FROM content_revisions r
+                    JOIN content_items i ON i.id = r.content_item_id
+                    WHERE i.content_type = 'QUESTION' AND NOT i.is_archived
+                      AND COALESCE(r.snapshot -> 'data', r.snapshot) -> 'group' ->> 'group_id' = :groupId
+                    """,
+            nativeQuery = true)
+    List<UUID> findQuestionIdsNamingGroup(@Param("groupId") String groupId);
+
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT ON (r.content_item_id) r.*
+                    FROM content_revisions r
+                    WHERE r.content_item_id IN (:itemIds)
+                    ORDER BY r.content_item_id, r.version_no DESC
+                    """,
+            nativeQuery = true)
+    List<ContentRevision> findLatestByContentItemIds(@Param("itemIds") Collection<UUID> itemIds);
 
     org.springframework.data.domain.Page<ContentRevision> findByContentItemId(
             UUID contentItemId, org.springframework.data.domain.Pageable pageable);
@@ -188,5 +216,35 @@ public interface ContentRevisionRepository
         String getBucket();
 
         String getKey();
+    }
+
+    interface RevisionAsset {
+        UUID getRevisionId();
+
+        UUID getWordId();
+
+        String getBucket();
+
+        String getKey();
+    }
+
+    interface SenseAsset {
+        UUID getRevisionId();
+
+        String getSenseId();
+
+        UUID getWordId();
+
+        String getBucket();
+
+        String getKey();
+    }
+
+    interface RevisionSnapshotRow {
+        UUID getRevisionId();
+
+        UUID getItemId();
+
+        String getSnapshot();
     }
 }

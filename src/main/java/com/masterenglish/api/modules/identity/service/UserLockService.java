@@ -10,4 +10,6 @@ public interface UserLockService {
     void verifyContentAdmin(UUID userId);
 
     void verifyContentAuthor(UUID userId);
+
+    boolean isSystemAdmin(UUID userId);
 }

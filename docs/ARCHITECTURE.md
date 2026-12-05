@@ -1,7 +1,8 @@
 # Kiến trúc modular monolith của backend
 
-Spring Modulith quản lý năm module nghiệp vụ Identity, Content, Vocabulary,
-Learning và Admin. Mỗi module sở hữu controller, DTO, nghiệp vụ và dữ liệu của mình.
+Spring Modulith quản lý mười module nghiệp vụ: Identity, Content, Vocabulary,
+Learning, Admin, Grammar, Practice, Results, Notifications và Dashboard. Mỗi module
+sở hữu controller, DTO, nghiệp vụ và dữ liệu của mình.
 
 ```text
 modules/<module>/
@@ -14,8 +15,9 @@ modules/<module>/
   service/              Hợp đồng nghiệp vụ nội bộ và policy
   service/impl/         Điều phối use case, transaction và event listener
 
-common/
-  api/                  DTO dùng chung, gồm dữ liệu thẻ từ vựng
+common/                 Hạ tầng và hợp đồng dùng chung, không chứa nghiệp vụ
+  api/                  DTO dùng chung, gồm dữ liệu thẻ từ vựng và phân trang
+  entity/, error/, pagination/, security/, storage/, time/, validation/
   events/               Hợp đồng event và cổng phát event nội bộ
 
 config/                Cấu hình Spring, Jackson, bảo mật và kết nối R2
@@ -24,6 +26,7 @@ infrastructure/
   events/               Adapter phát Spring ApplicationEvent
   persistence/          Triển khai fragment JPA cho refresh có khóa và detach
   readmodel/            Ánh xạ các view đọc dùng chung
+  redis/                Rate limit đăng nhập và mở bài trên Redis, khi bật cấu hình
   runner/               Khởi tạo dữ liệu local, --content-import và kiểm tra R2
   security/             JWT, cookie và adapter bảo mật
   storage/              Adapter lưu trữ audio trên R2
@@ -49,6 +52,9 @@ Admin sở hữu API quản trị, điều phối use case và lưu feature flag
 sở hữu tài khoản, vai trò, phiên và mục tiêu học. Content sở hữu vòng đời nội
 dung, nguồn, audit và dữ liệu media. Learning sở hữu lịch sử ôn và tiến độ,
 đọc thẻ qua hợp đồng sự kiện của Vocabulary.
+Grammar sở hữu chủ điểm và bài học. Practice sở hữu câu hỏi, nhóm câu hỏi và bộ đề.
+Results sở hữu lượt làm, chấm điểm và thống kê. Notifications sở hữu thông báo và nhắc học.
+Dashboard tổng hợp dữ liệu đọc cho người học và không có bảng riêng.
 
 Thao tác quản trị đồng bộ và audit cùng tham gia một transaction. Controller và
 service thực thi phân quyền nghiệp vụ. Swagger UI và OpenAPI được bật với

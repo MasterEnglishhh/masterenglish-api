@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.storage.PronunciationStorage;
 import com.masterenglish.api.infrastructure.runner.LocalM05SeedRunner;
@@ -483,7 +484,7 @@ class UnifiedEngineRegressionTests {
         authoring.createItemWithDraft(item, type, actor, null, null, json, "seed", src);
         UUID rev = revisions.findByContentItemIdOrderByVersionNoDesc(item).get(0).getId();
         authoring.submitForReview(rev, actor);
-        authoring.approve(rev, actor, "ok");
+        authoring.approve(rev, TestReviewers.insert(jdbc), "ok");
         authoring.publish(rev, actor);
     }
 

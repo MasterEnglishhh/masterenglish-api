@@ -7,6 +7,9 @@ import crypto from 'k6/crypto';
 const BASE_URL = (__ENV.BASE_URL || 'http://web:3000').replace(/\/+$/, '');
 const BENCH_PASSWORD = __ENV.BENCH_PASSWORD || '';
 const BENCH_FULL_SET_ID = 'e5100000-0030-4000-8000-000000000001';
+const BURST_VUS = Number(__ENV.BURST_VUS || 10);
+const STEADY_VUS = Number(__ENV.STEADY_VUS || 15);
+const STEADY_DURATION = __ENV.STEADY_DURATION || '5m';
 
 const versionConflicts = new Counter('put_version_conflicts');
 
@@ -15,7 +18,7 @@ export const options = {
     burst: {
       executor: 'per-vu-iterations',
       exec: 'burstFlow',
-      vus: 10,
+      vus: BURST_VUS,
       iterations: 1,
       startTime: '0s',
       gracefulStop: '30s',
@@ -23,8 +26,8 @@ export const options = {
     steady: {
       executor: 'constant-vus',
       exec: 'steadyFlow',
-      vus: 15,
-      duration: '5m',
+      vus: STEADY_VUS,
+      duration: STEADY_DURATION,
       startTime: '60s',
       gracefulStop: '60s',
     },

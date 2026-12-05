@@ -60,16 +60,24 @@ public class PracticeSetProjectionListener {
         String description =
                 data.hasNonNull("description") ? data.path("description").asText() : null;
         String selectionMode = data.path("selection_mode").asText();
-        String selectionConfig =
-                "FIXED".equals(selectionMode) || !data.hasNonNull("selection_config")
-                        ? "{}"
-                        : data.get("selection_config").toString();
-        UUID deckId =
-                data.hasNonNull("deck_id") ? UUID.fromString(data.path("deck_id").asText()) : null;
-        UUID topicId =
-                data.hasNonNull("topic_id")
-                        ? UUID.fromString(data.path("topic_id").asText())
+        AuthoringContentAdapter.DynamicConfig dynamic =
+                "DYNAMIC".equals(selectionMode)
+                        ? AuthoringContentAdapter.dynamicConfig(category, data)
                         : null;
+        String selectionConfig =
+                dynamic == null || dynamic.config() == null ? "{}" : dynamic.config().toString();
+        UUID deckId =
+                dynamic != null
+                        ? dynamic.deckId()
+                        : data.hasNonNull("deck_id")
+                                ? UUID.fromString(data.path("deck_id").asText())
+                                : null;
+        UUID topicId =
+                dynamic != null
+                        ? dynamic.topicId()
+                        : data.hasNonNull("topic_id")
+                                ? UUID.fromString(data.path("topic_id").asText())
+                                : null;
         Integer timeLimitSeconds =
                 data.hasNonNull("time_limit_seconds")
                         ? data.path("time_limit_seconds").asInt()

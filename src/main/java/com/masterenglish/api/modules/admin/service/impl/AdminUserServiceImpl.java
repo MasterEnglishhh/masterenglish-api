@@ -40,7 +40,28 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional(readOnly = true)
     public AdminUserDto getUserDetail(UUID id) {
-        return toUserDto(identity.getUserDetail(id));
+        AdminUserDto user = toUserDto(identity.getUserDetail(id));
+        if (!"LOCKED".equals(user.status())) return user;
+        // Lý do khóa chỉ được lưu ở nhật ký kiểm toán.
+        return withLockReason(user, content.findLatestAuditReason("USER_LOCKED", "USER", id));
+    }
+
+    private static AdminUserDto withLockReason(AdminUserDto user, String lockReason) {
+        return new AdminUserDto(
+                user.id(),
+                user.email(),
+                user.displayName(),
+                user.firstName(),
+                user.lastName(),
+                user.phone(),
+                user.status(),
+                user.roles(),
+                user.authVersion(),
+                user.activeSessionsCount(),
+                user.createdAt(),
+                user.lastLoginAt(),
+                lockReason,
+                user.lockedUntil());
     }
 
     @Override

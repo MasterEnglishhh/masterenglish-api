@@ -67,16 +67,7 @@ public class AdminOverviewServiceImpl implements AdminOverviewService {
                         storage.percentUsed(),
                         storage.percentUsed() + "% tổng bộ nhớ",
                         "neutral",
-                        "database"),
-                new AdminKpiDto(
-                        "security-health",
-                        "Trạng thái hệ thống",
-                        "Chưa có dữ liệu",
-                        null,
-                        null,
-                        null,
-                        "neutral",
-                        "shield-check"));
+                        "database"));
     }
 
     @Override
@@ -96,7 +87,7 @@ public class AdminOverviewServiceImpl implements AdminOverviewService {
                     new RecentActivityDto(
                             log.id().toString(),
                             log.actorEmail(),
-                            "Admin",
+                            log.actorName(),
                             log.action(),
                             target,
                             module,

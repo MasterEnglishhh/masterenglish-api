@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.identity.service.impl;
 
 import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.api.SearchPatterns;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.IdentityEvents.UserView;
@@ -55,13 +56,14 @@ public class UserAdminServiceImpl implements UserAdminService {
             } catch (IllegalArgumentException ignored) {
             }
         }
-        String searchPattern = cleanSearch != null ? "%" + cleanSearch.toLowerCase() + "%" : null;
+        String searchPattern = SearchPatterns.lowerContainsPattern(cleanSearch);
         Page<User> usersPage =
                 userRepository.findAdminUsers(searchPattern, role, statusEnum, pageable);
 
         Instant now = Instant.now();
         List<UUID> userIds = usersPage.getContent().stream().map(User::getId).toList();
         Map<UUID, Integer> activeSessionCounts = new HashMap<>();
+        Map<UUID, Instant> lastLogins = lastLogins(userIds);
         if (!userIds.isEmpty()) {
             List<Object[]> counts = sessionRepository.countActiveSessionsForUsers(userIds, now);
             for (Object[] row : counts) {
@@ -81,7 +83,7 @@ public class UserAdminServiceImpl implements UserAdminService {
                                                 u.getStatus() == UserStatus.LOCKED
                                                         ? "Khóa quản trị"
                                                         : null,
-                                                null))
+                                                lastLogins.get(u.getId())))
                         .toList();
 
         return new PageResponse<>(
@@ -104,7 +106,7 @@ public class UserAdminServiceImpl implements UserAdminService {
                                         new BusinessException(
                                                 ErrorCode.RESOURCE_NOT_FOUND, "User not found"));
         int activeSessions = (int) sessionRepository.countActiveSessions(id, Instant.now());
-        return userView(user, activeSessions, null, null);
+        return userView(user, activeSessions, null, lastLogin(id));
     }
 
     @Override
@@ -123,6 +125,15 @@ public class UserAdminServiceImpl implements UserAdminService {
                                 () ->
                                         new BusinessException(
                                                 ErrorCode.RESOURCE_NOT_FOUND, "User not found"));
+        if (actorId != null
+                && actorId.equals(id)
+                && user.getUserRoles().stream()
+                        .anyMatch(ur -> ur.getRole().getCode() == RoleCode.SYSTEM_ADMIN)
+                && !roles.contains(RoleCode.SYSTEM_ADMIN)) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Quản trị viên hệ thống không thể tự gỡ vai trò SYSTEM_ADMIN của chính mình.");
+        }
 
         List<Role> targetRoles =
                 roles.stream()
@@ -156,12 +167,16 @@ public class UserAdminServiceImpl implements UserAdminService {
         }
         sessionRepository.revokeAllActiveSessions(id, RevokeReason.ROLE_CHANGE, Instant.now());
         User saved = userRepository.saveAndFlush(user);
-        return userView(saved, 0, null, null);
+        return userView(saved, 0, null, lastLogin(id));
     }
 
     @Override
     @Transactional
     public UserView lockUser(UUID id, String reason, Instant lockedUntil, UUID actorId) {
+        if (actorId != null && actorId.equals(id)) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Không thể tự khóa tài khoản của chính mình.");
+        }
         User user =
                 userRepository
                         .findByIdForUpdate(id)
@@ -173,7 +188,7 @@ public class UserAdminServiceImpl implements UserAdminService {
         user.lock(until);
         sessionRepository.revokeAllActiveSessions(id, RevokeReason.ACCOUNT_LOCKED, Instant.now());
         User saved = userRepository.saveAndFlush(user);
-        return userView(saved, 0, reason, null);
+        return userView(saved, 0, reason, lastLogin(id));
     }
 
     @Override
@@ -189,7 +204,7 @@ public class UserAdminServiceImpl implements UserAdminService {
         user.unlock();
         User saved = userRepository.saveAndFlush(user);
         int activeSessions = (int) sessionRepository.countActiveSessions(id, Instant.now());
-        return userView(saved, activeSessions, null, null);
+        return userView(saved, activeSessions, null, lastLogin(id));
     }
 
     @Override
@@ -216,7 +231,21 @@ public class UserAdminServiceImpl implements UserAdminService {
     @Override
     @Transactional(readOnly = true)
     public long countActiveUsers() {
-        return userRepository.count(); // or filtered by ACTIVE
+        return userRepository.countByStatus(UserStatus.ACTIVE);
+    }
+
+    private Instant lastLogin(UUID userId) {
+        return lastLogins(List.of(userId)).get(userId);
+    }
+
+    private Map<UUID, Instant> lastLogins(List<UUID> userIds) {
+        Map<UUID, Instant> result = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            for (Object[] row : sessionRepository.findLastLoginForUsers(userIds)) {
+                result.put((UUID) row[0], (Instant) row[1]);
+            }
+        }
+        return result;
     }
 
     private static UserView userView(

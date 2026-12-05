@@ -258,7 +258,11 @@ class AdminControllerUnitTests {
                         "A",
                         "CC",
                         "ACTIVE",
-                        Instant.now());
+                        Instant.now(),
+                        "https://s.com/license",
+                        "Ghi công",
+                        "Đã xin phép",
+                        true);
 
         when(contentServiceMock.findContentItems(any(), any(), any(), any()))
                 .thenReturn(new PageResponse<>(List.of(mockItem), 0, 10, 1, 1, false));
@@ -290,7 +294,7 @@ class AdminControllerUnitTests {
 
         CreateWordDraftRequest wordReq =
                 new CreateWordDraftRequest(
-                        "word", "NOUN", "B1", "nghĩa", null, null, null, null, null, null);
+                        "word", "NOUN", "B1", "nghĩa", null, null, null, null, null, null, null);
         contentMvc
                 .perform(
                         post("/api/v1/admin/content/words")
@@ -394,7 +398,7 @@ class AdminControllerUnitTests {
     @DisplayName("AdminSystemController - Feature Flags, Quotas, Audit Logs")
     void testSystemController() throws Exception {
         FeatureFlagDto mockFlag =
-                new FeatureFlagDto("flag_1", "Flag 1", "Desc", true, "AI", Instant.now());
+                new FeatureFlagDto("flag_1", "Flag 1", "Desc", true, "AI", Instant.now(), false);
         StorageQuotaDto mockQuota =
                 new StorageQuotaDto("bucket", 1000L, 5000L, "1 KB", "5 KB", 20.0, 10L);
         AuditLogEntryDto mockAudit =

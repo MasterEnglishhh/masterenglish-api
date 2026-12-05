@@ -86,6 +86,17 @@ class R2ConfigurationTests {
                                             "fixture-secret"))
                     .isInstanceOf(IllegalArgumentException.class);
         }
+
+        // Loopback HTTP is allowed only for local S3/MinIO testing.
+        var localMinio =
+                new R2Properties(
+                        true,
+                        "http://127.0.0.1:19000",
+                        "us-east-1",
+                        "masterenglish-media-dev",
+                        "fixture-key",
+                        "fixture-secret");
+        assertThat(localMinio.bucket()).isEqualTo("masterenglish-media-dev");
     }
 
     @Test

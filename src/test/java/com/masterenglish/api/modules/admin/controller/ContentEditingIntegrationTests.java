@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.security.RoleCode;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
@@ -192,7 +193,7 @@ class ContentEditingIntegrationTests {
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(itemId);
         UUID v1Id = revs.get(0).getId();
         authoringService.submitForReview(v1Id, contentAdminUser.getId());
-        authoringService.approve(v1Id, contentAdminUser.getId(), "Approved v1");
+        authoringService.approve(v1Id, TestReviewers.insert(jdbcTemplate), "Approved v1");
         authoringService.publish(v1Id, contentAdminUser.getId());
 
         // 2. Clone v1 to create open v2
@@ -524,7 +525,7 @@ class ContentEditingIntegrationTests {
                                         .with(csrf())
                                         .with(
                                                 SecurityMockMvcRequestPostProcessors.user(
-                                                        adminPrincipal()))
+                                                        reviewerPrincipal()))
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(
                                                 objectMapper.writeValueAsString(
@@ -573,7 +574,9 @@ class ContentEditingIntegrationTests {
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/{id}/approve", rev.getId())
                                 .with(csrf())
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal())))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal())))
                 .andExpect(status().isOk());
 
         mockMvc.perform(
@@ -622,7 +625,7 @@ class ContentEditingIntegrationTests {
         ContentRevision v1 =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(itemId).get(0);
         authoringService.submitForReview(v1.getId(), contentAdminUser.getId());
-        authoringService.approve(v1.getId(), contentAdminUser.getId(), "OK");
+        authoringService.approve(v1.getId(), TestReviewers.insert(jdbcTemplate), "OK");
         authoringService.publish(v1.getId(), contentAdminUser.getId());
 
         ContentItem item = itemRepository.findById(itemId).orElseThrow();
@@ -699,7 +702,7 @@ class ContentEditingIntegrationTests {
         ContentRevision w1Rev =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(word1Id).get(0);
         authoringService.submitForReview(w1Rev.getId(), contentAdminUser.getId());
-        authoringService.approve(w1Rev.getId(), contentAdminUser.getId(), "OK");
+        authoringService.approve(w1Rev.getId(), TestReviewers.insert(jdbcTemplate), "OK");
         authoringService.publish(w1Rev.getId(), contentAdminUser.getId());
 
         // Create Word 2 draft
@@ -857,7 +860,7 @@ class ContentEditingIntegrationTests {
                 defaultSource.getId());
         UUID r1 = revisionRepository.findByContentItemIdOrderByVersionNoDesc(item1).get(0).getId();
         authoringService.submitForReview(r1, contentAdminUser.getId());
-        authoringService.approve(r1, contentAdminUser.getId(), "OK");
+        authoringService.approve(r1, TestReviewers.insert(jdbcTemplate), "OK");
         authoringService.publish(r1, contentAdminUser.getId());
 
         String w2 =
@@ -882,7 +885,7 @@ class ContentEditingIntegrationTests {
                 defaultSource.getId());
         UUID r2 = revisionRepository.findByContentItemIdOrderByVersionNoDesc(item2).get(0).getId();
         authoringService.submitForReview(r2, contentAdminUser.getId());
-        authoringService.approve(r2, contentAdminUser.getId(), "OK");
+        authoringService.approve(r2, TestReviewers.insert(jdbcTemplate), "OK");
         authoringService.publish(r2, contentAdminUser.getId());
 
         // Create DECK draft with S1
@@ -1017,7 +1020,7 @@ class ContentEditingIntegrationTests {
         ContentRevision rev =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordId).get(0);
         authoringService.submitForReview(rev.getId(), contentAdminUser.getId());
-        authoringService.approve(rev.getId(), contentAdminUser.getId(), "OK");
+        authoringService.approve(rev.getId(), TestReviewers.insert(jdbcTemplate), "OK");
         authoringService.publish(rev.getId(), contentAdminUser.getId());
 
         ContentSourceLink linkBefore = sourceLinkRepository.findByIdRevisionId(rev.getId()).get(0);
@@ -1049,6 +1052,61 @@ class ContentEditingIntegrationTests {
         ContentSourceLink linkAfter = sourceLinkRepository.findByIdRevisionId(rev.getId()).get(0);
         assertThat(linkAfter.getSourceSnapshot()).contains("Original Citation");
         assertThat(linkAfter.getSourceSnapshot()).doesNotContain("Completely Changed Citation");
+    }
+
+    @Test
+    @DisplayName(
+            "Nguồn trả đủ metadata giấy phép và quyền AI; PUT đổi tên giữ nguyên các field còn lại")
+    void sourceResponsesCarryFullMetadataAndTitleUpdateKeepsIt() throws Exception {
+        ContentSource src =
+                sourceRepository.saveAndFlush(
+                        new ContentSource(
+                                UUID.randomUUID(),
+                                "Nguồn đủ metadata",
+                                "EXTERNAL",
+                                "https://a.example/x",
+                                "Tác giả A",
+                                "CC-BY",
+                                "https://a.example/l",
+                                "Ghi công A",
+                                "Đã xin phép",
+                                "ACTIVE",
+                                contentAdminUser.getId()));
+        src.changeAiProcessingPermission(true);
+        sourceRepository.saveAndFlush(src);
+
+        mockMvc.perform(
+                        get("/api/v1/admin/content/sources")
+                                .param("search", "Nguồn đủ metadata")
+                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].sourceUrl").value("https://a.example/x"))
+                .andExpect(jsonPath("$.items[0].author").value("Tác giả A"))
+                .andExpect(jsonPath("$.items[0].licenseUrl").value("https://a.example/l"))
+                .andExpect(jsonPath("$.items[0].attribution").value("Ghi công A"))
+                .andExpect(jsonPath("$.items[0].permissionNote").value("Đã xin phép"))
+                .andExpect(jsonPath("$.items[0].aiProcessingAllowed").value(true));
+
+        mockMvc.perform(
+                        put("/api/v1/admin/content/sources/{id}", src.getId())
+                                .with(csrf())
+                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new UpdateContentSourceRequest(
+                                                        "Nguồn đủ metadata (đổi tên)",
+                                                        "EXTERNAL",
+                                                        "https://a.example/x",
+                                                        "Tác giả A",
+                                                        "CC-BY",
+                                                        "https://a.example/l",
+                                                        "Ghi công A",
+                                                        "Đã xin phép",
+                                                        "ACTIVE"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.licenseUrl").value("https://a.example/l"))
+                .andExpect(jsonPath("$.aiProcessingAllowed").value(true));
     }
 
     @Test
@@ -1417,7 +1475,7 @@ class ContentEditingIntegrationTests {
         ContentRevision rev =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordId).get(0);
         authoringService.submitForReview(rev.getId(), contentAdminUser.getId());
-        authoringService.approve(rev.getId(), contentAdminUser.getId(), "Approved");
+        authoringService.approve(rev.getId(), TestReviewers.insert(jdbcTemplate), "Approved");
 
         // Archive source
         src.update(
@@ -1494,7 +1552,9 @@ class ContentEditingIntegrationTests {
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordId).get(0);
         authoringService.submitForReview(rev.getId(), contentAdminUser.getId());
         authoringService.approve(
-                rev.getId(), contentAdminUser.getId(), "Approved for preview/publish test");
+                rev.getId(),
+                TestReviewers.insert(jdbcTemplate),
+                "Approved for preview/publish test");
 
         // 2. Preview / Validate -> valid = false, field "sources" has error
         mockMvc.perform(
@@ -1651,7 +1711,7 @@ class ContentEditingIntegrationTests {
         ContentRevision revExtLic =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordExtLicenseId).get(0);
         authoringService.submitForReview(revExtLic.getId(), contentAdminUser.getId());
-        authoringService.approve(revExtLic.getId(), contentAdminUser.getId(), "Approved");
+        authoringService.approve(revExtLic.getId(), TestReviewers.insert(jdbcTemplate), "Approved");
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/{id}/validate", revExtLic.getId())
@@ -1716,7 +1776,8 @@ class ContentEditingIntegrationTests {
         ContentRevision revExtNote =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordExtNoteId).get(0);
         authoringService.submitForReview(revExtNote.getId(), contentAdminUser.getId());
-        authoringService.approve(revExtNote.getId(), contentAdminUser.getId(), "Approved");
+        authoringService.approve(
+                revExtNote.getId(), TestReviewers.insert(jdbcTemplate), "Approved");
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/{id}/validate", revExtNote.getId())
@@ -1772,7 +1833,7 @@ class ContentEditingIntegrationTests {
         ContentRevision revSelf =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordSelfId).get(0);
         authoringService.submitForReview(revSelf.getId(), contentAdminUser.getId());
-        authoringService.approve(revSelf.getId(), contentAdminUser.getId(), "Approved");
+        authoringService.approve(revSelf.getId(), TestReviewers.insert(jdbcTemplate), "Approved");
 
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/{id}/validate", revSelf.getId())
@@ -1946,7 +2007,7 @@ class ContentEditingIntegrationTests {
         ContentRevision revA =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordAId).get(0);
         authoringService.submitForReview(revA.getId(), contentAdminUser.getId());
-        authoringService.approve(revA.getId(), contentAdminUser.getId(), "Approved A");
+        authoringService.approve(revA.getId(), TestReviewers.insert(jdbcTemplate), "Approved A");
         authoringService.publish(revA.getId(), contentAdminUser.getId());
 
         // Archive Word A
@@ -2079,7 +2140,8 @@ class ContentEditingIntegrationTests {
         UUID wordV1RevId =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordId).get(0).getId();
         authoringService.submitForReview(wordV1RevId, contentAdminUser.getId());
-        authoringService.approve(wordV1RevId, contentAdminUser.getId(), "Approve Word v1");
+        authoringService.approve(
+                wordV1RevId, TestReviewers.insert(jdbcTemplate), "Approve Word v1");
         authoringService.publish(wordV1RevId, contentAdminUser.getId());
 
         // 2. Publish Deck D pinning Word v1
@@ -2096,7 +2158,8 @@ class ContentEditingIntegrationTests {
         UUID deckV1RevId =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(deckId).get(0).getId();
         authoringService.submitForReview(deckV1RevId, contentAdminUser.getId());
-        authoringService.approve(deckV1RevId, contentAdminUser.getId(), "Approve Deck v1");
+        authoringService.approve(
+                deckV1RevId, TestReviewers.insert(jdbcTemplate), "Approve Deck v1");
         authoringService.publish(deckV1RevId, contentAdminUser.getId());
 
         // Check Deck v1 dependency in DB points to wordV1RevId
@@ -2127,7 +2190,8 @@ class ContentEditingIntegrationTests {
                                 cloneWordAction.getResponse().getContentAsString(),
                                 "$.revisionId"));
         authoringService.submitForReview(wordV2RevId, contentAdminUser.getId());
-        authoringService.approve(wordV2RevId, contentAdminUser.getId(), "Approve Word v2");
+        authoringService.approve(
+                wordV2RevId, TestReviewers.insert(jdbcTemplate), "Approve Word v2");
         authoringService.publish(wordV2RevId, contentAdminUser.getId());
 
         // Word's current published revision is now wordV2RevId
@@ -2189,7 +2253,8 @@ class ContentEditingIntegrationTests {
 
         // Publish Deck v2 and verify dependency repository in DB
         authoringService.submitForReview(deckV2RevId, contentAdminUser.getId());
-        authoringService.approve(deckV2RevId, contentAdminUser.getId(), "Approve Deck v2");
+        authoringService.approve(
+                deckV2RevId, TestReviewers.insert(jdbcTemplate), "Approve Deck v2");
         authoringService.publish(deckV2RevId, contentAdminUser.getId());
 
         var depsV2 = dependencyRepository.findByIdParentRevisionId(deckV2RevId);
@@ -2381,7 +2446,7 @@ class ContentEditingIntegrationTests {
         ContentRevision v1 =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(itemId).get(0);
         authoringService.submitForReview(v1.getId(), contentAdminUser.getId());
-        authoringService.approve(v1.getId(), contentAdminUser.getId(), "OK");
+        authoringService.approve(v1.getId(), TestReviewers.insert(jdbcTemplate), "OK");
         authoringService.publish(v1.getId(), contentAdminUser.getId());
 
         org.springframework.test.context.transaction.TestTransaction.flagForCommit();
@@ -3027,7 +3092,7 @@ class ContentEditingIntegrationTests {
                 .andExpect(jsonPath("$.status").value(409));
 
         // 4. Approved revision (APPROVED, not yet PUBLISHED) -> still 409 Conflict
-        authoringService.approve(draftRev.getId(), contentAdminUser.getId(), "Approved");
+        authoringService.approve(draftRev.getId(), TestReviewers.insert(jdbcTemplate), "Approved");
 
         mockMvc.perform(
                         post("/api/v1/admin/content/items/{id}/unpublish", draftWordId)
@@ -3066,7 +3131,7 @@ class ContentEditingIntegrationTests {
         ContentRevision rev =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(wordId).get(0);
         authoringService.submitForReview(rev.getId(), contentAdminUser.getId());
-        authoringService.approve(rev.getId(), contentAdminUser.getId(), "Approved");
+        authoringService.approve(rev.getId(), TestReviewers.insert(jdbcTemplate), "Approved");
         authoringService.publish(rev.getId(), contentAdminUser.getId());
 
         ContentItem itemBefore = itemRepository.findById(wordId).orElseThrow();
@@ -3169,5 +3234,9 @@ class ContentEditingIntegrationTests {
                         Integer.class,
                         wordId);
         assertThat(archiveAuditCount).isEqualTo(1);
+    }
+
+    private com.masterenglish.api.infrastructure.security.UserPrincipal reviewerPrincipal() {
+        return TestReviewers.principal(userRepository, roleRepository);
     }
 }

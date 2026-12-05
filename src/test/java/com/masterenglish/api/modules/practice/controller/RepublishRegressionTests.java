@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
 import com.masterenglish.api.modules.content.repository.ContentRevisionRepository;
@@ -289,7 +290,8 @@ class RepublishRegressionTests {
                 item, type, admin.getId(), null, null, snapshot, "republish", sourceId);
         UUID draftId = revisions.findByContentItemIdOrderByVersionNoDesc(item).getFirst().getId();
         UUID reviewId = authoring.submitForReview(draftId, admin.getId()).getId();
-        UUID approvedId = authoring.approve(reviewId, admin.getId(), "Verified").getId();
+        UUID approvedId =
+                authoring.approve(reviewId, TestReviewers.insert(jdbc), "Verified").getId();
         authoring.publish(approvedId, admin.getId());
     }
 

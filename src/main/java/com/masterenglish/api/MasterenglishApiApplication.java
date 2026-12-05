@@ -1,6 +1,7 @@
 package com.masterenglish.api;
 
 import com.masterenglish.api.infrastructure.runner.ContentImportCommand;
+import com.masterenglish.api.infrastructure.runner.VocabularyEnrichCommand;
 import java.util.Arrays;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -13,6 +14,13 @@ public class MasterenglishApiApplication {
             ContentImportCommand.run(
                     Arrays.stream(args)
                             .filter(argument -> !argument.equals("--content-import"))
+                            .toArray(String[]::new));
+            return;
+        }
+        if (Arrays.asList(args).contains("--vocab-enrich")) {
+            VocabularyEnrichCommand.run(
+                    Arrays.stream(args)
+                            .filter(argument -> !argument.equals("--vocab-enrich"))
                             .toArray(String[]::new));
             return;
         }

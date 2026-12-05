@@ -94,9 +94,12 @@ public class MediaVerificationServiceImpl implements MediaVerificationService {
             try {
                 scratchFile = Files.createTempFile("me-media-verify-", ".tmp");
             } catch (IOException e) {
+                log.error(
+                        "Failed to create local scratch file for uploadRequestId={}: {}",
+                        uploadRequestId,
+                        e.getClass().getSimpleName());
                 throw new BusinessException(
-                        ErrorCode.INTERNAL_ERROR,
-                        "Failed to create local scratch file: " + e.getMessage());
+                        ErrorCode.INTERNAL_ERROR, "Failed to create local scratch file.");
             }
 
             MessageDigest digest;
@@ -163,8 +166,7 @@ public class MediaVerificationServiceImpl implements MediaVerificationService {
                 if (e instanceof BusinessException be) {
                     throw be;
                 }
-                throw new BusinessException(
-                        ErrorCode.VALIDATION_ERROR, "Media decoding rejected: " + e.getMessage());
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Media decoding rejected.");
             }
 
             // Re-check lease before writing to final storage destination

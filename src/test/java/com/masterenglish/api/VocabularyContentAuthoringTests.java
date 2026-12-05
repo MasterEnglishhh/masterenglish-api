@@ -126,7 +126,9 @@ class VocabularyContentAuthoringTests {
         assertThat(inReview.getStatus()).isEqualTo("IN_REVIEW");
 
         // 3. Approve
-        var approved = authoringService.approve(inReview.getId(), adminId, "Content verified");
+        var approved =
+                authoringService.approve(
+                        inReview.getId(), TestReviewers.insert(jdbc), "Content verified");
         assertThat(approved.getStatus()).isEqualTo("APPROVED");
 
         // 4. Publish

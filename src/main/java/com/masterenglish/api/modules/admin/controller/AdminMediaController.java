@@ -1,8 +1,10 @@
 package com.masterenglish.api.modules.admin.controller;
 
+import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
+import com.masterenglish.api.common.pagination.PageRequestUtils;
 import com.masterenglish.api.common.security.AuthenticatedUser;
 import com.masterenglish.api.common.security.CurrentUser;
 import com.masterenglish.api.modules.admin.dto.request.ReserveMediaUploadHttpRequest;
@@ -11,6 +13,7 @@ import jakarta.validation.Valid;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -69,8 +72,7 @@ public class AdminMediaController {
             return ResponseEntity.ok(result);
         } catch (IOException e) {
             throw new BusinessException(
-                    ErrorCode.VALIDATION_ERROR,
-                    "Failed to read request body stream: " + e.getMessage());
+                    ErrorCode.VALIDATION_ERROR, "Failed to read request body stream.");
         }
     }
 
@@ -107,11 +109,42 @@ public class AdminMediaController {
         return ResponseEntity.ok(status);
     }
 
+    @GetMapping("/assets")
+    public ResponseEntity<PageResponse<ContentEvents.MediaAssetView>> findAssets(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String mediaType,
+            @RequestParam(required = false) String search,
+            @CurrentUser AuthenticatedUser currentUser) {
+        return ResponseEntity.ok(
+                contentEvents.findMediaAssets(
+                        currentUser.getId(), mediaType, search, PageRequestUtils.of(page, size)));
+    }
+
     @GetMapping("/assets/{id}")
     public ResponseEntity<ContentEvents.MediaAssetView> getAsset(
             @PathVariable UUID id, @CurrentUser AuthenticatedUser currentUser) {
         ContentEvents.MediaAssetView asset = contentEvents.getMediaAsset(currentUser.getId(), id);
         return ResponseEntity.ok(asset);
+    }
+
+    /** Chuyển hướng tới URL ký sẵn 5 phút để xem hoặc nghe; quyền như xem chi tiết. */
+    @GetMapping("/assets/{id}/content")
+    public ResponseEntity<Void> assetContent(
+            @PathVariable UUID id, @CurrentUser AuthenticatedUser currentUser) {
+        contentEvents.getMediaAsset(currentUser.getId(), id);
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .location(
+                        contentEvents
+                                .mediaPlaybackLocation(id)
+                                .orElseThrow(
+                                        () ->
+                                                new BusinessException(
+                                                        ErrorCode.SERVICE_UNAVAILABLE,
+                                                        "Tệp media chưa sẵn sàng để xem.")))
+                .cacheControl(CacheControl.noStore())
+                .header("Referrer-Policy", "no-referrer")
+                .build();
     }
 
     @PostMapping("/assets/{id}/archive")

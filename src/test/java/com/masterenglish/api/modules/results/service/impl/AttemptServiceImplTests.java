@@ -3,11 +3,14 @@ package com.masterenglish.api.modules.results.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.RateLimitExceededException;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.IdentityEvents;
@@ -29,6 +32,7 @@ import com.masterenglish.api.modules.results.repository.AttemptRepository.Result
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultOptionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.ResultQuestionRow;
 import com.masterenglish.api.modules.results.repository.AttemptRepository.SavedAnswerRow;
+import com.masterenglish.api.modules.results.service.AttemptRateLimitStore;
 import com.masterenglish.api.modules.results.service.LockedAttempt;
 import com.masterenglish.api.modules.results.service.StartResult;
 import com.masterenglish.api.modules.results.service.SubmitReason;
@@ -46,6 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -606,6 +611,59 @@ class AttemptServiceImplTests {
         assertThat(txManager.inTransaction.get()).isFalse();
     }
 
+    @Test
+    void staleSealRetryChargesStartLimitOnce() {
+        PracticeEvents practiceEvents = mock(PracticeEvents.class);
+        when(practiceEvents.prepareSeal(any(), any()))
+                .thenThrow(
+                        new com.masterenglish.api.common.error.StaleSealSelectionException(
+                                "sealed sources changed"));
+        AttemptRateLimitStore store = mock(AttemptRateLimitStore.class);
+        AttemptServiceImpl service =
+                newServiceWithStore(
+                        mock(AttemptRepository.class),
+                        mock(AttemptGradingEngine.class),
+                        new TrackingTxManager(),
+                        practiceEvents,
+                        store);
+        UUID userId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        StartAttemptRequest request =
+                new StartAttemptRequest(
+                        new SourceRequest("GRAMMAR_TOPIC", null, UUID.randomUUID(), null), 5, null);
+
+        assertThatThrownBy(() -> service.start(userId, requestId.toString(), request))
+                .isInstanceOf(BusinessException.class);
+
+        verify(store, times(1)).checkAndRecord(eq("start_min"), eq(userId), any(), any(), anyInt());
+        verify(store, times(1))
+                .checkAndRecord(eq("start_hour"), eq(userId), any(), any(), anyInt());
+    }
+
+    private static AttemptServiceImpl newServiceWithStore(
+            AttemptRepository attempts,
+            AttemptGradingEngine gradingEngine,
+            PlatformTransactionManager txManager,
+            PracticeEvents practiceEvents,
+            AttemptRateLimitStore store) {
+        ObjectProvider<AttemptRateLimitStore> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(store);
+        return new AttemptServiceImpl(
+                mock(IdentityEvents.class),
+                practiceEvents,
+                mock(ContentEvents.class),
+                attempts,
+                gradingEngine,
+                txManager,
+                JsonMapper.builder().build(),
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                new ResultsQueryWindow(
+                        mock(com.masterenglish.api.common.events.NotificationEvents.class),
+                        Clock.fixed(NOW, ZoneOffset.UTC)),
+                mock(com.masterenglish.api.common.events.LearningEvents.class),
+                provider);
+    }
+
     private static AttemptServiceImpl newService(
             AttemptRepository attempts,
             AttemptGradingEngine gradingEngine,
@@ -622,7 +680,8 @@ class AttemptServiceImplTests {
                 new ResultsQueryWindow(
                         mock(com.masterenglish.api.common.events.NotificationEvents.class),
                         Clock.fixed(NOW, ZoneOffset.UTC)),
-                mock(com.masterenglish.api.common.events.LearningEvents.class));
+                mock(com.masterenglish.api.common.events.LearningEvents.class),
+                null);
     }
 
     private static final class TrackingTxManager implements PlatformTransactionManager {

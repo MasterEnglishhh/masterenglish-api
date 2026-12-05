@@ -40,6 +40,14 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, UUID> 
     List<Object[]> countActiveSessionsForUsers(
             @Param("userIds") java.util.Collection<UUID> userIds, @Param("now") Instant now);
 
+    /**
+     * shortcut: phiên cũ bị dọn thì mất mốc đăng nhập, thêm cột users.last_login_at nếu cần giữ
+     * lâu.
+     */
+    @Query(
+            "SELECT s.user.id, max(s.createdAt) FROM AuthSession s WHERE s.user.id IN :userIds GROUP BY s.user.id")
+    List<Object[]> findLastLoginForUsers(@Param("userIds") java.util.Collection<UUID> userIds);
+
     @org.springframework.data.jpa.repository.Modifying
     @Query(
             "UPDATE AuthSession s SET s.revokedAt = :now, s.revokeReason = :reason WHERE s.user.id = :userId AND s.revokedAt IS NULL")
@@ -47,4 +55,20 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, UUID> 
             @Param("userId") UUID userId,
             @Param("reason") com.masterenglish.api.modules.identity.entity.RevokeReason reason,
             @Param("now") Instant now);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM auth_sessions
+                    WHERE id IN (
+                        SELECT id FROM auth_sessions
+                        WHERE expires_at < :cutoff
+                           OR (revoked_at IS NOT NULL AND revoked_at < :cutoff)
+                        ORDER BY expires_at ASC
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteExpiredSessions(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
 }

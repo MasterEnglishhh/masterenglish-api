@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.content.entity;
 
+import com.masterenglish.api.common.security.IpAddressNormalizer;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -13,6 +14,8 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.ColumnTransformer;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -82,6 +85,12 @@ public class AuditLog {
         }
         if (createdAt == null) {
             createdAt = Instant.now();
+        }
+        // Lấy IP tại một chỗ cho mọi nơi tạo audit; tác vụ nền không có request thì để trống.
+        if (ipAddress == null
+                && RequestContextHolder.getRequestAttributes()
+                        instanceof ServletRequestAttributes web) {
+            ipAddress = IpAddressNormalizer.normalize(web.getRequest().getRemoteAddr());
         }
     }
 }

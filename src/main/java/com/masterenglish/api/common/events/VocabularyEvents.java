@@ -3,6 +3,7 @@ package com.masterenglish.api.common.events;
 import com.masterenglish.api.common.api.WordSenseCardDto;
 import com.masterenglish.api.common.events.AiTutorEvents.Resource;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -22,6 +23,13 @@ public class VocabularyEvents {
 
     public Optional<WordSenseCardDto> getCardBySenseId(UUID senseId) {
         return events.request(reply -> new SenseCardRequested(senseId, reply));
+    }
+
+    public Map<UUID, WordSenseCardDto> getCardsBySenseIds(Set<UUID> senseIds) {
+        if (senseIds == null || senseIds.isEmpty()) {
+            return Map.of();
+        }
+        return events.request(reply -> new SenseCardsByIdsRequested(Set.copyOf(senseIds), reply));
     }
 
     public void requireWord(UUID wordId) {
@@ -44,6 +52,17 @@ public class VocabularyEvents {
         return events.request(reply -> new AiTutorDecksRequested(List.copyOf(senseIds), reply));
     }
 
+    /** Nghĩa của các từ đã xuất bản khớp {@code query}, lấy tối đa {@code wordLimit} từ. */
+    public List<SenseOption> searchPublishedSenses(String query, int wordLimit) {
+        return events.request(reply -> new PublishedSensesSearchRequested(query, wordLimit, reply));
+    }
+
+    public record SenseOption(
+            UUID senseId, String lemma, String partOfSpeech, String cefrLevel, String meaningVi) {}
+
+    public record PublishedSensesSearchRequested(
+            String query, int wordLimit, EventReply<List<SenseOption>> reply) {}
+
     public record DeckSummaryView(UUID id, String title, String level) {}
 
     public record ActiveDecksByIdsRequested(
@@ -54,6 +73,9 @@ public class VocabularyEvents {
     public record DeckCardsRequested(UUID deckId, EventReply<List<WordSenseCardDto>> reply) {}
 
     public record SenseCardRequested(UUID senseId, EventReply<Optional<WordSenseCardDto>> reply) {}
+
+    public record SenseCardsByIdsRequested(
+            Set<UUID> senseIds, EventReply<Map<UUID, WordSenseCardDto>> reply) {}
 
     public record WordAccessRequested(UUID wordId, EventReply<Void> reply) {}
 

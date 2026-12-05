@@ -7,6 +7,7 @@ import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.SnapshotValidationRequested;
+import com.masterenglish.api.common.validation.NoHtmlValidator;
 import com.masterenglish.api.modules.vocabulary.repository.WordSenseExampleRepository;
 import com.masterenglish.api.modules.vocabulary.repository.WordSenseRepository;
 import java.util.HashSet;
@@ -66,10 +67,12 @@ public class VocabularySnapshotValidator {
         if (!root.isObject()) fail("Snapshot data must be an object.");
         if ("WORD".equals(type)) {
             fields(root, "lemma", "language_code", "ipa", "audio_media_id", "senses");
-            required(root, "lemma");
+            rejectHtmlOrControl(required(root, "lemma"), "lemma");
             length(root, "lemma", 150);
             length(root, "language_code", 10);
+            rejectOptionalHtmlOrControl(root, "language_code");
             length(root, "ipa", 150);
+            rejectOptionalHtmlOrControl(root, "ipa");
             validateAudioMedia(root);
             array(root, "senses");
             Set<UUID> ids = new HashSet<>();
@@ -92,7 +95,8 @@ public class VocabularySnapshotValidator {
                 if (!POS.contains(required(sense, "part_of_speech"))
                         || !LEVELS.contains(required(sense, "cefr_level")))
                     fail("Invalid sense filters.");
-                required(sense, "meaning_vi");
+                rejectHtmlOrControl(required(sense, "meaning_vi"), "meaning_vi");
+                rejectOptionalHtmlOrControl(sense, "definition_en");
                 validateAudioMedia(sense);
                 if (senses.findWordId(id).filter(owner -> !owner.equals(itemId)).isPresent())
                     fail("A sense cannot move to another word.");
@@ -104,7 +108,8 @@ public class VocabularySnapshotValidator {
                     if (!allExamples.add(id(example, "id"))
                             || !examplePositions.add(positive(example, "position")))
                         fail("Duplicate example.");
-                    required(example, "example_en");
+                    rejectHtmlOrControl(required(example, "example_en"), "example_en");
+                    rejectOptionalHtmlOrControl(example, "example_vi");
                     if (examples.findWordSenseId(id(example, "id"))
                             .filter(owner -> !owner.equals(id))
                             .isPresent()) fail("An example cannot move to another sense.");
@@ -112,8 +117,9 @@ public class VocabularySnapshotValidator {
             }
         } else if ("DECK".equals(type)) {
             fields(root, "title", "description", "level", "members");
-            required(root, "title");
+            rejectHtmlOrControl(required(root, "title"), "title");
             length(root, "title", 200);
+            rejectOptionalHtmlOrControl(root, "description");
             array(root, "members");
             if (root.hasNonNull("level") && !LEVELS.contains(root.path("level").asText()))
                 fail("Invalid deck level.");
@@ -202,6 +208,18 @@ public class VocabularySnapshotValidator {
             return UUID.fromString(required(node, field));
         } catch (IllegalArgumentException ex) {
             throw invalid("Invalid " + field);
+        }
+    }
+
+    private static void rejectOptionalHtmlOrControl(JsonNode node, String field) {
+        if (node.hasNonNull(field) && node.path(field).isTextual()) {
+            rejectHtmlOrControl(node.path(field).asText(), field);
+        }
+    }
+
+    private static void rejectHtmlOrControl(String value, String field) {
+        if (NoHtmlValidator.containsHtmlOrControlChars(value)) {
+            fail(field + " contains unsupported HTML or control characters.");
         }
     }
 

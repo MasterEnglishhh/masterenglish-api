@@ -19,10 +19,16 @@ import com.masterenglish.api.modules.admin.dto.request.LockUserRequest;
 import com.masterenglish.api.modules.admin.dto.request.UpdateFeatureFlagRequest;
 import com.masterenglish.api.modules.admin.dto.request.UpdateRolesRequest;
 import com.masterenglish.api.modules.admin.repository.FeatureFlagRepository;
+import com.masterenglish.api.modules.content.entity.ImportJob;
+import com.masterenglish.api.modules.content.entity.MediaAsset;
 import com.masterenglish.api.modules.content.repository.ContentRevisionRepository;
+import com.masterenglish.api.modules.content.repository.ImportJobRepository;
+import com.masterenglish.api.modules.content.repository.MediaAssetRepository;
 import com.masterenglish.api.modules.content.service.ContentAdminService;
+import com.masterenglish.api.modules.identity.entity.AuthSession;
 import com.masterenglish.api.modules.identity.entity.Role;
 import com.masterenglish.api.modules.identity.entity.User;
+import com.masterenglish.api.modules.identity.repository.AuthSessionRepository;
 import com.masterenglish.api.modules.identity.repository.RoleRepository;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import java.time.Instant;
@@ -65,6 +71,9 @@ class AdminApiIntegrationTests {
     @Autowired private RoleRepository roleRepository;
     @Autowired private FeatureFlagRepository featureFlags;
     @Autowired private ContentRevisionRepository revisions;
+    @Autowired private AuthSessionRepository sessions;
+    @Autowired private MediaAssetRepository mediaAssets;
+    @Autowired private ImportJobRepository importJobs;
     @MockitoSpyBean private ContentAdminService content;
 
     private MockMvc mockMvc;
@@ -117,8 +126,7 @@ class AdminApiIntegrationTests {
                 .andExpect(jsonPath("$").isArray())
                 .andExpect(jsonPath("$[0].changePercent").doesNotExist())
                 .andExpect(jsonPath("$[1].changePercent").doesNotExist())
-                .andExpect(jsonPath("$[3].value").value("Chưa có dữ liệu"))
-                .andExpect(jsonPath("$[3].changePercent").doesNotExist());
+                .andExpect(jsonPath("$[3]").doesNotExist());
 
         mockMvc.perform(
                         get("/api/v1/admin/overview/activities")
@@ -241,7 +249,8 @@ class AdminApiIntegrationTests {
                         List.of("Courage and resilience are essential."),
                         List.of("Lòng dũng cảm và sự kiên cường là cần thiết."),
                         null,
-                        "Thêm từ vựng mới");
+                        "Thêm từ vựng mới",
+                        null);
 
         mockMvc.perform(
                         post("/api/v1/admin/content/words")
@@ -389,7 +398,9 @@ class AdminApiIntegrationTests {
         postJson(
                 "/api/v1/admin/content/revisions/" + revisionId + "/approve",
                 Map.of("reviewNote", "ok"),
-                admin,
+                SecurityMockMvcRequestPostProcessors.user(
+                        com.masterenglish.api.TestReviewers.principal(
+                                userRepository, roleRepository)),
                 200);
         postJson(
                 "/api/v1/admin/content/revisions/" + revisionId + "/publish", Map.of(), admin, 200);
@@ -434,6 +445,143 @@ class AdminApiIntegrationTests {
                 word.path("id").asText(), members.get(0).path("word_id").asText());
         org.junit.jupiter.api.Assertions.assertEquals(
                 revisionId, members.get(0).path("pinned_word_revision_id").asText());
+
+        // Phản hồi tạo bộ thẻ dùng đúng loại mà danh sách và DB dùng.
+        org.junit.jupiter.api.Assertions.assertEquals("DECK", deck.path("type").asText());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "Admin Content", deck.path("author").asText());
+
+        // Danh sách hiện tên người tạo và người duyệt, không phải "Admin" cứng hay UUID.
+        mockMvc.perform(get("/api/v1/admin/content/items").param("size", "100").with(admin))
+                .andExpect(status().isOk())
+                .andExpect(
+                        jsonPath("$.items[?(@.title=='pinnedword')].author").value("Admin Content"))
+                .andExpect(
+                        jsonPath("$.items[?(@.title=='pinnedword')].reviewer").value("Viewer Re"));
+    }
+
+    @Test
+    @DisplayName("Admin Users - đăng nhập cuối lấy từ phiên mới nhất, audit ghi IP người thao tác")
+    void lastLoginAndAuditIp_areRecorded() throws Exception {
+        var admin =
+                SecurityMockMvcRequestPostProcessors.user(UserPrincipal.create(systemAdminUser));
+        Instant first = Instant.parse("2026-11-01T01:00:00Z");
+        Instant latest = Instant.parse("2026-11-02T01:00:00Z");
+        for (Instant loggedInAt : List.of(first, latest)) {
+            sessions.saveAndFlush(
+                    new AuthSession(
+                            learnerUser,
+                            "127.0.0.1",
+                            "test",
+                            loggedInAt.plusSeconds(60),
+                            loggedInAt));
+        }
+
+        mockMvc.perform(get("/api/v1/admin/users/{id}", learnerUser.getId()).with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastLoginAt").value(latest.toString()));
+        mockMvc.perform(get("/api/v1/admin/users?search=learner@test.com").with(admin))
+                .andExpect(jsonPath("$.items[0].lastLoginAt").value(latest.toString()));
+
+        mockMvc.perform(
+                        post("/api/v1/admin/users/{id}/revoke-sessions", learnerUser.getId())
+                                .with(csrf())
+                                .with(admin)
+                                .with(
+                                        request -> {
+                                            request.setRemoteAddr("203.0.113.9");
+                                            return request;
+                                        }))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/admin/system/audit-logs").with(admin))
+                .andExpect(jsonPath("$.items[0].action").value("SESSIONS_REVOKED"))
+                .andExpect(jsonPath("$.items[0].ipAddress").value("203.0.113.9"));
+    }
+
+    @Test
+    @DisplayName("Admin - danh sách media và import chỉ gồm của chính mình, chi tiết có lý do khóa")
+    void ownedListsAndLockReason() throws Exception {
+        var owner =
+                SecurityMockMvcRequestPostProcessors.user(UserPrincipal.create(contentAdminUser));
+        UUID mine = UUID.randomUUID();
+        for (var entry :
+                Map.of(mine, contentAdminUser.getId(), UUID.randomUUID(), systemAdminUser.getId())
+                        .entrySet()) {
+            mediaAssets.saveAndFlush(
+                    new MediaAsset(
+                            entry.getKey(),
+                            "IMAGE",
+                            null,
+                            "a.png",
+                            "image/png",
+                            null,
+                            entry.getValue(),
+                            "PENDING"));
+            importJobs.saveAndFlush(
+                    new ImportJob(
+                            entry.getKey(),
+                            entry.getValue(),
+                            UUID.randomUUID(),
+                            "0".repeat(64),
+                            "VOCABULARY_CSV",
+                            "default",
+                            "words.csv",
+                            "bucket",
+                            "import/" + entry.getKey(),
+                            10L,
+                            "0".repeat(64),
+                            Instant.now().plusSeconds(60)));
+        }
+
+        for (String path : List.of("/api/v1/admin/media/assets", "/api/v1/admin/import/jobs")) {
+            mockMvc.perform(get(path).with(owner))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalItems").value(1))
+                    .andExpect(jsonPath("$.items[0].id").value(mine.toString()));
+            mockMvc.perform(get(path + "?size=101").with(owner)).andExpect(status().isBadRequest());
+            mockMvc.perform(
+                            get(path)
+                                    .with(
+                                            SecurityMockMvcRequestPostProcessors.user(
+                                                    UserPrincipal.create(learnerUser))))
+                    .andExpect(status().isForbidden());
+        }
+
+        var admin =
+                SecurityMockMvcRequestPostProcessors.user(UserPrincipal.create(systemAdminUser));
+        mockMvc.perform(
+                        post("/api/v1/admin/users/{id}/lock", learnerUser.getId())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new LockUserRequest("Spam đăng ký", null)))
+                                .with(csrf())
+                                .with(admin))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/admin/users/{id}", learnerUser.getId()).with(admin))
+                .andExpect(jsonPath("$.lockReason").value("Spam đăng ký"));
+    }
+
+    @Test
+    @DisplayName("Admin System - nhật ký và hoạt động gần đây hiện email, tên người thực hiện")
+    void auditAndActivities_showActorEmailAndName() throws Exception {
+        var admin =
+                SecurityMockMvcRequestPostProcessors.user(UserPrincipal.create(systemAdminUser));
+        content.recordAuditLog(
+                systemAdminUser.getId(),
+                "UPDATE_ROLES",
+                "USER",
+                systemAdminUser.getId(),
+                "{}",
+                "Đổi vai trò");
+
+        mockMvc.perform(get("/api/v1/admin/system/audit-logs").with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].actorEmail").value("sysadmin@test.com"));
+        mockMvc.perform(get("/api/v1/admin/overview/activities").with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].actorEmail").value("sysadmin@test.com"))
+                .andExpect(jsonPath("$[0].actorName").value("Admin System"));
     }
 
     @Test
@@ -462,6 +610,7 @@ class AdminApiIntegrationTests {
                         "ADJECTIVE",
                         "B2",
                         "kiên định",
+                        null,
                         null,
                         null,
                         null,
@@ -558,7 +707,10 @@ class AdminApiIntegrationTests {
                                         SecurityMockMvcRequestPostProcessors.user(
                                                 UserPrincipal.create(systemAdminUser))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isArray());
+                .andExpect(jsonPath("$[?(@.key=='ai_tutor_chat')].controllable").value(true))
+                .andExpect(jsonPath("$[?(@.key=='r2_direct_upload')].controllable").value(false))
+                .andExpect(
+                        jsonPath("$[?(@.key=='srs_spaced_repetition')].controllable").value(false));
 
         // AI flag is writable by the system administrator
         UpdateFeatureFlagRequest flagReq = new UpdateFeatureFlagRequest(false);

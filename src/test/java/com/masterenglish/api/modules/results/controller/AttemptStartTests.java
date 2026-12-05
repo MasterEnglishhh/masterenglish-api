@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.events.ResultsEvents.AttemptSubmitted;
 import com.masterenglish.api.infrastructure.runner.LocalM05SeedRunner;
@@ -592,7 +593,8 @@ class AttemptStartTests {
         authoring.createItemWithDraft(item, type, author, null, null, snapshot, "draft", sourceId);
         UUID draftId = revisions.findByContentItemIdOrderByVersionNoDesc(item).getFirst().getId();
         UUID inReviewId = authoring.submitForReview(draftId, author).getId();
-        UUID approvedId = authoring.approve(inReviewId, author, "Verified").getId();
+        UUID approvedId =
+                authoring.approve(inReviewId, TestReviewers.insert(jdbc), "Verified").getId();
         authoring.publish(approvedId, author);
     }
 

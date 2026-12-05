@@ -49,6 +49,12 @@ public class IdentityEvents {
 
     public record VerifyContentAuthor(UUID userId, EventReply<Void> reply) {}
 
+    public boolean isSystemAdmin(UUID userId) {
+        return events.request(reply -> new CheckSystemAdmin(userId, reply));
+    }
+
+    public record CheckSystemAdmin(UUID userId, EventReply<Boolean> reply) {}
+
     public PageResponse<UserView> findUsers(
             String search, RoleCode role, String status, Pageable pageable) {
         return events.request(reply -> new AdminFindUsers(search, role, status, pageable, reply));
@@ -129,6 +135,15 @@ public class IdentityEvents {
     public Map<UUID, String> findActiveEmails(Set<UUID> userIds) {
         return events.request(reply -> new ActiveEmailsRequested(Set.copyOf(userIds), reply));
     }
+
+    /** Email and display name of the given users, whatever their status. */
+    public Map<UUID, UserLabel> findUserLabels(Set<UUID> userIds) {
+        return events.request(reply -> new UserLabelsRequested(Set.copyOf(userIds), reply));
+    }
+
+    public record UserLabel(String email, String displayName) {}
+
+    public record UserLabelsRequested(Set<UUID> userIds, EventReply<Map<UUID, UserLabel>> reply) {}
 
     /**
      * Verified ACTIVE learners (excluding CONTENT_ADMIN and SYSTEM_ADMIN) eligible for content

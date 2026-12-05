@@ -9,5 +9,9 @@ public interface PronunciationStorage {
 
     void put(String key, Path file, String checksum);
 
+    default boolean existsWithChecksum(String key, String checksum) {
+        return false;
+    }
+
     URI signGet(String key);
 }

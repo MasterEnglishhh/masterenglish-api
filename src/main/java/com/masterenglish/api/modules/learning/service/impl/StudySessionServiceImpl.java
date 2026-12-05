@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -239,9 +240,12 @@ public class StudySessionServiceImpl implements StudySessionService {
 
     @Override
     @Transactional(readOnly = true)
-    public Set<LocalDate> findActivityLocalDays(UUID userId) {
+    public Set<LocalDate> findActivityLocalDays(UUID userId, String timezone) {
         Objects.requireNonNull(userId, "userId must not be null");
-        return Set.copyOf(studySessions.findDistinctLocalDaysWithActiveStudy(userId));
+        String validZone = TimeZones.requireCanonical(timezone);
+        return studySessions.findDistinctActivityLocalDays(userId, validZone).stream()
+                .map(LocalDate::parse)
+                .collect(Collectors.toSet());
     }
 
     private long getDailyStudySecondsInternal(UUID userId, LocalDate localDay) {

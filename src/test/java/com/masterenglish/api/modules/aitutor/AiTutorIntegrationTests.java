@@ -8,6 +8,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.*;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.ai.AiGeneration;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
@@ -174,7 +175,7 @@ class AiTutorIntegrationTests {
                 source);
         var revision = revisions.findByContentItemIdOrderByVersionNoDesc(id).getFirst().getId();
         authoring.submitForReview(revision, actor);
-        authoring.approve(revision, actor, "Fixture");
+        authoring.approve(revision, TestReviewers.insert(db), "Fixture");
         authoring.publish(revision, actor);
     }
 
@@ -733,7 +734,7 @@ class AiTutorIntegrationTests {
                 "Change current question",
                 publisher);
         authoring.submitForReview(draft.getId(), publisher);
-        authoring.approve(draft.getId(), publisher, "Fixture");
+        authoring.approve(draft.getId(), TestReviewers.insert(db), "Fixture");
         authoring.publish(draft.getId(), publisher);
 
         var resultsBefore = body(practice.results(learner, attempt));
@@ -770,6 +771,50 @@ class AiTutorIntegrationTests {
                                 Long.class,
                                 learner.getId()))
                 .isEqualTo(7000L);
+        verify(provider, times(1)).generate(any(), any(), any());
+    }
+
+    @Test
+    void providerRateLimitSavesFailedLifecycleReleasesReservationAndReplaysIdempotently()
+            throws Exception {
+        submit();
+        UUID key = UUID.randomUUID();
+        doThrow(
+                        new AiGeneration.Failure(
+                                "AI_PROVIDER_RATE_LIMITED",
+                                false,
+                                "AI provider rate limit exceeded."))
+                .when(provider)
+                .generate(any(), any(), any());
+
+        var mvcResult = ask(key);
+        assertThat(mvcResult.getResponse().getStatus()).isEqualTo(200);
+        var response = body(mvcResult);
+        assertThat(response.path("status").asText()).isEqualTo("FAILED");
+        assertThat(response.path("errorCode").asText()).isEqualTo("AI_PROVIDER_RATE_LIMITED");
+        assertThat(response.path("answer").isNull()).isTrue();
+        assertThat(body(ask(key))).isEqualTo(response);
+
+        var row =
+                db.queryForMap(
+                        "SELECT status, error_code, input_tokens, output_tokens, estimated_cost_micros FROM ai_requests WHERE user_id=? AND idempotency_key=?",
+                        learner.getId(),
+                        key);
+        assertThat(row.get("status")).isEqualTo("FAILED");
+        assertThat(row.get("error_code")).isEqualTo("AI_PROVIDER_RATE_LIMITED");
+        assertThat(row.get("input_tokens")).isEqualTo(0);
+        assertThat(row.get("output_tokens")).isEqualTo(0);
+        assertThat(((Number) row.get("estimated_cost_micros")).longValue()).isZero();
+
+        var usage =
+                db.queryForMap(
+                        "SELECT requests, used_tokens, reserved_tokens, estimated_cost, reserved_cost FROM ai_daily_usage WHERE user_id=?",
+                        learner.getId());
+        assertThat(((Number) usage.get("requests")).longValue()).isOne();
+        assertThat(((Number) usage.get("used_tokens")).longValue()).isZero();
+        assertThat(((Number) usage.get("reserved_tokens")).longValue()).isZero();
+        assertThat(((Number) usage.get("estimated_cost")).longValue()).isZero();
+        assertThat(((Number) usage.get("reserved_cost")).longValue()).isZero();
         verify(provider, times(1)).generate(any(), any(), any());
     }
 
@@ -1001,7 +1046,7 @@ class AiTutorIntegrationTests {
                 "Change fixture",
                 publisher);
         authoring.submitForReview(draft.getId(), publisher);
-        authoring.approve(draft.getId(), publisher, "Fixture");
+        authoring.approve(draft.getId(), TestReviewers.insert(db), "Fixture");
         authoring.publish(draft.getId(), publisher);
         startAttempt();
         submit();

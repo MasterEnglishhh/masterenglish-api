@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.identity.service.impl;
 
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.IdentityEvents;
 import com.masterenglish.api.common.events.IdentityEvents.DailyGoalTarget;
 import com.masterenglish.api.common.events.IdentityEvents.LearningGoalView;
 import com.masterenglish.api.modules.identity.dto.request.ChangePasswordRequest;
@@ -165,6 +166,19 @@ public class UserServiceImpl implements UserService {
         if (userIds.isEmpty()) return Map.of();
         return userRepository.findAllByIdInAndStatus(userIds, UserStatus.ACTIVE).stream()
                 .collect(Collectors.toMap(User::getId, User::getEmail));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, IdentityEvents.UserLabel> findUserLabels(Set<UUID> userIds) {
+        if (userIds.isEmpty()) return Map.of();
+        return userRepository.findAllById(userIds).stream()
+                .collect(
+                        Collectors.toMap(
+                                User::getId,
+                                user ->
+                                        new IdentityEvents.UserLabel(
+                                                user.getEmail(), user.getDisplayName())));
     }
 
     @Override

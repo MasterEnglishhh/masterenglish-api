@@ -9,6 +9,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.storage.PronunciationStorage;
 import com.masterenglish.api.infrastructure.security.UserPrincipal;
@@ -341,7 +342,7 @@ class SnapshotImmutabilityTests {
                 sourceId);
         UUID revId = revisions.findByContentItemIdOrderByVersionNoDesc(itemId).get(0).getId();
         authoring.submitForReview(revId, adminId);
-        authoring.approve(revId, adminId, "OK");
+        authoring.approve(revId, TestReviewers.insert(jdbc), "OK");
         authoring.publish(revId, adminId);
     }
 

@@ -10,10 +10,33 @@ import org.springframework.stereotype.Component;
 class ContentAdminEventHandler {
     private final ContentAdminService admin;
     private final ImportJobService importJobs;
+    private final ContentBundleService bundles;
+    private final ImportBatchReviewService importReview;
 
-    ContentAdminEventHandler(ContentAdminService admin, ImportJobService importJobs) {
+    ContentAdminEventHandler(
+            ContentAdminService admin,
+            ImportJobService importJobs,
+            ContentBundleService bundles,
+            ImportBatchReviewService importReview) {
         this.admin = admin;
         this.importJobs = importJobs;
+        this.bundles = bundles;
+        this.importReview = importReview;
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminReviewImportJob event) {
+        event.reply().complete(importReview.review(event.jobId(), event.actorId(), event.action()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminSubmitBundle event) {
+        event.reply().complete(bundles.submit(event.setId(), event.actorId()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminPublishBundle event) {
+        event.reply().complete(bundles.publish(event.setId(), event.actorId()));
     }
 
     @EventListener
@@ -26,6 +49,11 @@ class ContentAdminEventHandler {
                                 event.contentType(),
                                 event.status(),
                                 event.pageable()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminFindContentItemsByIds event) {
+        event.reply().complete(admin.findContentItemsByIds(event.ids()));
     }
 
     @EventListener
@@ -216,6 +244,30 @@ class ContentAdminEventHandler {
     }
 
     @EventListener
+    void on(ContentEvents.AdminFindMediaAssets event) {
+        event.reply()
+                .complete(
+                        admin.findMediaAssets(
+                                event.actorId(),
+                                event.mediaType(),
+                                event.search(),
+                                event.pageable()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminFindImportJobs event) {
+        event.reply().complete(importJobs.findJobs(event.actorId(), event.pageable()));
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminFindLatestAuditReason event) {
+        event.reply()
+                .complete(
+                        admin.findLatestAuditReason(
+                                event.action(), event.entityType(), event.entityId()));
+    }
+
+    @EventListener
     void on(ContentEvents.AdminGetMediaAsset event) {
         event.reply().complete(admin.getMediaAsset(event.actorId(), event.assetId()));
     }
@@ -235,7 +287,8 @@ class ContentAdminEventHandler {
                                     event.requestId(),
                                     event.namespace(),
                                     event.originalFilename(),
-                                    event.fileBytes()));
+                                    event.fileBytes(),
+                                    event.sourceId()));
         } else {
             event.reply()
                     .complete(
@@ -244,7 +297,8 @@ class ContentAdminEventHandler {
                                     event.requestId(),
                                     event.namespace(),
                                     event.originalFilename(),
-                                    event.fileBytes()));
+                                    event.fileBytes(),
+                                    event.sourceId()));
         }
     }
 

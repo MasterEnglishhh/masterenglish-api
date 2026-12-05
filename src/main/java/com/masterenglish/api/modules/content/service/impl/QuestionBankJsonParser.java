@@ -3,8 +3,10 @@ package com.masterenglish.api.modules.content.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.validation.NoHtmlValidator;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CharsetDecoder;
@@ -19,6 +21,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -26,11 +29,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class QuestionBankJsonParser {
 
-    private static final Pattern HTML_PATTERN = Pattern.compile("<\\s*/?\\s*[a-zA-Z!]");
     private static final Pattern BLANK_PATTERN = Pattern.compile("\\{\\{blank:([^}]+)\\}\\}");
 
     private static final Set<String> ROOT_ALLOWED_FIELDS =
-            Set.of("schema_version", "items", "metadata", "namespace");
+            Set.of("schema_version", "items", "metadata", "namespace", "source_id", "set");
     private static final Set<String> ROW_COMMON_FIELDS =
             Set.of(
                     "type",
@@ -58,6 +60,8 @@ public class QuestionBankJsonParser {
         this.mapper = mapper;
     }
 
+    record FieldError(String field, String message) {}
+
     public record ParsedRow(
             int rowNumber,
             String inputHash,
@@ -71,7 +75,10 @@ public class QuestionBankJsonParser {
     public record ParseResult(
             List<ParsedRow> rows, int totalRows, int validRows, int invalidRows) {}
 
-    public ParseResult parse(byte[] jsonBytes, Set<UUID> existingSourceIds) {
+    public ParseResult parse(
+            byte[] jsonBytes,
+            Set<UUID> existingSourceIds,
+            Function<String, List<SimpleImportNormalizer.MediaRef>> mediaByFilename) {
         if (jsonBytes == null || jsonBytes.length == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "JSON file is empty");
         }
@@ -93,8 +100,7 @@ public class QuestionBankJsonParser {
         try {
             root = mapper.readTree(jsonBytes);
         } catch (Exception e) {
-            throw new BusinessException(
-                    ErrorCode.VALIDATION_ERROR, "Malformed JSON content: " + e.getMessage());
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Malformed JSON content.");
         }
 
         if (!root.isObject()) {
@@ -130,6 +136,11 @@ public class QuestionBankJsonParser {
                     ErrorCode.PAYLOAD_TOO_LARGE, "Item count exceeds 5,000 logical items limit.");
         }
 
+        String defaultSourceId = text(root, "source_id");
+        if (root.has("set")) {
+            validateSet(root.path("set"), defaultSourceId, existingSourceIds);
+        }
+
         List<ParsedRow> parsedRows = new ArrayList<>(items.size());
         Set<String> seenExternalKeys = new HashSet<>();
         int validCount = 0;
@@ -138,7 +149,7 @@ public class QuestionBankJsonParser {
         for (int i = 0; i < items.size(); i++) {
             int rowNumber = i + 1;
             JsonNode itemNode = items.get(i);
-            List<String> errors = new ArrayList<>();
+            List<FieldError> errors = new ArrayList<>();
 
             if (!itemNode.isObject()) {
                 parsedRows.add(
@@ -148,21 +159,38 @@ public class QuestionBankJsonParser {
                                 "row_" + rowNumber,
                                 "{}",
                                 "INVALID",
-                                serializeErrors(List.of("Mỗi item phải là một JSON object.")),
+                                serializeErrors(
+                                        List.of(
+                                                new FieldError(
+                                                        "item",
+                                                        "Mỗi item phải là một JSON object."))),
                                 null,
                                 "UNKNOWN"));
                 invalidCount++;
                 continue;
             }
 
+            // Băm theo dòng gốc: dạng rút gọn sinh id mới ở mỗi lần phân tích
+            String inputHash = sha256Hex(itemNode.toString());
+            if (SimpleImportNormalizer.isSimple(itemNode)) {
+                itemNode =
+                        SimpleImportNormalizer.normalize(
+                                (ObjectNode) itemNode, defaultSourceId, mediaByFilename, errors);
+            } else if (defaultSourceId != null
+                    && !defaultSourceId.isBlank()
+                    && !itemNode.hasNonNull("source_id")
+                    && !itemNode.hasNonNull("source_ids")) {
+                ((ObjectNode) itemNode).put("source_id", defaultSourceId);
+            }
+
             String externalKey = text(itemNode, "external_key");
             if (externalKey == null || externalKey.isBlank()) {
-                errors.add("external_key là bắt buộc.");
+                err(errors, "external_key", "external_key là bắt buộc.");
                 externalKey = "row_" + rowNumber;
             } else if (externalKey.length() > 80) {
-                errors.add("external_key không được vượt quá 80 ký tự.");
+                err(errors, "external_key", "external_key không được vượt quá 80 ký tự.");
             } else if (!seenExternalKeys.add(externalKey)) {
-                errors.add("external_key bị trùng lặp: " + externalKey);
+                err(errors, "external_key", "external_key bị trùng lặp: " + externalKey);
             }
 
             UUID sourceId = null;
@@ -170,10 +198,13 @@ public class QuestionBankJsonParser {
                 try {
                     sourceId = UUID.fromString(itemNode.path("source_id").asText().strip());
                     if (!existingSourceIds.contains(sourceId)) {
-                        errors.add("source_id không tồn tại hoặc không ACTIVE: " + sourceId);
+                        err(
+                                errors,
+                                "source_id",
+                                "source_id không tồn tại hoặc không ACTIVE: " + sourceId);
                     }
                 } catch (Exception ex) {
-                    errors.add("source_id không phải là UUID hợp lệ.");
+                    err(errors, "source_id", "source_id không phải là UUID hợp lệ.");
                 }
             }
 
@@ -185,7 +216,7 @@ public class QuestionBankJsonParser {
                     type = "QUESTION";
                 }
             } else if (!Set.of("QUESTION", "QUESTION_GROUP").contains(type)) {
-                errors.add("type chỉ nhận QUESTION hoặc QUESTION_GROUP.");
+                err(errors, "type", "type chỉ nhận QUESTION hoặc QUESTION_GROUP.");
             }
 
             if ("QUESTION".equals(type)) {
@@ -194,7 +225,6 @@ public class QuestionBankJsonParser {
                 validateQuestionGroupItem(itemNode, errors, existingSourceIds);
             }
 
-            String inputHash = sha256Hex(itemNode.toString());
             String status = errors.isEmpty() ? "VALID" : "INVALID";
             String errorsJson = errors.isEmpty() ? null : serializeErrors(errors);
 
@@ -219,55 +249,87 @@ public class QuestionBankJsonParser {
         return new ParseResult(parsedRows, items.size(), validCount, invalidCount);
     }
 
-    private void validateQuestionItem(JsonNode qNode, boolean isChildOfGroup, List<String> errors) {
+    private void validateSet(JsonNode set, String defaultSourceId, Set<UUID> existingSourceIds) {
+        String title = text(set, "title");
+        if (title == null
+                || title.isBlank()
+                || title.length() > 200
+                || NoHtmlValidator.containsHtmlOrControlChars(title)) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "set.title là bắt buộc, tối đa 200 ký tự.");
+        }
+        String sourceId = set.hasNonNull("source_id") ? text(set, "source_id") : defaultSourceId;
+        try {
+            if (sourceId == null || !existingSourceIds.contains(UUID.fromString(sourceId))) {
+                throw new IllegalArgumentException();
+            }
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "set cần source_id của một nguồn đang dùng được.");
+        }
+    }
+
+    private void validateQuestionItem(
+            JsonNode qNode, boolean isChildOfGroup, List<FieldError> errors) {
         String category = text(qNode, "category");
         if (category == null || !Set.of("VOCABULARY", "GRAMMAR", "TOEIC").contains(category)) {
-            errors.add("category phải là VOCABULARY, GRAMMAR hoặc TOEIC.");
+            err(errors, "category", "category phải là VOCABULARY, GRAMMAR hoặc TOEIC.");
         }
 
         Integer part = qNode.hasNonNull("part_number") ? qNode.path("part_number").asInt() : null;
         if ("TOEIC".equals(category)) {
             if (!isChildOfGroup) {
                 if (part == null || (part != 1 && part != 2 && part != 5)) {
-                    errors.add("Câu hỏi độc lập TOEIC chỉ áp dụng cho Part 1, 2 hoặc 5.");
+                    err(
+                            errors,
+                            "part_number",
+                            "Câu hỏi độc lập TOEIC chỉ áp dụng cho Part 1, 2 hoặc 5.");
                 }
             } else {
                 if (part != null && (part < 1 || part > 7)) {
-                    errors.add("part_number TOEIC không hợp lệ: " + part);
+                    err(errors, "part_number", "part_number TOEIC không hợp lệ: " + part);
                 }
             }
         } else {
             if (part != null) {
-                errors.add("part_number phải là null đối với non-TOEIC.");
+                err(errors, "part_number", "part_number phải là null đối với non-TOEIC.");
             }
         }
 
         String prompt = text(qNode, "prompt");
-        if (prompt == null || prompt.isBlank()) {
-            errors.add("prompt là bắt buộc.");
+        // Cùng luật với lúc xuất bản: TOEIC Part 1/2 chỉ nghe, Part 6 hỏi bằng ô trống
+        boolean toeic = "TOEIC".equals(category);
+        if (toeic && part != null && (part == 1 || part == 2)) {
+            if (qNode.hasNonNull("prompt")) {
+                err(errors, "prompt", "prompt phải để trống cho TOEIC Part 1 và Part 2.");
+            }
+        } else if (prompt == null || prompt.isBlank()) {
+            if (!(toeic && part != null && part == 6)) {
+                err(errors, "prompt", "prompt là bắt buộc.");
+            }
         } else if (prompt.length() > 10000) {
-            errors.add("prompt vượt quá 10000 ký tự.");
-        } else if (HTML_PATTERN.matcher(prompt).find()) {
-            errors.add("prompt không được chứa thẻ HTML.");
+            err(errors, "prompt", "prompt vượt quá 10000 ký tự.");
+        } else if (NoHtmlValidator.containsHtmlOrControlChars(prompt)) {
+            err(errors, "prompt", "prompt không được chứa thẻ HTML.");
         }
 
         String explanation = text(qNode, "explanation");
         if (explanation != null && explanation.length() > 20000) {
-            errors.add("explanation vượt quá 20000 ký tự.");
-        } else if (explanation != null && HTML_PATTERN.matcher(explanation).find()) {
-            errors.add("explanation không được chứa thẻ HTML.");
+            err(errors, "explanation", "explanation vượt quá 20000 ký tự.");
+        } else if (explanation != null && NoHtmlValidator.containsHtmlOrControlChars(explanation)) {
+            err(errors, "explanation", "explanation không được chứa thẻ HTML.");
         }
 
         if (qNode.hasNonNull("options")) {
             JsonNode options = qNode.path("options");
             if (!options.isArray() || options.size() < 2 || options.size() > 6) {
-                errors.add("options phải là mảng từ 2 đến 6 phần tử.");
+                err(errors, "options", "options phải là mảng từ 2 đến 6 phần tử.");
             } else {
                 Set<Integer> posSet = new HashSet<>();
                 Set<String> idSet = new HashSet<>();
                 for (JsonNode opt : options) {
                     if (!opt.isObject()) {
-                        errors.add("Mỗi option phải là object.");
+                        err(errors, "options", "Mỗi option phải là object.");
                         continue;
                     }
                     if (opt.hasNonNull("id")) {
@@ -275,98 +337,119 @@ public class QuestionBankJsonParser {
                         try {
                             UUID.fromString(id);
                         } catch (Exception ex) {
-                            errors.add("options.id phải là UUID hợp lệ: " + id);
+                            err(errors, "options", "options.id phải là UUID hợp lệ: " + id);
                         }
                         if (!idSet.add(id)) {
-                            errors.add("options.id không được trùng: " + id);
+                            err(errors, "options", "options.id không được trùng: " + id);
                         }
                     } else {
-                        errors.add("options.id là bắt buộc.");
+                        err(errors, "options", "options.id là bắt buộc.");
                     }
                     int pos = opt.path("position").asInt();
                     if (pos < 1 || pos > 6 || !posSet.add(pos)) {
-                        errors.add("options.position phải là số nguyên duy nhất từ 1 đến 6.");
+                        err(
+                                errors,
+                                "options",
+                                "options.position phải là số nguyên duy nhất từ 1 đến 6.");
                     }
                     String body = text(opt, "body");
                     if (body == null || body.isBlank()) {
-                        errors.add("options.body là bắt buộc.");
-                    } else if (HTML_PATTERN.matcher(body).find()) {
-                        errors.add("options.body không được chứa thẻ HTML.");
+                        err(errors, "options", "options.body là bắt buộc.");
+                    } else if (NoHtmlValidator.containsHtmlOrControlChars(body)) {
+                        err(errors, "options", "options.body không được chứa thẻ HTML.");
                     }
                 }
             }
         } else {
-            errors.add("options là bắt buộc.");
+            err(errors, "options", "options là bắt buộc.");
         }
 
         if (!qNode.hasNonNull("answer_key")) {
-            errors.add("answer_key là bắt buộc.");
+            err(errors, "answer_key", "answer_key là bắt buộc.");
         }
     }
 
     private void validateQuestionGroupItem(
-            JsonNode gNode, List<String> errors, Set<UUID> existingSourceIds) {
+            JsonNode gNode, List<FieldError> errors, Set<UUID> existingSourceIds) {
         String category = text(gNode, "category");
         if (category == null || !Set.of("VOCABULARY", "GRAMMAR", "TOEIC").contains(category)) {
-            errors.add("category phải là VOCABULARY, GRAMMAR hoặc TOEIC.");
+            err(errors, "category", "category phải là VOCABULARY, GRAMMAR hoặc TOEIC.");
         }
 
         Integer part = gNode.hasNonNull("part_number") ? gNode.path("part_number").asInt() : null;
         if ("TOEIC".equals(category)) {
             if (part == null || (part != 3 && part != 4 && part != 6 && part != 7)) {
-                errors.add("Nhóm câu hỏi TOEIC chỉ áp dụng cho Part 3, 4, 6 hoặc 7.");
+                err(
+                        errors,
+                        "part_number",
+                        "Nhóm câu hỏi TOEIC chỉ áp dụng cho Part 3, 4, 6 hoặc 7.");
             }
         } else {
             if (part != null) {
-                errors.add("part_number phải là null đối với non-TOEIC.");
+                err(errors, "part_number", "part_number phải là null đối với non-TOEIC.");
             }
         }
 
         String groupType = text(gNode, "group_type");
         if (groupType == null) {
-            errors.add("group_type là bắt buộc.");
+            err(errors, "group_type", "group_type là bắt buộc.");
         }
 
         String title = text(gNode, "title");
         if (title == null || title.isBlank()) {
-            errors.add("title là bắt buộc.");
+            err(errors, "title", "title là bắt buộc.");
         } else if (title.length() > 200) {
-            errors.add("title vượt quá 200 ký tự.");
-        } else if (HTML_PATTERN.matcher(title).find()) {
-            errors.add("title không được chứa thẻ HTML.");
+            err(errors, "title", "title vượt quá 200 ký tự.");
+        } else if (NoHtmlValidator.containsHtmlOrControlChars(title)) {
+            err(errors, "title", "title không được chứa thẻ HTML.");
         }
 
-        String stimulusBody = null;
+        Set<String> blankMarkers = new HashSet<>();
+        boolean hasDocumentStimulus = false;
         if (gNode.hasNonNull("materials")) {
             JsonNode mats = gNode.path("materials");
             if (!mats.isArray() || mats.isEmpty() || mats.size() > 10) {
-                errors.add("materials phải là mảng từ 1 đến 10 phần tử.");
+                err(errors, "materials", "materials phải là mảng từ 1 đến 10 phần tử.");
             } else {
                 for (JsonNode m : mats) {
+                    if (containsUnsafeHtmlInNode(m)) {
+                        err(
+                                errors,
+                                "materials",
+                                "materials không được chứa thẻ HTML hoặc ký tự điều khiển.");
+                        break;
+                    }
                     String matType = text(m, "material_type");
                     String role = text(m, "usage_role");
                     if ("TEXT".equals(matType) && "STIMULUS".equals(role)) {
-                        stimulusBody = text(m, "body");
+                        String body = text(m, "body");
+                        if (body != null) {
+                            hasDocumentStimulus = true;
+                            collectBlankMarkers(body, blankMarkers);
+                        }
+                    } else if ("RICH_TEXT".equals(matType)) {
+                        hasDocumentStimulus = true;
+                        collectRichTextBlanks(m.path("body"), blankMarkers);
                     }
                 }
             }
         } else {
-            errors.add("materials là bắt buộc.");
+            err(errors, "materials", "materials là bắt buộc.");
         }
 
         if (gNode.hasNonNull("children")) {
             JsonNode children = gNode.path("children");
             if (!children.isArray() || children.isEmpty()) {
-                errors.add("children phải là mảng câu hỏi con không rỗng.");
+                err(errors, "children", "children phải là mảng câu hỏi con không rỗng.");
             } else {
                 int count = children.size();
                 if ("TOEIC".equals(category) && part != null) {
                     if ((part == 3 || part == 4) && count != 3) {
-                        errors.add("TOEIC Part " + part + " yêu cầu đúng 3 câu hỏi.");
+                        err(errors, "children", "TOEIC Part " + part + " yêu cầu đúng 3 câu hỏi.");
                     } else if (part == 6 && count != 4) {
-                        errors.add("TOEIC Part 6 yêu cầu đúng 4 câu hỏi.");
+                        err(errors, "children", "TOEIC Part 6 yêu cầu đúng 4 câu hỏi.");
                     } else if (part == 7 && (count < 2 || count > 5)) {
-                        errors.add("TOEIC Part 7 yêu cầu từ 2 đến 5 câu hỏi.");
+                        err(errors, "children", "TOEIC Part 7 yêu cầu từ 2 đến 5 câu hỏi.");
                     }
                 }
 
@@ -374,28 +457,67 @@ public class QuestionBankJsonParser {
                 for (int ci = 0; ci < children.size(); ci++) {
                     JsonNode child = children.get(ci);
                     if (child.hasNonNull("blank_key")) {
-                        blankKeys.add(child.path("blank_key").asText().strip());
+                        String key = child.path("blank_key").asText().strip();
+                        if (!key.isBlank()) {
+                            blankKeys.add(key);
+                        }
                     }
-                    if (child.hasNonNull("prompt")) {
+                    if (child.has("options")) {
                         // Inline child validation
                         validateQuestionItem(child, true, errors);
                     }
                 }
 
-                if ("TOEIC".equals(category) && part != null && part == 6 && stimulusBody != null) {
-                    Set<String> markers = new HashSet<>();
-                    Matcher matcher = BLANK_PATTERN.matcher(stimulusBody);
-                    while (matcher.find()) {
-                        markers.add(matcher.group(1).trim());
-                    }
-                    if (!markers.equals(blankKeys)) {
-                        errors.add(
-                                "Tập vị trí trống {{blank:<key>}} phải khớp chính xác với blank_key của các câu hỏi con.");
-                    }
+                if ("TOEIC".equals(category)
+                        && part != null
+                        && part == 6
+                        && hasDocumentStimulus
+                        && !blankMarkers.equals(blankKeys)) {
+                    err(
+                            errors,
+                            "blank_key",
+                            "Tập vị trí trống {{blank:<key>}} phải khớp chính xác với blank_key của"
+                                    + " các câu hỏi con.");
                 }
             }
         } else {
-            errors.add("children là bắt buộc.");
+            err(errors, "children", "children là bắt buộc.");
+        }
+    }
+
+    private static void err(List<FieldError> errors, String field, String message) {
+        errors.add(new FieldError(field, message));
+    }
+
+    private static void collectBlankMarkers(String text, Set<String> out) {
+        Matcher matcher = BLANK_PATTERN.matcher(text);
+        while (matcher.find()) {
+            out.add(matcher.group(1).trim());
+        }
+    }
+
+    private static void collectRichTextBlanks(JsonNode body, Set<String> out) {
+        if (body == null || !body.isObject()) {
+            return;
+        }
+        for (JsonNode block : body.path("blocks")) {
+            for (JsonNode inline : block.path("inlines")) {
+                String inlineType = text(inline, "type");
+                if ("blank".equals(inlineType)) {
+                    String key =
+                            inline.hasNonNull("blank_key")
+                                    ? text(inline, "blank_key")
+                                    : text(inline, "key");
+                    if (key != null && !key.isBlank()) {
+                        out.add(key);
+                    }
+                } else if ("text".equals(inlineType)) {
+                    String value = text(inline, "text");
+                    if (value != null) {
+                        collectBlankMarkers(value, out);
+                    }
+                }
+            }
         }
     }
 
@@ -404,10 +526,27 @@ public class QuestionBankJsonParser {
         return val.isTextual() ? val.asText().strip() : null;
     }
 
-    private String serializeErrors(List<String> errors) {
+    private static boolean containsUnsafeHtmlInNode(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return false;
+        }
+        if (node.isTextual()) {
+            return NoHtmlValidator.containsHtmlOrControlChars(node.asText());
+        }
+        if (node.isContainerNode()) {
+            for (JsonNode child : node) {
+                if (containsUnsafeHtmlInNode(child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private String serializeErrors(List<FieldError> errors) {
         ArrayNode arr = mapper.createArrayNode();
-        for (String err : errors) {
-            arr.addObject().put("field", "item").put("message", err);
+        for (FieldError err : errors) {
+            arr.addObject().put("field", err.field()).put("message", err.message());
         }
         return arr.toString();
     }

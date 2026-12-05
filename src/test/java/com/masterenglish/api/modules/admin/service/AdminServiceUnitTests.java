@@ -21,6 +21,7 @@ import com.masterenglish.api.common.security.RoleCode;
 import com.masterenglish.api.config.R2Properties;
 import com.masterenglish.api.modules.admin.dto.request.CreateWordDraftRequest;
 import com.masterenglish.api.modules.admin.dto.request.LockUserRequest;
+import com.masterenglish.api.modules.admin.dto.request.UpdateContentSourceRequest;
 import com.masterenglish.api.modules.admin.dto.request.UpdateRolesRequest;
 import com.masterenglish.api.modules.admin.dto.response.AdminContentItemDto;
 import com.masterenglish.api.modules.admin.dto.response.AdminKpiDto;
@@ -114,6 +115,49 @@ class AdminServiceUnitTests {
     }
 
     @Test
+    @DisplayName("AdminContentService - Nguồn trích dẫn trả đủ giấy phép, ghi công và quyền AI")
+    void sourceView_keepsLicenseAttributionAndAiPermission() {
+        ContentEvents contentAdminMock = mock(ContentEvents.class);
+        AdminContentService adminContentService = new AdminContentServiceImpl(contentAdminMock);
+        UUID id = UUID.randomUUID();
+        when(contentAdminMock.updateSource(any(), any()))
+                .thenReturn(
+                        new ContentEvents.SourceView(
+                                id,
+                                "Nguồn",
+                                "EXTERNAL",
+                                "https://a.example/x",
+                                "Tác giả A",
+                                "CC-BY",
+                                "ACTIVE",
+                                Instant.parse("2026-12-03T00:00:00Z"),
+                                "https://a.example/l",
+                                "Ghi công A",
+                                "Đã xin phép",
+                                true));
+
+        var dto =
+                adminContentService.updateSource(
+                        id,
+                        new UpdateContentSourceRequest(
+                                "Nguồn",
+                                "EXTERNAL",
+                                "https://a.example/x",
+                                "Tác giả A",
+                                "CC-BY",
+                                "https://a.example/l",
+                                "Ghi công A",
+                                "Đã xin phép",
+                                "ACTIVE"),
+                        UUID.randomUUID());
+
+        assertThat(dto.licenseUrl()).isEqualTo("https://a.example/l");
+        assertThat(dto.attribution()).isEqualTo("Ghi công A");
+        assertThat(dto.permissionNote()).isEqualTo("Đã xin phép");
+        assertThat(dto.aiProcessingAllowed()).isTrue();
+    }
+
+    @Test
     @DisplayName("AdminContentService - Chuyển giao các tác vụ nội dung sang ContentEvents")
     void adminContentService_delegates() {
         ContentEvents contentAdminMock = mock(ContentEvents.class);
@@ -146,7 +190,7 @@ class AdminServiceUnitTests {
 
         CreateWordDraftRequest wordReq =
                 new CreateWordDraftRequest(
-                        "test", "NOUN", "B1", "nghĩa", null, null, null, null, null, null);
+                        "test", "NOUN", "B1", "nghĩa", null, null, null, null, null, null, null);
         AdminContentItemDto created = adminContentService.createWordDraft(wordReq, actorId);
         assertThat(created.title()).isEqualTo("test");
 
@@ -245,6 +289,7 @@ class AdminServiceUnitTests {
                                 new AuditEntry(
                                         UUID.randomUUID(),
                                         "admin@test.com",
+                                        "Admin Test",
                                         "USER_LOCKED",
                                         "USER",
                                         UUID.randomUUID(),
@@ -254,7 +299,7 @@ class AdminServiceUnitTests {
                                         "WARNING")));
 
         List<AdminKpiDto> kpis = overviewService.getKpis();
-        assertThat(kpis).hasSize(4);
+        assertThat(kpis).hasSize(3);
         assertThat(kpis.get(0).title()).isEqualTo("Người dùng đăng ký");
         assertThat(kpis.get(0).value()).isEqualTo("1,200");
         assertThat(kpis.get(0).subValue()).isEqualTo("950 hoạt động");
@@ -267,11 +312,6 @@ class AdminServiceUnitTests {
         assertThat(kpis.get(1).trendText()).isNull();
         assertThat(kpis.get(2).title()).isEqualTo("Dung lượng Cloudflare R2");
         assertThat(kpis.get(2).changePercent()).isEqualTo(0.04);
-        assertThat(kpis.get(3).title()).isEqualTo("Trạng thái hệ thống");
-        assertThat(kpis.get(3).value()).isEqualTo("Chưa có dữ liệu");
-        assertThat(kpis.get(3).subValue()).isNull();
-        assertThat(kpis.get(3).changePercent()).isNull();
-        assertThat(kpis.get(3).trendText()).isNull();
 
         List<RecentActivityDto> activities = overviewService.getRecentActivities(10);
         assertThat(activities).hasSize(1);

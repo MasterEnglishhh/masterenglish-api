@@ -41,6 +41,7 @@ public class AdminImportController {
             @RequestParam("module") String module,
             @RequestParam("requestId") UUID requestId,
             @RequestParam(value = "namespace", defaultValue = "default") String namespace,
+            @RequestParam(value = "sourceId", required = false) UUID sourceId,
             @CurrentUser AuthenticatedUser currentUser) {
 
         if (!"VOCABULARY".equalsIgnoreCase(module) && !"QUESTION_BANK".equalsIgnoreCase(module)) {
@@ -61,8 +62,7 @@ public class AdminImportController {
         try {
             bytes = file.getBytes();
         } catch (IOException e) {
-            throw new BusinessException(
-                    ErrorCode.INTERNAL_ERROR, "Failed to read uploaded file: " + e.getMessage());
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Failed to read uploaded file.");
         }
 
         ContentEvents.CreateImportJobResult result =
@@ -72,12 +72,22 @@ public class AdminImportController {
                         module,
                         namespace,
                         file.getOriginalFilename(),
-                        bytes);
+                        bytes,
+                        sourceId);
 
         if (result.isReplay()) {
             return ResponseEntity.ok(result.job());
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(result.job());
+    }
+
+    @GetMapping
+    public ResponseEntity<PageResponse<ContentEvents.ImportJobView>> findImportJobs(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @CurrentUser AuthenticatedUser currentUser) {
+        return ResponseEntity.ok(
+                contentEvents.findImportJobs(currentUser.getId(), PageRequestUtils.of(page, size)));
     }
 
     @GetMapping("/{id}")
@@ -102,5 +112,17 @@ public class AdminImportController {
     public ResponseEntity<ContentEvents.ConfirmImportJobResult> confirmImportJob(
             @PathVariable UUID id, @CurrentUser AuthenticatedUser currentUser) {
         return ResponseEntity.ok(contentEvents.confirmImportJob(currentUser.getId(), id));
+    }
+
+    @PostMapping("/{id}/review/{action:submit|approve|publish}")
+    public ContentEvents.BundleResult reviewImportJob(
+            @PathVariable UUID id,
+            @PathVariable String action,
+            @CurrentUser AuthenticatedUser currentUser) {
+        return contentEvents.reviewImportJob(
+                id,
+                currentUser.getId(),
+                ContentEvents.ImportReviewAction.valueOf(
+                        action.toUpperCase(java.util.Locale.ROOT)));
     }
 }

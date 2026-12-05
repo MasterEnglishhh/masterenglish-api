@@ -82,7 +82,7 @@ class LearningEventHandler {
                         progressService.findReviewActivityLocalDays(
                                 event.userId(), event.timezone()));
         days.addAll(lessonProgressService.findActivityLocalDays(event.userId(), event.timezone()));
-        days.addAll(studySessions.findActivityLocalDays(event.userId()));
+        days.addAll(studySessions.findActivityLocalDays(event.userId(), event.timezone()));
         event.reply().complete(Set.copyOf(days));
     }
 

@@ -27,7 +27,7 @@
 - **Mô tả:** Lấy danh sách thẻ KPI hiển thị đầu trang Dashboard. Không còn claim tăng trưởng hoặc sức khỏe hệ thống giả:
   - `total-users` và `content-bank`: `changePercent` và `trendText` trả về `null` do chưa có nguồn đo tăng trưởng thực tế.
   - `storage-r2`: giữ số liệu đo đạc thực tế từ Cloudflare R2 (`storage.percentUsed()`).
-  - `security-health`: trả về `value: "Chưa có dữ liệu"`, `subValue: null`, `changePercent: null`, `trendText: null`; không suy đoán chỉ số giả như `99.98%` hay `0 cảnh báo`.
+  - Không có thẻ trạng thái hệ thống: chưa có nguồn đo thật nên không trả thẻ giữ chỗ.
 - **Request:** Không tham số.
 - **Response:** `200 OK`
 ```json
@@ -61,16 +61,6 @@
     "trendText": "42.8% tổng bộ nhớ",
     "trendDirection": "neutral",
     "iconName": "database"
-  },
-  {
-    "id": "security-health",
-    "title": "Trạng thái hệ thống",
-    "value": "Chưa có dữ liệu",
-    "subValue": null,
-    "changePercent": null,
-    "trendText": null,
-    "trendDirection": "neutral",
-    "iconName": "shield-check"
   }
 ]
 ```
@@ -85,7 +75,7 @@
   {
     "id": "7b0d876a-5c20-41bf-9e12-bdf94291f0c2",
     "actorEmail": "admin@masterenglish.edu.vn",
-    "actorName": "Admin",
+    "actorName": "Quản Trị Viên",
     "action": "USER_ROLES_UPDATED",
     "target": "USER",
     "module": "IDENTITY",
@@ -205,7 +195,7 @@
       "status": "PUBLISHED",
       "versionNo": 1,
       "summary": "Khả năng phục hồi, kiên cường",
-      "author": "Admin",
+      "author": "Nguyễn An",
       "reviewer": null,
       "updatedAt": "2026-11-05T10:00:00Z",
       "level": "B2",
@@ -312,9 +302,20 @@
   "examplesEn": ["He was meticulous about keeping his records clean."],
   "examplesVi": ["Anh ấy rất tỉ mỉ trong việc giữ sổ sách sạch sẽ."],
   "sourceId": null,
-  "changeSummary": "Bổ sung từ vựng C1 học thuật"
+  "changeSummary": "Bổ sung từ vựng C1 học thuật",
+  "extraSenses": [
+    {
+      "partOfSpeech": "NOUN",
+      "cefrLevel": "C1",
+      "meaningVi": "Nghĩa thứ hai",
+      "definitionEn": null,
+      "examplesEn": ["Example."],
+      "examplesVi": [null]
+    }
+  ]
 }
 ```
+- Các trường phẳng là nghĩa thứ nhất. `extraSenses` (tùy chọn, tối đa 19) là nghĩa thứ 2 trở đi, `sense_no` đánh theo thứ tự. `examplesVi` ghép với `examplesEn` theo vị trí; `null` là ví dụ không có bản dịch.
 - **Response:** `201 Created` (`AdminContentItemDto`).
 
 #### `POST /api/v1/admin/content/decks`
@@ -330,7 +331,9 @@
   "changeSummary": "Khởi tạo bộ thẻ mới"
 }
 ```
-- **Response:** `201 Created` (`AdminContentItemDto`).
+- **Response:** `201 Created` (`AdminContentItemDto`, `type` = `DECK`).
+
+`author` là tên hiển thị của người tạo, `reviewer` là tên hiển thị của người duyệt (`null` khi chưa duyệt).
 
 #### `POST /api/v1/admin/content/grammar/topics`
 - **Mô tả:** Tạo bản thảo chủ điểm ngữ pháp mới (`GRAMMAR_TOPIC`) kèm revision DRAFT (versionNo = 1). Hỗ trợ lưu partial draft (không bắt buộc đủ toàn bộ các trường publish khi tạo draft).
@@ -420,7 +423,7 @@
   - `403 Forbidden`: Không đủ quyền (yêu cầu `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`) hoặc thiếu token CSRF.
 
 #### `POST /api/v1/admin/content/question-groups`
-- **Mô tả:** Tạo bản thảo nhóm câu hỏi mới (`QUESTION_GROUP`) kèm revision DRAFT (versionNo = 1). Hỗ trợ partial draft. Hỗ trợ tạo inline các câu hỏi con (`children`) hoặc liên kết câu hỏi đã có qua `question_id`.
+- **Mô tả:** Tạo bản thảo nhóm câu hỏi mới (`QUESTION_GROUP`) kèm revision DRAFT (versionNo = 1). Hỗ trợ partial draft. Hỗ trợ tạo inline các câu hỏi con (`children`) hoặc liên kết câu hỏi đã có qua `question_id`. Học liệu nhận dạng soạn thảo (`document_key`, `usage_role`, `media_id`, `body`) hoặc dạng M05 (`material_key`, `visibility`, `media_asset_id`). Học liệu `TEXT` được chuyển thành `RICH_TEXT` (dòng trống tách đoạn, `{{blank:key}}` tạo chỗ trống). Học liệu `IMAGE` cần `body.alt_text`; học liệu `AUDIO` lấy `duration_seconds` từ media nếu không khai. Khi publish, nhóm TOEIC được kiểm luật học liệu và luật câu con theo Part.
 - **Request Body:**
 ```json
 {
@@ -458,12 +461,12 @@
 ```
 - **Response:** `201 Created` (`AdminContentItemDto`).
 - **Lỗi:**
-  - `400 Bad Request`: Trường dữ liệu không thuộc allowlist (`category`, `part_number`, `group_type`, `title`, `materials`, `children`), độ sâu JSON vượt trần, chứa HTML, `materials` không hợp lệ (`material_type` phải là `TEXT`, `IMAGE`, `AUDIO`), hoặc câu hỏi con vi phạm ràng buộc.
+  - `400 Bad Request`: Trường dữ liệu không thuộc allowlist (`category`, `part_number`, `group_type`, `title`, `materials`, `children`), độ sâu JSON vượt trần, chứa HTML, `materials` không hợp lệ (`material_type` phải là `TEXT`, `IMAGE`, `AUDIO` hoặc `TRANSCRIPT`), hoặc câu hỏi con vi phạm ràng buộc.
   - `401 Unauthorized`: Chưa đăng nhập.
   - `403 Forbidden`: Không đủ quyền hoặc thiếu token CSRF.
 
 #### `POST /api/v1/admin/content/practice-sets`
-- **Mô tả:** Tạo bản thảo bộ đề luyện tập mới (`PRACTICE_SET`) kèm revision DRAFT (versionNo = 1). Hỗ trợ partial draft.
+- **Mô tả:** Tạo bản thảo bộ đề luyện tập mới (`PRACTICE_SET`) kèm revision DRAFT (versionNo = 1). Hỗ trợ partial draft. `FIXED` nhận `entries` (`question_id` hoặc `group_id`, kèm `pinned_revision_id`). `DYNAMIC` nhận `selection_config` theo category: `version: 1`, `question_count` (1–100), `difficulty` tùy chọn, `topic_ids` (GRAMMAR), `deck_id` hoặc `mode` (VOCABULARY); `part_number` đặt ở bộ đề (TOEIC). Khi publish, cấu hình được chuyển thành bộ chọn câu (`questionCount`, `partNumbers`, `grammarTopicIds`) và deck lưu riêng; nguồn câu được kiểm theo category.
 - **Request Body:**
 ```json
 {
@@ -474,7 +477,8 @@
     "selection_config": {},
     "entries": [
       {
-        "item_id": "18000000-0000-0000-0000-000000000001",
+        "question_id": "18000000-0000-0000-0000-000000000001",
+        "pinned_revision_id": "18000000-0000-0000-0000-000000000002",
         "position": 1
       }
     ],
@@ -657,8 +661,15 @@ Hoặc khi có lỗi:
 }
 ```
 
+#### Tra cứu cho form soạn và màn duyệt
+Quyền `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`, không cần `LEARNER`.
+- `GET /api/v1/admin/content/lookup/topics`: chủ điểm ngữ pháp đã xuất bản, mảng `{ id, slug, name, difficulty, sortOrder }`.
+- `GET /api/v1/admin/content/lookup/senses?q=`: nghĩa của từ đã xuất bản khớp `q` (1–100 ký tự, tối đa 10 từ), mảng `{ senseId, lemma, partOfSpeech, cefrLevel, meaningVi }`. `q` rỗng trả `400`.
+- `POST /api/v1/admin/content/lookup/refs` với `{ "ids": [UUID] }` (tối đa 300): tên của các id trong snapshot, mảng `{ id, kind, type, title, status }`. `kind` là `ITEM` (mục nội dung, `status` là trạng thái phiên bản mới nhất) hoặc `SENSE` (nghĩa từ đã xuất bản). Id không tìm thấy vắng trong kết quả.
+
 #### `GET /api/v1/admin/content/sources`
 - **Mô tả:** Danh sách nguồn trích dẫn & giấy phép bản quyền.
+- **ContentSourceDto:** `id`, `title`, `sourceType`, `sourceUrl`, `author`, `licenseCode`, `status`, `createdAt`, `licenseUrl`, `attribution`, `permissionNote`, `aiProcessingAllowed` (boolean). Bốn trường sau `createdAt` là metadata giấy phép và quyền AI; cả `POST` và `PUT` đều trả đủ các trường này.
 - **Query params:** `search`, `page`, `size`.
 - **Response:** `200 OK` (`PageResponse<ContentSourceDto>`).
 
@@ -680,7 +691,7 @@ Hoặc khi có lỗi:
 - **Response:** `201 Created` (`ContentSourceDto`).
 
 #### `PUT /api/v1/admin/content/sources/{id}`
-- **Mô tả:** Cập nhật thông tin nguồn trích dẫn hoặc thay đổi trạng thái nguồn (`ACTIVE` / `ARCHIVED`). Việc sửa nguồn trích dẫn không làm thay đổi các snapshot nguồn (`source_snapshot`) đã được lưu trữ bất biến trong các revision đã xuất bản trước đây.
+- **Mô tả:** Cập nhật thông tin nguồn trích dẫn hoặc thay đổi trạng thái nguồn (`ACTIVE` / `ARCHIVED`). `PUT` thay thế toàn bộ metadata: trường không gửi sẽ thành `null`, và nếu metadata đổi thì quyền AI của nguồn bị thu hồi. Đổi `title` không làm thu hồi quyền AI. Việc sửa nguồn trích dẫn không làm thay đổi các snapshot nguồn (`source_snapshot`) đã được lưu trữ bất biến trong các revision đã xuất bản trước đây.
 - **Request Body:**
 ```json
 {
@@ -706,7 +717,7 @@ Hoặc khi có lỗi:
 *Yêu cầu quyền:* `SYSTEM_ADMIN`
 
 #### `GET /api/v1/admin/system/feature-flags`
-- **Mô tả:** Lấy danh sách toàn bộ cờ tính năng hệ thống (chỉ xem; trạng thái lưu hiện chưa phản ánh hoạt động thực tế hoặc điều khiển runtime).
+- **Mô tả:** Lấy danh sách toàn bộ cờ tính năng hệ thống. `controllable = true` là cờ có tác dụng thật lúc chạy và đổi được bằng `PUT` (hiện chỉ `ai_tutor_chat`); các cờ còn lại chỉ để xem.
 - **Response:** `200 OK`
 ```json
 [
@@ -716,7 +727,8 @@ Hoặc khi có lỗi:
     "description": "Kích hoạt mô hình giải thích câu hỏi chuyên sâu và đối thoại ngữ cảnh khi làm bài.",
     "enabled": true,
     "category": "AI",
-    "updatedAt": "2026-11-10T10:00:00Z"
+    "updatedAt": "2026-11-10T10:00:00Z",
+    "controllable": true
   },
   {
     "key": "r2_direct_upload",
@@ -724,7 +736,8 @@ Hoặc khi có lỗi:
     "description": "Cho phép client upload media trực tiếp lên Cloudflare R2 qua presigned URL.",
     "enabled": true,
     "category": "STORAGE",
-    "updatedAt": "2026-11-10T10:00:00Z"
+    "updatedAt": "2026-11-10T10:00:00Z",
+    "controllable": false
   },
   {
     "key": "otp_registration_strict",
@@ -732,7 +745,8 @@ Hoặc khi có lỗi:
     "description": "Bắt buộc xác thực mã OTP 6 số qua email trước khi kích hoạt tài khoản.",
     "enabled": true,
     "category": "AUTH",
-    "updatedAt": "2026-11-10T10:00:00Z"
+    "updatedAt": "2026-11-10T10:00:00Z",
+    "controllable": false
   },
   {
     "key": "srs_spaced_repetition",
@@ -740,7 +754,8 @@ Hoặc khi có lỗi:
     "description": "Kích hoạt thuật toán lặp lại ngắt quãng SM-2 tùy biến trong ôn tập từ vựng.",
     "enabled": true,
     "category": "LEARNING",
-    "updatedAt": "2026-11-10T10:00:00Z"
+    "updatedAt": "2026-11-10T10:00:00Z",
+    "controllable": false
   }
 ]
 ```
@@ -886,6 +901,10 @@ Hoặc khi có lỗi:
 - **Mô tả:** Đọc chi tiết media asset kèm thông số kỹ thuật (chiều rộng, chiều cao, thời lượng phát, dung lượng, sha256 checksum) và trạng thái `PENDING`/`READY`/`FAILED`/`ARCHIVED`.
 - **Response:** `200 OK` (`MediaAssetView`).
 
+#### `GET /api/v1/admin/media/assets/{id}/content`
+- **Mô tả:** Xem ảnh hoặc nghe audio. Quyền như xem chi tiết (tệp của mình, hoặc tệp CONTENT `READY` của người khác).
+- **Response:** `302 Found`, `Location` là URL ký sẵn hết hạn sau 5 phút, `Cache-Control: no-store`. `404` khi không thấy hoặc không được xem; `503` khi kho lưu trữ chưa cấu hình hoặc tệp chưa sẵn sàng.
+
 #### `POST /api/v1/admin/media/assets/{id}/archive`
 - **Mô tả:** Đánh dấu media asset là `ARCHIVED`. Chỉ asset `READY` không còn được tham chiếu bởi nội dung đã xuất bản mới được archive.
 - **Response:** `200 OK` (`MediaAssetView`).
@@ -898,10 +917,11 @@ Hoặc khi có lỗi:
 #### `POST /api/v1/admin/import/jobs`
 - **Mô tả:** Tải lên tệp CSV từ vựng (`VOCABULARY`) hoặc JSON ngân hàng câu hỏi (`QUESTION_BANK`), tự động kiểm tra cú pháp, giới hạn kích thước (tối đa 5 MiB, 5.000 dòng), nguồn trích dẫn và chạy DryRun ghi nhận từng dòng hợp lệ (`VALID`) hay không hợp lệ (`INVALID`). Giữ chỗ quota lưu trữ `RESERVED` trong suốt vòng đời import. Hỗ trợ cơ chế idempotency qua `requestId`: gửi lại cùng file và `requestId` trả về `200 OK` kèm thông tin job sẵn có; gửi khác file trả về `409 Conflict`.
 - **Form-data params:**
-  - `file`: `MultipartFile` (CSV UTF-8 hoặc JSON `schema_version: 1`).
+  - `file`: `MultipartFile` (CSV UTF-8 hoặc JSON `schema_version: 1` hoặc `.xlsx`).
   - `module`: `"VOCABULARY"` hoặc `"QUESTION_BANK"`.
   - `requestId`: `UUID` (Idempotency key).
   - `namespace`: `string` (Không gian định danh nguồn dữ liệu).
+  - `sourceId`: `UUID` (tùy chọn — nguồn trích dẫn mặc định áp cho các mục/bộ đề chưa khai `source_id` trong file).
 - **Response:** `201 Created` (hoặc `200 OK` khi replay idempotent)
 ```json
 {
@@ -934,7 +954,7 @@ Hoặc khi có lỗi:
 - **Query params:**
   - `status`: `"VALID" | "INVALID" | "SUCCESS" | "FAILED" | "SKIPPED"` (tùy chọn).
   - `page`, `size`: `integer`.
-- **Response:** `200 OK` (`PageResponse<ImportJobRowView>`).
+- **Response:** `200 OK` (`PageResponse<ImportJobRowView>` — gồm `preview` cho dòng `VALID` của chủ sở hữu, `reviewItems[]` với `itemId`/`contentType`/`title`/`status`/`data` cho dòng `SUCCESS`, và `publishIssues[]` với `field`/`message`/`hint` liệt kê các thiếu sót chưa chặn tạo bản nháp nhưng cần bổ sung trước khi xuất bản).
 
 #### `POST /api/v1/admin/import/jobs/{id}/confirm`
 - **Mô tả:** Xác nhận thực thi nhập liệu: nhận quyền xử lý độc quyền, duyệt qua từng dòng `VALID` và tạo `ContentItem` kèm revision `DRAFT` (tuyệt đối không tự động submit hay publish).
@@ -981,3 +1001,57 @@ Các mã lỗi thường gặp:
 - `RESOURCE_NOT_FOUND` (`404`): Không tìm thấy User, Revision, Content Item hoặc Feature Flag.
 - `CONFLICT` (`409`): Sai trạng thái vòng đời (ví dụ: cố publish khi chưa approve, hoặc submit khi không phải DRAFT), hoặc thao tác cập nhật cờ tính năng chưa được hỗ trợ.
 - `VALIDATION_ERROR` (`400`): Dữ liệu đầu vào sai quy chuẩn.
+
+## Bổ sung cho màn quản trị
+
+Các thay đổi dưới đây chỉ thêm, client cũ vẫn chạy. Web mới cần API này được triển khai trước.
+
+#### `GET /api/v1/admin/media/assets?page=0&size=20`
+- Quyền `CONTENT_ADMIN`. Trả `PageResponse<MediaAssetView>` gồm tệp do chính người gọi tải lên và học liệu `CONTENT` trạng thái `READY` của người khác, mới nhất trước. `size` từ 1 đến 100.
+- Lọc tùy chọn: `mediaType` = `IMAGE` | `AUDIO`; `search` khớp một phần tên file, không phân biệt hoa thường.
+- `GET /assets/{id}` cũng đọc được học liệu `READY` của người khác. Lưu trữ vẫn chỉ chủ tệp.
+
+#### `GET /api/v1/admin/import/jobs?page=0&size=20`
+- Quyền `CONTENT_ADMIN`. Trả `PageResponse<ImportJobView>` gồm lượt import của người gọi và các đợt đã xác nhận thành công toàn bộ hoặc một phần của admin khác, mới nhất trước. `size` từ 1 đến 100.
+- `GET /{id}/rows` trả `preview` của dòng hợp lệ trước xác nhận cho chủ đợt, và `reviewItems` gồm nội dung đã tạo cùng trạng thái revision. Admin khác chỉ thấy các dòng import thành công.
+- `POST /{id}/review/submit` gửi duyệt các bản nháp của đợt đã xác nhận. Chủ đợt hoặc System Admin thực hiện được. `POST /{id}/review/approve` duyệt các bản đang chờ duyệt trong một transaction, áp dụng cùng quy tắc tự duyệt như duyệt từng mục. Hai thao tác trả `BundleResult` và có thể gọi lại để xử lý các bản còn ở trạng thái đích.
+- `POST /{id}/review/publish` xuất bản các revision đã duyệt của các dòng import thành công, bao gồm câu con được tạo cùng nhóm. Nội dung đang ở trạng thái khác `APPROVED` hoặc `PUBLISHED` chặn thao tác. Tất cả nội dung được xuất bản trong một transaction theo quy tắc kiểm tra nguồn và dữ liệu hiện có. Mục đã xuất bản được bỏ qua khi gọi lại. Bộ đề sinh từ trường `set` được xuất bản qua API của bộ đề.
+
+#### Người dùng
+- `lastLoginAt` là thời điểm tạo phiên mới nhất còn lưu; `null` khi chưa đăng nhập hoặc phiên cũ đã bị dọn.
+- `GET /api/v1/admin/users/{id}` trả `lockReason` lấy từ bản ghi `USER_LOCKED` mới nhất khi tài khoản đang khóa. Danh sách không dùng trường này.
+
+#### Nhật ký kiểm toán
+- `ipAddress` là địa chỉ của request tạo bản ghi (theo `server.forward-headers-strategy`); `null` với bản ghi cũ và tác vụ nền. Sự kiện đăng nhập không được ghi.
+
+## Duyệt và xuất bản đề
+
+### Không tự duyệt
+`POST /api/v1/admin/content/revisions/{id}/approve` trả `403 ACCESS_DENIED` khi người duyệt là người tạo revision, trừ `SYSTEM_ADMIN`.
+
+### `POST /api/v1/admin/content/practice-sets/{id}/bundle/{submit|publish}`
+- Quyền `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`. `{id}` là ID content item của bộ đề.
+- `submit` gửi duyệt mọi bản nháp trong bộ (bộ đề, câu lẻ, nhóm, câu con). `publish` duyệt rồi xuất bản cả bộ trong một transaction.
+- Luôn trả `200` với `{ "success": bool, "processed": number, "issues": [{ "itemId", "contentType", "code", "message" }] }`. `code` là external key hoặc mã mục. `success=false` thì không mục nào được xuất bản.
+
+## Nhập đề
+
+`POST /api/v1/admin/import/jobs` (`module=QUESTION_BANK`) nhận JSON hoặc `.xlsx`, tối đa 5 MiB.
+
+### JSON rút gọn
+Mục có trường `correct` được hiểu là dạng rút gọn; dạng đầy đủ cũ vẫn dùng được.
+- Gốc: `schema_version: 1`, `items`, `source_id` (mặc định cho mọi mục), `set` (tùy chọn: `title`, `difficulty`, `time_limit_minutes`, `source_id`, `external_key`).
+- Câu lẻ: `external_key`, `part`, `prompt`, `options` (mảng chuỗi), `correct` (`"A"`...), `explanation`, `speaker`, `question` (`{speaker,text}` cho Part 2), `audio`, `image`, `image_alt`.
+- Nhóm: `external_key`, `part`, `title`, `audio`, `image`, `image_alt`, `table`, `transcript` (`[{speaker,text}]`), `documents` (`[{kind,title,text}]`, ô trống viết `{{blank:b1}}`), `children`.
+- `audio`/`image` là tên file đã tải lên (`READY`, `CONTENT`). Không thấy hoặc trùng tên thì dòng `INVALID`.
+- Có `set` và mọi dòng thành công sau confirm: tạo thêm bản nháp bộ đề theo thứ tự trong tệp.
+
+### Excel
+- Sheet `SetInfo`: cột A tên trường, cột B giá trị (`title`, `source_id`, `difficulty`, `time_limit_minutes`).
+- Sheet `Groups`: `external_key`, `part`, `title`, `audio`, `audio_seconds`, `image`, `image_alt`, `transcript` (mỗi dòng `W-Am: lời`), `table` (mỗi dòng `ô | ô`, dòng đầu là tiêu đề), `doc1_kind`, `doc1_title`, `doc1_text` (đến `doc3`).
+- Sheet `Questions`: `external_key`, `group`, `part`, `prompt`, `A`, `B`, `C`, `D`, `correct`, `speaker`, `audio`, `image`, `image_alt`, `question_text`, `question_speaker`, `question_kind`, `blank_key`, `insert_sentence`, `explanation`. Tối đa 2.000 dòng.
+
+## Soạn đề trên web
+
+- `POST /api/v1/admin/content/question-groups`: `data.children` có thể là mảng câu hỏi viết thẳng (khi `materials` dùng `material_key`). Máy chủ tạo nhóm rồi tạo từng câu con trỏ về nhóm, trong một transaction.
+- `GET /api/v1/admin/content/items`: nhận thêm `domain=PRACTICE`; tìm được theo tiêu đề nhóm và bộ đề; tiêu đề câu hỏi, nhóm, bộ đề có tiền tố `Part N · ` khi có `part_number`.

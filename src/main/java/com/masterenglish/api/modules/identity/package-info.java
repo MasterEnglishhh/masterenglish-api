@@ -6,6 +6,7 @@
             "common::error",
             "common::security",
             "common::api",
-            "common::events"
+            "common::events",
+            "common::validation"
         })
 package com.masterenglish.api.modules.identity;

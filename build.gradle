@@ -63,6 +63,10 @@ dependencies {
 
 	implementation platform('software.amazon.awssdk:bom:2.57.3')
 	implementation 'software.amazon.awssdk:s3'
+
+	// Đọc đề nhập từ Excel; bản ghi tệp xlsx chỉ dùng trong test
+	implementation 'org.dhatim:fastexcel-reader:0.20.3'
+	testImplementation 'org.dhatim:fastexcel:0.20.3'
 }
 
 dependencyManagement {

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
@@ -1034,7 +1035,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + topicRevId + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1086,7 +1089,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + lessonRev1Id + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"));
@@ -1125,7 +1130,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + lessonRev1Id + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1255,7 +1262,7 @@ class GrammarAuthoringIntegrationTests {
                                                                 + "/approve")
                                                         .with(
                                                                 SecurityMockMvcRequestPostProcessors
-                                                                        .user(adminPrincipal()))
+                                                                        .user(reviewerPrincipal()))
                                                         .with(csrf()))
                                         .andExpect(status().isOk());
                                 mockMvc.perform(
@@ -1505,7 +1512,9 @@ class GrammarAuthoringIntegrationTests {
         // Approve topic
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + topicRevId + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
 
@@ -1590,7 +1599,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + lessonRevId + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
 
@@ -1678,7 +1689,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + badRevId + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
 
@@ -1740,7 +1753,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + topicRev1 + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1789,7 +1804,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + lessonRev1 + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1838,7 +1855,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + topicRev2 + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(
@@ -1887,7 +1906,9 @@ class GrammarAuthoringIntegrationTests {
                 .andExpect(status().isOk());
         mockMvc.perform(
                         post("/api/v1/admin/content/revisions/" + l2RevId + "/approve")
-                                .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal()))
+                                .with(
+                                        SecurityMockMvcRequestPostProcessors.user(
+                                                reviewerPrincipal()))
                                 .with(csrf()))
                 .andExpect(status().isOk());
 
@@ -1981,7 +2002,7 @@ class GrammarAuthoringIntegrationTests {
                                                                 + "/approve")
                                                         .with(
                                                                 SecurityMockMvcRequestPostProcessors
-                                                                        .user(adminPrincipal()))
+                                                                        .user(reviewerPrincipal()))
                                                         .with(csrf()))
                                         .andExpect(status().isOk());
                                 mockMvc.perform(
@@ -2068,7 +2089,7 @@ class GrammarAuthoringIntegrationTests {
                                                                 + "/approve")
                                                         .with(
                                                                 SecurityMockMvcRequestPostProcessors
-                                                                        .user(adminPrincipal()))
+                                                                        .user(reviewerPrincipal()))
                                                         .with(csrf()))
                                         .andExpect(status().isOk());
 
@@ -2299,7 +2320,7 @@ class GrammarAuthoringIntegrationTests {
                                                                 + "/approve")
                                                         .with(
                                                                 SecurityMockMvcRequestPostProcessors
-                                                                        .user(adminPrincipal()))
+                                                                        .user(reviewerPrincipal()))
                                                         .with(csrf()))
                                         .andExpect(status().isOk());
                                 mockMvc.perform(
@@ -2386,7 +2407,7 @@ class GrammarAuthoringIntegrationTests {
                                                                 + "/approve")
                                                         .with(
                                                                 SecurityMockMvcRequestPostProcessors
-                                                                        .user(adminPrincipal()))
+                                                                        .user(reviewerPrincipal()))
                                                         .with(csrf()))
                                         .andExpect(status().isOk());
 
@@ -2608,5 +2629,9 @@ class GrammarAuthoringIntegrationTests {
                                 .with(SecurityMockMvcRequestPostProcessors.user(adminPrincipal())))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    private com.masterenglish.api.infrastructure.security.UserPrincipal reviewerPrincipal() {
+        return TestReviewers.principal(userRepository, roleRepository);
     }
 }

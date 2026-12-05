@@ -47,6 +47,50 @@ public class ContentEvents {
         return events.request(reply -> new AudioUrlRequested(wordId, revisionId, reply));
     }
 
+    public Map<UUID, String> audioUrls(Map<UUID, UUID> wordRevisions) {
+        if (wordRevisions == null || wordRevisions.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, UUID> nonNull = new java.util.LinkedHashMap<>();
+        wordRevisions.forEach(
+                (wordId, revisionId) -> {
+                    if (wordId != null && revisionId != null) {
+                        nonNull.put(wordId, revisionId);
+                    }
+                });
+        if (nonNull.isEmpty()) {
+            return Map.of();
+        }
+        return events.request(
+                reply ->
+                        new AudioUrlsRequested(
+                                java.util.Collections.unmodifiableMap(nonNull), reply));
+    }
+
+    /**
+     * Bulk read-only lookup of published snapshots keyed by {@code revisionId -> itemId}, returning
+     * {@code revisionId -> snapshot}.
+     */
+    public Map<UUID, String> snapshotsByRevision(Map<UUID, UUID> revisionItems, String type) {
+        if (revisionItems == null || revisionItems.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, UUID> nonNull = new java.util.LinkedHashMap<>();
+        revisionItems.forEach(
+                (revisionId, itemId) -> {
+                    if (revisionId != null && itemId != null) {
+                        nonNull.put(revisionId, itemId);
+                    }
+                });
+        if (nonNull.isEmpty()) {
+            return Map.of();
+        }
+        return events.request(
+                reply ->
+                        new SnapshotsRequested(
+                                java.util.Collections.unmodifiableMap(nonNull), type, reply));
+    }
+
     /** Metadata of CONTENT media; ids not found or not CONTENT purpose are absent from the map. */
     public Map<UUID, MediaDescriptor> describeMedia(Set<UUID> mediaIds) {
         return events.request(reply -> new MediaDescriptionRequested(Set.copyOf(mediaIds), reply));
@@ -60,6 +104,13 @@ public class ContentEvents {
     public String audioUrl(UUID wordId, UUID revisionId, UUID senseId) {
         return events.request(
                 reply -> new SenseAudioUrlRequested(wordId, revisionId, senseId, reply));
+    }
+
+    public Map<UUID, String> senseAudioUrls(List<SenseAudioTarget> targets) {
+        if (targets == null || targets.isEmpty()) {
+            return Map.of();
+        }
+        return events.request(reply -> new SenseAudioUrlsRequested(List.copyOf(targets), reply));
     }
 
     public boolean hasSource(UUID sourceId) {
@@ -145,6 +196,21 @@ public class ContentEvents {
                 reply -> new AdminGetMediaUploadStatus(actorId, uploadRequestId, reply));
     }
 
+    public PageResponse<MediaAssetView> findMediaAssets(
+            UUID actorId, String mediaType, String search, Pageable pageable) {
+        return events.request(
+                reply -> new AdminFindMediaAssets(actorId, mediaType, search, pageable, reply));
+    }
+
+    public PageResponse<ImportJobView> findImportJobs(UUID actorId, Pageable pageable) {
+        return events.request(reply -> new AdminFindImportJobs(actorId, pageable, reply));
+    }
+
+    public String findLatestAuditReason(String action, String entityType, UUID entityId) {
+        return events.request(
+                reply -> new AdminFindLatestAuditReason(action, entityType, entityId, reply));
+    }
+
     public MediaAssetView getMediaAsset(UUID actorId, UUID assetId) {
         return events.request(reply -> new AdminGetMediaAsset(actorId, assetId, reply));
     }
@@ -160,6 +226,18 @@ public class ContentEvents {
             String namespace,
             String originalFilename,
             byte[] fileBytes) {
+        return createImportJob(
+                actorId, requestId, module, namespace, originalFilename, fileBytes, null);
+    }
+
+    public CreateImportJobResult createImportJob(
+            UUID actorId,
+            UUID requestId,
+            String module,
+            String namespace,
+            String originalFilename,
+            byte[] fileBytes,
+            UUID sourceId) {
         return events.request(
                 reply ->
                         new AdminCreateImportJob(
@@ -169,6 +247,7 @@ public class ContentEvents {
                                 namespace,
                                 originalFilename,
                                 fileBytes,
+                                sourceId,
                                 reply));
     }
 
@@ -196,7 +275,13 @@ public class ContentEvents {
     public record TutorProcessingPermissionRequested(
             List<UUID> revisionIds, boolean lock, EventReply<Boolean> reply) {}
 
+    public record SnapshotsRequested(
+            Map<UUID, UUID> revisionItems, String type, EventReply<Map<UUID, String>> reply) {}
+
     public record AudioUrlRequested(UUID wordId, UUID revisionId, EventReply<String> reply) {}
+
+    public record AudioUrlsRequested(
+            Map<UUID, UUID> wordRevisions, EventReply<Map<UUID, String>> reply) {}
 
     public record MediaDescriptor(
             UUID id,
@@ -213,6 +298,11 @@ public class ContentEvents {
 
     public record SenseAudioUrlRequested(
             UUID wordId, UUID revisionId, UUID senseId, EventReply<String> reply) {}
+
+    public record SenseAudioTarget(UUID wordId, UUID revisionId, UUID senseId) {}
+
+    public record SenseAudioUrlsRequested(
+            List<SenseAudioTarget> targets, EventReply<Map<UUID, String>> reply) {}
 
     public record SourceExistsRequested(UUID sourceId, EventReply<Boolean> reply) {}
 
@@ -277,6 +367,11 @@ public class ContentEvents {
                                 domain, search, contentType, status, pageable, reply));
     }
 
+    /** Mục nội dung theo id; id không phải mục nội dung thì vắng trong kết quả. */
+    public List<ItemView> findContentItemsByIds(Set<UUID> ids) {
+        return events.request(reply -> new AdminFindContentItemsByIds(Set.copyOf(ids), reply));
+    }
+
     public ItemView createWordDraft(WordDraft request, UUID actorId) {
         return events.request(reply -> new AdminCreateWordDraft(request, actorId, reply));
     }
@@ -322,6 +417,22 @@ public class ContentEvents {
     public RevisionView publishRevision(UUID revisionId, UUID actorId) {
         return events.request(reply -> new AdminPublishRevision(revisionId, actorId, reply));
     }
+
+    public BundleResult submitBundle(UUID setId, UUID actorId) {
+        return events.request(reply -> new AdminSubmitBundle(setId, actorId, reply));
+    }
+
+    public BundleResult publishBundle(UUID setId, UUID actorId) {
+        return events.request(reply -> new AdminPublishBundle(setId, actorId, reply));
+    }
+
+    public record AdminSubmitBundle(UUID setId, UUID actorId, EventReply<BundleResult> reply) {}
+
+    public record AdminPublishBundle(UUID setId, UUID actorId, EventReply<BundleResult> reply) {}
+
+    public record BundleIssue(UUID itemId, String contentType, String code, String message) {}
+
+    public record BundleResult(boolean success, int processed, List<BundleIssue> issues) {}
 
     public void archiveContentItem(UUID itemId, String reason, UUID actorId) {
         events.<Void>request(reply -> new AdminArchiveContentItem(itemId, reason, actorId, reply));
@@ -515,11 +626,16 @@ public class ContentEvents {
             String author,
             String licenseCode,
             String status,
-            Instant createdAt) {}
+            Instant createdAt,
+            String licenseUrl,
+            String attribution,
+            String permissionNote,
+            boolean aiProcessingAllowed) {}
 
     public record AuditEntry(
             UUID id,
             String actorEmail,
+            String actorName,
             String action,
             String entityType,
             UUID entityId,
@@ -538,7 +654,17 @@ public class ContentEvents {
             List<String> examplesEn,
             List<String> examplesVi,
             UUID sourceId,
-            String changeSummary) {}
+            String changeSummary,
+            List<WordSenseDraft> extraSenses) {}
+
+    /** Nghĩa thứ 2 trở đi của từ mới; nghĩa đầu nằm ở các trường phẳng của {@link WordDraft}. */
+    public record WordSenseDraft(
+            String partOfSpeech,
+            String cefrLevel,
+            String meaningVi,
+            String definitionEn,
+            List<String> examplesEn,
+            List<String> examplesVi) {}
 
     public record DeckDraft(
             String title,
@@ -577,6 +703,8 @@ public class ContentEvents {
             String status,
             Pageable pageable,
             EventReply<PageResponse<ItemView>> reply) {}
+
+    public record AdminFindContentItemsByIds(Set<UUID> ids, EventReply<List<ItemView>> reply) {}
 
     public record AdminCreateWordDraft(
             WordDraft request, UUID actorId, EventReply<ItemView> reply) {}
@@ -741,6 +869,19 @@ public class ContentEvents {
     public record AdminGetMediaUploadStatus(
             UUID actorId, UUID uploadRequestId, EventReply<UploadStatusView> reply) {}
 
+    public record AdminFindMediaAssets(
+            UUID actorId,
+            String mediaType,
+            String search,
+            Pageable pageable,
+            EventReply<PageResponse<MediaAssetView>> reply) {}
+
+    public record AdminFindImportJobs(
+            UUID actorId, Pageable pageable, EventReply<PageResponse<ImportJobView>> reply) {}
+
+    public record AdminFindLatestAuditReason(
+            String action, String entityType, UUID entityId, EventReply<String> reply) {}
+
     public record AdminGetMediaAsset(
             UUID actorId, UUID assetId, EventReply<MediaAssetView> reply) {}
 
@@ -769,6 +910,8 @@ public class ContentEvents {
             Instant createdAt,
             Instant updatedAt) {}
 
+    public record ImportRowIssue(String field, String message, String hint) {}
+
     public record ImportJobRowView(
             UUID jobId,
             int rowNumber,
@@ -776,7 +919,57 @@ public class ContentEvents {
             String status,
             UUID resultContentItemId,
             String errors,
-            Instant processedAt) {}
+            Instant processedAt,
+            Map<String, Object> preview,
+            List<ImportReviewItem> reviewItems,
+            List<ImportRowIssue> publishIssues) {
+        public ImportJobRowView(
+                UUID jobId,
+                int rowNumber,
+                String externalKey,
+                String status,
+                UUID resultContentItemId,
+                String errors,
+                Instant processedAt,
+                Map<String, Object> preview,
+                List<ImportReviewItem> reviewItems) {
+            this(
+                    jobId,
+                    rowNumber,
+                    externalKey,
+                    status,
+                    resultContentItemId,
+                    errors,
+                    processedAt,
+                    preview,
+                    reviewItems,
+                    List.of());
+        }
+    }
+
+    public record ImportReviewItem(
+            UUID itemId,
+            String contentType,
+            String title,
+            String status,
+            Map<String, Object> data) {
+        public ImportReviewItem(UUID itemId, String status, Map<String, Object> data) {
+            this(itemId, null, null, status, data);
+        }
+    }
+
+    public enum ImportReviewAction {
+        SUBMIT,
+        APPROVE,
+        PUBLISH
+    }
+
+    public BundleResult reviewImportJob(UUID jobId, UUID actorId, ImportReviewAction action) {
+        return events.request(reply -> new AdminReviewImportJob(jobId, actorId, action, reply));
+    }
+
+    public record AdminReviewImportJob(
+            UUID jobId, UUID actorId, ImportReviewAction action, EventReply<BundleResult> reply) {}
 
     public record CreateImportJobResult(boolean isReplay, ImportJobView job) {}
 
@@ -795,7 +988,19 @@ public class ContentEvents {
             String namespace,
             String originalFilename,
             byte[] fileBytes,
-            EventReply<CreateImportJobResult> reply) {}
+            UUID sourceId,
+            EventReply<CreateImportJobResult> reply) {
+        public AdminCreateImportJob(
+                UUID actorId,
+                UUID requestId,
+                String module,
+                String namespace,
+                String originalFilename,
+                byte[] fileBytes,
+                EventReply<CreateImportJobResult> reply) {
+            this(actorId, requestId, module, namespace, originalFilename, fileBytes, null, reply);
+        }
+    }
 
     public record AdminGetImportJob(UUID actorId, UUID jobId, EventReply<ImportJobView> reply) {}
 

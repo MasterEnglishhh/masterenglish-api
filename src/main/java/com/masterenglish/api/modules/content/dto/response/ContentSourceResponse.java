@@ -17,4 +17,5 @@ public class ContentSourceResponse {
     String permissionNote;
     String status;
     Instant createdAt;
+    boolean aiProcessingAllowed;
 }

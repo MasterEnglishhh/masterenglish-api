@@ -52,7 +52,8 @@ class AttemptHistoryUnitTests {
                         new ResultsQueryWindow(
                                 mock(com.masterenglish.api.common.events.NotificationEvents.class),
                                 Clock.fixed(NOW, ZoneOffset.UTC)),
-                        mock(com.masterenglish.api.common.events.LearningEvents.class));
+                        mock(com.masterenglish.api.common.events.LearningEvents.class),
+                        null);
         statsService =
                 new AttemptStatisticsServiceImpl(
                         attempts,

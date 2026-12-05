@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.vocabulary.repository;
 
 import com.masterenglish.api.modules.vocabulary.entity.WordSenseExample;
 import com.masterenglish.api.modules.vocabulary.repository.fragment.WordSenseExampleOperations;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +20,9 @@ public interface WordSenseExampleRepository
     void deleteBySenseId(@Param("senseId") UUID senseId);
 
     List<WordSenseExample> findByWordSenseIdOrderByPositionAsc(UUID wordSenseId);
+
+    List<WordSenseExample> findByWordSenseIdInOrderByWordSenseIdAscPositionAsc(
+            Collection<UUID> wordSenseIds);
 
     @Query("SELECT e.wordSenseId FROM WordSenseExample e WHERE e.id = :exampleId")
     Optional<UUID> findWordSenseId(@Param("exampleId") UUID exampleId);

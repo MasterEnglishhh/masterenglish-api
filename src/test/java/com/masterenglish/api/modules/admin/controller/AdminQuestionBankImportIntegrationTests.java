@@ -617,6 +617,13 @@ class AdminQuestionBankImportIntegrationTests {
                                 .get("id")
                                 .asText());
 
+        String importPath = "/api/v1/admin/import/jobs/" + jobId;
+        mockMvc.perform(get(importPath + "/rows").with(user(contentAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].preview.prompt").isString());
+        mockMvc.perform(get(importPath + "/rows").with(user(otherAdminPrincipal)))
+                .andExpect(status().isNotFound());
+
         // Confirm the job
         mockMvc.perform(
                         post("/api/v1/admin/import/jobs/" + jobId + "/confirm")
@@ -677,5 +684,446 @@ class AdminQuestionBankImportIntegrationTests {
                 allocationRepository.findByAllocationKey("import:" + jobId).orElseThrow();
         assertThat(alloc.getState()).isEqualTo("RESERVED");
         assertThat(alloc.getReleasedAt()).isNull();
+
+        mockMvc.perform(get(importPath + "/rows").with(user(otherAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(2))
+                .andExpect(jsonPath("$.items[0].reviewItems[0].status").value("DRAFT"));
+        mockMvc.perform(
+                        post(importPath + "/review/submit")
+                                .with(user(contentAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(4));
+        mockMvc.perform(
+                        post(importPath + "/review/approve")
+                                .with(user(contentAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.processed").value(0));
+        mockMvc.perform(
+                        post(importPath + "/review/approve")
+                                .with(user(otherAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(4));
+        mockMvc.perform(
+                        post(importPath + "/review/approve")
+                                .with(user(otherAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(0));
+        assertThat(
+                        revisionRepository
+                                .findByContentItemIdAndVersionNo(q1Item.getId(), 1)
+                                .orElseThrow()
+                                .getStatus())
+                .isEqualTo("APPROVED");
+        assertThat(itemRepository.findById(q1Item.getId()).orElseThrow().getPublishedRevisionId())
+                .isNull();
+    }
+
+    @Test
+    @DisplayName(
+            "sourceId trên request tự gắn cho JSON đầy đủ, bộ đề, Excel và reviewItems trả đủ metadata")
+    void importWithRequestSourceIdPropagatesToJsonSetAndXlsx() throws Exception {
+        String opt1 = UUID.randomUUID().toString();
+        String opt2 = UUID.randomUUID().toString();
+        String gOpt1 = UUID.randomUUID().toString();
+        String gOpt2 = UUID.randomUUID().toString();
+        String payload =
+                objectMapper.writeValueAsString(
+                        java.util.Map.of(
+                                "schema_version",
+                                1,
+                                "set",
+                                java.util.Map.of("title", "Bộ đề truyền sourceId từ UI"),
+                                "items",
+                                List.of(
+                                        java.util.Map.of(
+                                                "external_key",
+                                                "req-src-p5",
+                                                "category",
+                                                "TOEIC",
+                                                "part_number",
+                                                5,
+                                                "prompt",
+                                                "The team _______ the report yesterday.",
+                                                "options",
+                                                List.of(
+                                                        java.util.Map.of(
+                                                                "id",
+                                                                opt1,
+                                                                "position",
+                                                                1,
+                                                                "body",
+                                                                "submitted"),
+                                                        java.util.Map.of(
+                                                                "id",
+                                                                opt2,
+                                                                "position",
+                                                                2,
+                                                                "body",
+                                                                "submit")),
+                                                "answer_key",
+                                                java.util.Map.of("correctOptionId", opt1),
+                                                "explanation",
+                                                "Có yesterday nên dùng quá khứ đơn."),
+                                        java.util.Map.of(
+                                                "external_key",
+                                                "req-src-gram",
+                                                "category",
+                                                "GRAMMAR",
+                                                "prompt",
+                                                "If I _______ you, I would rest.",
+                                                "options",
+                                                List.of(
+                                                        java.util.Map.of(
+                                                                "id",
+                                                                gOpt1,
+                                                                "position",
+                                                                1,
+                                                                "body",
+                                                                "were"),
+                                                        java.util.Map.of(
+                                                                "id",
+                                                                gOpt2,
+                                                                "position",
+                                                                2,
+                                                                "body",
+                                                                "am")),
+                                                "answer_key",
+                                                java.util.Map.of("correctOptionId", gOpt1),
+                                                "explanation",
+                                                "Câu điều kiện loại 2."))));
+
+        MvcResult created =
+                mockMvc.perform(
+                                multipart("/api/v1/admin/import/jobs")
+                                        .file(
+                                                new MockMultipartFile(
+                                                        "file",
+                                                        "source-ui.json",
+                                                        "application/json",
+                                                        payload.getBytes(StandardCharsets.UTF_8)))
+                                        .param("module", "QUESTION_BANK")
+                                        .param("requestId", UUID.randomUUID().toString())
+                                        .param("namespace", "ns-src-ui")
+                                        .param("sourceId", activeSource.getId().toString())
+                                        .with(user(contentAdminPrincipal))
+                                        .with(csrf()))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.totalRows").value(2))
+                        .andExpect(jsonPath("$.failedRows").value(0))
+                        .andReturn();
+
+        String jobId =
+                objectMapper
+                        .readTree(created.getResponse().getContentAsString())
+                        .path("id")
+                        .asText();
+
+        mockMvc.perform(
+                        get("/api/v1/admin/import/jobs/" + jobId + "/rows")
+                                .with(user(contentAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].publishIssues").isEmpty())
+                .andExpect(jsonPath("$.items[1].publishIssues[0].field").value("topic_ids"));
+
+        mockMvc.perform(
+                        post("/api/v1/admin/import/jobs/" + jobId + "/confirm")
+                                .with(user(contentAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.successRows").value(2));
+
+        mockMvc.perform(
+                        get("/api/v1/admin/import/jobs/" + jobId + "/rows")
+                                .with(user(contentAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].reviewItems[0].contentType").value("QUESTION"))
+                .andExpect(
+                        jsonPath("$.items[0].reviewItems[0].title")
+                                .value("The team _______ the report yesterday."))
+                .andExpect(jsonPath("$.items[0].publishIssues").isEmpty());
+
+        assertThat(itemRepository.findByImportNamespaceAndExternalKey("ns-src-ui", "set"))
+                .isPresent();
+
+        var xlsxBytes = new java.io.ByteArrayOutputStream();
+        UUID topicId = UUID.randomUUID();
+        try (var wb = new org.dhatim.fastexcel.Workbook(xlsxBytes, "test", "1.0")) {
+            var qSheet = wb.newWorksheet("Questions");
+            List<String> headers =
+                    List.of(
+                            "external_key",
+                            "category",
+                            "topic_ids",
+                            "prompt",
+                            "A",
+                            "B",
+                            "C",
+                            "D",
+                            "correct",
+                            "explanation");
+            for (int c = 0; c < headers.size(); c++) {
+                qSheet.value(0, c, headers.get(c));
+            }
+            List<String> row1 =
+                    List.of(
+                            "xlsx-gram-1",
+                            "GRAMMAR",
+                            topicId.toString(),
+                            "She _______ every day.",
+                            "runs",
+                            "run",
+                            "ran",
+                            "running",
+                            "A",
+                            "Chủ ngữ ngôi ba số ít.");
+            for (int c = 0; c < row1.size(); c++) {
+                qSheet.value(1, c, row1.get(c));
+            }
+        }
+
+        MvcResult xlsxCreated =
+                mockMvc.perform(
+                                multipart("/api/v1/admin/import/jobs")
+                                        .file(
+                                                new MockMultipartFile(
+                                                        "file",
+                                                        "grammar.xlsx",
+                                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                        xlsxBytes.toByteArray()))
+                                        .param("module", "QUESTION_BANK")
+                                        .param("requestId", UUID.randomUUID().toString())
+                                        .param("namespace", "ns-xlsx-gram")
+                                        .param("sourceId", activeSource.getId().toString())
+                                        .with(user(contentAdminPrincipal))
+                                        .with(csrf()))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.totalRows").value(1))
+                        .andExpect(jsonPath("$.failedRows").value(0))
+                        .andReturn();
+
+        String xlsxJobId =
+                objectMapper
+                        .readTree(xlsxCreated.getResponse().getContentAsString())
+                        .path("id")
+                        .asText();
+        mockMvc.perform(
+                        get("/api/v1/admin/import/jobs/" + xlsxJobId + "/rows")
+                                .with(user(contentAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].publishIssues").isEmpty());
+    }
+
+    @Test
+    @DisplayName(
+            "Part 6 RICH_TEXT sai blank_key so với children bị chặn INVALID đúng field blank_key")
+    void part6RichTextMismatchedBlankKeyFailsValidation() throws Exception {
+        var inlines =
+                List.of(
+                        java.util.Map.of("type", "text", "text", "First "),
+                        java.util.Map.of("type", "blank", "blank_key", "b1"),
+                        java.util.Map.of("type", "text", "text", " second "),
+                        java.util.Map.of("type", "blank", "blank_key", "b2"),
+                        java.util.Map.of("type", "text", "text", " third "),
+                        java.util.Map.of("type", "blank", "blank_key", "b3"),
+                        java.util.Map.of("type", "text", "text", " fourth "),
+                        java.util.Map.of("type", "blank", "blank_key", "b4"));
+        List<java.util.Map<String, Object>> children = new java.util.ArrayList<>();
+        for (String key : List.of("b1", "b2", "b3", "b99")) {
+            String o1 = UUID.randomUUID().toString();
+            String o2 = UUID.randomUUID().toString();
+            children.add(
+                    java.util.Map.of(
+                            "external_key",
+                            "p6-" + key,
+                            "category",
+                            "TOEIC",
+                            "part_number",
+                            6,
+                            "blank_key",
+                            key,
+                            "options",
+                            List.of(
+                                    java.util.Map.of("id", o1, "position", 1, "body", "Option A"),
+                                    java.util.Map.of("id", o2, "position", 2, "body", "Option B")),
+                            "answer_key",
+                            java.util.Map.of("correctOptionId", o1)));
+        }
+        String payload =
+                objectMapper.writeValueAsString(
+                        java.util.Map.of(
+                                "schema_version",
+                                1,
+                                "items",
+                                List.of(
+                                        java.util.Map.of(
+                                                "type",
+                                                "QUESTION_GROUP",
+                                                "external_key",
+                                                "p6-rich-bad",
+                                                "source_id",
+                                                activeSource.getId().toString(),
+                                                "category",
+                                                "TOEIC",
+                                                "part_number",
+                                                6,
+                                                "group_type",
+                                                "TEXT_COMPLETION",
+                                                "title",
+                                                "Part 6 Notice",
+                                                "materials",
+                                                List.of(
+                                                        java.util.Map.of(
+                                                                "material_key",
+                                                                "doc1",
+                                                                "material_type",
+                                                                "RICH_TEXT",
+                                                                "visibility",
+                                                                "BEFORE_SUBMIT",
+                                                                "position",
+                                                                0,
+                                                                "body",
+                                                                java.util.Map.of(
+                                                                        "document_kind",
+                                                                        "NOTICE",
+                                                                        "blocks",
+                                                                        List.of(
+                                                                                java.util.Map.of(
+                                                                                        "type",
+                                                                                        "paragraph",
+                                                                                        "inlines",
+                                                                                        inlines))))),
+                                                "children",
+                                                children))));
+
+        MvcResult created =
+                mockMvc.perform(
+                                multipart("/api/v1/admin/import/jobs")
+                                        .file(
+                                                new MockMultipartFile(
+                                                        "file",
+                                                        "p6-bad.json",
+                                                        "application/json",
+                                                        payload.getBytes(StandardCharsets.UTF_8)))
+                                        .param("module", "QUESTION_BANK")
+                                        .param("requestId", UUID.randomUUID().toString())
+                                        .param("namespace", "ns-p6-bad")
+                                        .with(user(contentAdminPrincipal))
+                                        .with(csrf()))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.status").value("FAILED"))
+                        .andExpect(jsonPath("$.failureCode").value("ALL_ROWS_INVALID"))
+                        .andReturn();
+
+        String jobId =
+                objectMapper
+                        .readTree(created.getResponse().getContentAsString())
+                        .path("id")
+                        .asText();
+        mockMvc.perform(
+                        get("/api/v1/admin/import/jobs/" + jobId + "/rows")
+                                .with(user(contentAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("INVALID"))
+                .andExpect(
+                        jsonPath("$.items[0].errors")
+                                .value(
+                                        org.hamcrest.Matchers.containsString(
+                                                "\"field\": \"blank_key\"")));
+    }
+
+    @Test
+    @DisplayName(
+            "Câu hỏi đầy đủ thiếu source_id và explanation vẫn VALID nhưng hiện publishIssues rõ ràng")
+    void fullFormatMissingSourceAndExplanationShowsPublishIssuesWithoutBlockingDraft()
+            throws Exception {
+        String o1 = UUID.randomUUID().toString();
+        String o2 = UUID.randomUUID().toString();
+        String payload =
+                objectMapper.writeValueAsString(
+                        java.util.Map.of(
+                                "schema_version",
+                                1,
+                                "items",
+                                List.of(
+                                        java.util.Map.of(
+                                                "external_key",
+                                                "warn-p5",
+                                                "category",
+                                                "TOEIC",
+                                                "part_number",
+                                                5,
+                                                "prompt",
+                                                "Mr. Lee _______ next week.",
+                                                "options",
+                                                List.of(
+                                                        java.util.Map.of(
+                                                                "id",
+                                                                o1,
+                                                                "position",
+                                                                1,
+                                                                "body",
+                                                                "will travel"),
+                                                        java.util.Map.of(
+                                                                "id",
+                                                                o2,
+                                                                "position",
+                                                                2,
+                                                                "body",
+                                                                "traveled")),
+                                                "answer_key",
+                                                java.util.Map.of("correctOptionId", o1)))));
+
+        MvcResult created =
+                mockMvc.perform(
+                                multipart("/api/v1/admin/import/jobs")
+                                        .file(
+                                                new MockMultipartFile(
+                                                        "file",
+                                                        "warn.json",
+                                                        "application/json",
+                                                        payload.getBytes(StandardCharsets.UTF_8)))
+                                        .param("module", "QUESTION_BANK")
+                                        .param("requestId", UUID.randomUUID().toString())
+                                        .param("namespace", "ns-warn")
+                                        .with(user(contentAdminPrincipal))
+                                        .with(csrf()))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.failedRows").value(0))
+                        .andReturn();
+
+        String jobId =
+                objectMapper
+                        .readTree(created.getResponse().getContentAsString())
+                        .path("id")
+                        .asText();
+
+        mockMvc.perform(
+                        get("/api/v1/admin/import/jobs/" + jobId + "/rows")
+                                .with(user(contentAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("VALID"))
+                .andExpect(jsonPath("$.items[0].publishIssues.length()").value(2))
+                .andExpect(jsonPath("$.items[0].publishIssues[0].field").value("source_id"))
+                .andExpect(jsonPath("$.items[0].publishIssues[1].field").value("explanation"));
+
+        mockMvc.perform(
+                        post("/api/v1/admin/import/jobs/" + jobId + "/confirm")
+                                .with(user(contentAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.successRows").value(1));
+
+        mockMvc.perform(
+                        get("/api/v1/admin/import/jobs/" + jobId + "/rows")
+                                .with(user(contentAdminPrincipal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.items[0].publishIssues.length()").value(2));
     }
 }

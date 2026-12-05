@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.admin.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
@@ -152,7 +153,7 @@ class WordMediaIntegrationTests {
         authoringService.submitForReview(draft.getId(), adminId);
 
         // 3. Approve -> APPROVED
-        authoringService.approve(draft.getId(), adminId, "Approved with audio");
+        authoringService.approve(draft.getId(), TestReviewers.insert(jdbc), "Approved with audio");
 
         // 4. Publish -> PUBLISHED
         authoringService.publish(draft.getId(), adminId);
@@ -241,7 +242,7 @@ class WordMediaIntegrationTests {
         ContentRevision draft =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(item.getId()).get(0);
         authoringService.submitForReview(draft.getId(), adminId);
-        authoringService.approve(draft.getId(), adminId, "Approved");
+        authoringService.approve(draft.getId(), TestReviewers.insert(jdbc), "Approved");
 
         assertThatThrownBy(() -> authoringService.publish(draft.getId(), adminId))
                 .isInstanceOf(BusinessException.class)
@@ -295,7 +296,7 @@ class WordMediaIntegrationTests {
         ContentRevision draft =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(item.getId()).get(0);
         authoringService.submitForReview(draft.getId(), adminId);
-        authoringService.approve(draft.getId(), adminId, "Approved");
+        authoringService.approve(draft.getId(), TestReviewers.insert(jdbc), "Approved");
         authoringService.publish(draft.getId(), adminId);
 
         // Now archive the media asset

@@ -61,7 +61,9 @@ public interface ContentItemRepository extends JpaRepository<ContentItem, UUID> 
             ) latest ON TRUE
             WHERE (CAST(:domain AS text) IS NULL OR
                    (:domain = 'GRAMMAR' AND i.content_type IN ('GRAMMAR_TOPIC', 'GRAMMAR_LESSON')) OR
-                   (:domain = 'VOCABULARY' AND i.content_type IN ('WORD', 'DECK')))
+                   (:domain = 'VOCABULARY' AND i.content_type IN ('WORD', 'DECK')) OR
+                   (:domain = 'PRACTICE' AND i.content_type IN
+                       ('QUESTION', 'QUESTION_GROUP', 'PRACTICE_SET')))
               AND (CAST(:contentType AS text) IS NULL OR i.content_type = :contentType)
               AND (CAST(:status AS text) IS NULL OR :status =
                    CASE WHEN i.is_archived THEN 'ARCHIVED' ELSE COALESCE(latest.status, 'DRAFT') END)
@@ -76,6 +78,8 @@ public interface ContentItemRepository extends JpaRepository<ContentItem, UUID> 
                                 WHEN 'GRAMMAR_TOPIC' THEN 'name'
                                 WHEN 'GRAMMAR_LESSON' THEN 'title'
                                 WHEN 'QUESTION' THEN 'prompt'
+                                WHEN 'QUESTION_GROUP' THEN 'title'
+                                WHEN 'PRACTICE_SET' THEN 'title'
                             END),
                        i.content_type)), lower(:search)) > 0)
             """;

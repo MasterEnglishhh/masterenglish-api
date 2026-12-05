@@ -168,7 +168,7 @@ public class AdminContentController {
     @PostMapping("/revisions/{id}/approve")
     public ResponseEntity<AdminRevisionDto> approveRevision(
             @PathVariable UUID id,
-            @RequestBody(required = false) ReviewDecisionRequest body,
+            @Valid @RequestBody(required = false) ReviewDecisionRequest body,
             @CurrentUser AuthenticatedUser currentUser) {
         String note = body != null ? body.reviewNote() : null;
         return ResponseEntity.ok(contentService.approveRevision(id, note, currentUser.getId()));
@@ -177,7 +177,7 @@ public class AdminContentController {
     @PostMapping("/revisions/{id}/reject")
     public ResponseEntity<AdminRevisionDto> rejectRevision(
             @PathVariable UUID id,
-            @RequestBody(required = false) ReviewDecisionRequest body,
+            @Valid @RequestBody(required = false) ReviewDecisionRequest body,
             @CurrentUser AuthenticatedUser currentUser) {
         String note = body != null ? body.reviewNote() : null;
         return ResponseEntity.ok(contentService.rejectRevision(id, note, currentUser.getId()));
@@ -192,7 +192,7 @@ public class AdminContentController {
     @PostMapping("/items/{id}/archive")
     public ResponseEntity<AdminMessageResponse> archiveItem(
             @PathVariable UUID id,
-            @RequestBody(required = false) ArchiveItemRequest body,
+            @Valid @RequestBody(required = false) ArchiveItemRequest body,
             @CurrentUser AuthenticatedUser currentUser) {
         String reason = body != null ? body.reason() : null;
         return ResponseEntity.ok(
@@ -202,7 +202,7 @@ public class AdminContentController {
     @PostMapping("/items/{id}/unpublish")
     public ResponseEntity<AdminMessageResponse> unpublishItem(
             @PathVariable UUID id,
-            @RequestBody(required = false) ArchiveItemRequest body,
+            @Valid @RequestBody(required = false) ArchiveItemRequest body,
             @CurrentUser AuthenticatedUser currentUser) {
         String reason = body != null ? body.reason() : null;
         return ResponseEntity.ok(

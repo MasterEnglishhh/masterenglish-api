@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.grammar.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.masterenglish.api.TestReviewers;
 import com.masterenglish.api.TestcontainersConfiguration;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
@@ -206,7 +207,9 @@ class GrammarPublicationIntegrationTests {
         UUID draft =
                 revisionRepository.findByContentItemIdOrderByVersionNoDesc(itemId).get(0).getId();
         var inReview = authoringService.submitForReview(draft, adminId);
-        var approved = authoringService.approve(inReview.getId(), adminId, "Content verified");
+        var approved =
+                authoringService.approve(
+                        inReview.getId(), TestReviewers.insert(jdbc), "Content verified");
         return authoringService.publish(approved.getId(), adminId).getId();
     }
 

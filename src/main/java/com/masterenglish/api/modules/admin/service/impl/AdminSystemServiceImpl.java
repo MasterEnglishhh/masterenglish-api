@@ -74,7 +74,7 @@ public class AdminSystemServiceImpl implements AdminSystemService {
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Feature flag not found: " + key));
 
-        if ("ai_tutor_chat".equals(key)) {
+        if (isControllable(key)) {
             flag.updateState(enabled, actorId);
             flagRepository.save(flag);
             content.recordAuditLog(
@@ -162,6 +162,11 @@ public class AdminSystemServiceImpl implements AdminSystemService {
         return String.format("%.1f %sB", bytes / Math.pow(1024, exp), unit);
     }
 
+    /** Chỉ cờ có tác dụng thật lúc chạy mới cho bật tắt. */
+    private static boolean isControllable(String key) {
+        return "ai_tutor_chat".equals(key);
+    }
+
     private static FeatureFlagDto featureFlag(FeatureFlag flag) {
         return new FeatureFlagDto(
                 flag.getKey(),
@@ -169,7 +174,8 @@ public class AdminSystemServiceImpl implements AdminSystemService {
                 flag.getDescription(),
                 flag.isEnabled(),
                 flag.getCategory(),
-                flag.getUpdatedAt());
+                flag.getUpdatedAt(),
+                isControllable(flag.getKey()));
     }
 
     private static AuditLogEntryDto auditDto(AuditEntry view) {

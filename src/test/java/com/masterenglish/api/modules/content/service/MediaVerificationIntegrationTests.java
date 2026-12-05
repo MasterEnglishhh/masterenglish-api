@@ -7,6 +7,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.masterenglish.api.TestcontainersConfiguration;
@@ -605,8 +607,13 @@ class MediaVerificationIntegrationTests {
                         () ->
                                 verificationService.completeAndVerify(
                                         contentAdminUser.getId(), requestId))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("decoder unavailable");
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> {
+                            assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR);
+                            assertThat(ex.getMessage()).isEqualTo("Media decoding rejected.");
+                        });
+        verify(mediaDecoder, times(2)).decode(any(), eq("audio/mpeg"));
 
         assertThat(stored.get()).containsExactly(payload);
         assertThat(uploadGrantRepository.findById(requestId).orElseThrow().getStatus())
