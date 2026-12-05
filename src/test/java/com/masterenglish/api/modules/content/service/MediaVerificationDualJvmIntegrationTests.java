@@ -711,7 +711,8 @@ class MediaVerificationDualJvmIntegrationTests {
         }
 
         boolean terminatePgBackend(int pid) throws SQLException {
-            try (PreparedStatement ps = db.prepareStatement("SELECT pg_terminate_backend(?)")) {
+            try (PreparedStatement ps =
+                    db.prepareStatement("SELECT pg_terminate_backend(?, 5000)")) {
                 ps.setInt(1, pid);
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() && rs.getBoolean(1);
