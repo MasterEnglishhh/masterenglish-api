@@ -14,6 +14,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -147,4 +148,45 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
     /** Finds the delivery only while the caller still holds its claim. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<NotificationDelivery> findByIdAndClaimToken(UUID id, UUID claimToken);
+
+    @Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM notification_deliveries
+                    WHERE id IN (
+                        SELECT id FROM notification_deliveries
+                        WHERE status IN ('SENT', 'FAILED')
+                          AND finished_at IS NOT NULL
+                          AND finished_at < :cutoff
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteFinishedDeliveriesBefore(
+            @Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
+
+    @Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM notification_deliveries d
+                    WHERE d.id IN (
+                        SELECT d2.id
+                        FROM notification_deliveries d2
+                        JOIN notifications n ON n.id = d2.notification_id
+                        WHERE d2.channel = 'IN_APP'
+                          AND n.read_at IS NOT NULL
+                          AND n.read_at < :cutoff
+                          AND NOT EXISTS (
+                              SELECT 1 FROM notification_deliveries d3
+                              WHERE d3.notification_id = n.id
+                                AND d3.channel <> 'IN_APP'
+                          )
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteInAppDeliveriesForReadNotificationsBefore(
+            @Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
 }

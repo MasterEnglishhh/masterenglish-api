@@ -16,6 +16,7 @@ import com.masterenglish.api.modules.identity.entity.User;
 import com.masterenglish.api.modules.identity.entity.UserStatus;
 import com.masterenglish.api.modules.identity.repository.AuthSessionRepository;
 import com.masterenglish.api.modules.identity.repository.LearningGoalRepository;
+import com.masterenglish.api.modules.identity.repository.RefreshTokenRepository;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import com.masterenglish.api.modules.identity.service.BreachedPasswordChecker;
 import com.masterenglish.api.modules.identity.service.RateLimiterService;
@@ -32,6 +33,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -51,6 +53,7 @@ public class UserServiceImpl implements UserService {
     private final BreachedPasswordChecker breachedPasswordChecker;
     private final RateLimiterService rateLimiterService;
     private final TransactionTemplate tx;
+    private final RefreshTokenRepository refreshTokenRepository;
 
     public UserServiceImpl(
             UserRepository userRepository,
@@ -61,6 +64,29 @@ public class UserServiceImpl implements UserService {
             BreachedPasswordChecker breachedPasswordChecker,
             RateLimiterService rateLimiterService,
             PlatformTransactionManager transactionManager) {
+        this(
+                userRepository,
+                goalRepository,
+                sessionRepository,
+                passwordEncoder,
+                passwordPolicy,
+                breachedPasswordChecker,
+                rateLimiterService,
+                transactionManager,
+                null);
+    }
+
+    @Autowired
+    public UserServiceImpl(
+            UserRepository userRepository,
+            LearningGoalRepository goalRepository,
+            AuthSessionRepository sessionRepository,
+            PasswordEncoder passwordEncoder,
+            RegistrationPasswordPolicy passwordPolicy,
+            BreachedPasswordChecker breachedPasswordChecker,
+            RateLimiterService rateLimiterService,
+            PlatformTransactionManager transactionManager,
+            RefreshTokenRepository refreshTokenRepository) {
         this.rateLimiterService =
                 Objects.requireNonNull(rateLimiterService, "rateLimiterService must not be null");
         this.tx = new TransactionTemplate(transactionManager);
@@ -77,6 +103,7 @@ public class UserServiceImpl implements UserService {
                 Objects.requireNonNull(userRepository, "userRepository must not be null");
         this.goalRepository =
                 Objects.requireNonNull(goalRepository, "goalRepository must not be null");
+        this.refreshTokenRepository = refreshTokenRepository;
     }
 
     @Override
@@ -143,8 +170,12 @@ public class UserServiceImpl implements UserService {
                     }
                     // changePassword bumps authVersion, which also kills outstanding access tokens.
                     fresh.changePassword(encoded);
+                    Instant now = Instant.now();
                     sessionRepository.revokeAllActiveSessions(
-                            userId, RevokeReason.PASSWORD_CHANGE, Instant.now());
+                            userId, RevokeReason.PASSWORD_CHANGE, now);
+                    if (refreshTokenRepository != null) {
+                        refreshTokenRepository.revokeAllActiveTokensForUser(userId, now);
+                    }
                 });
         try {
             rateLimiterService.resetLoginFailure(email);
@@ -153,6 +184,48 @@ public class UserServiceImpl implements UserService {
                 throw exception;
             }
             log.warn("Could not clear the login rate limit after a committed password change");
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void deactivateAccount(UUID userId, String currentPassword) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        if (currentPassword == null || currentPassword.isBlank()) {
+            throw new BusinessException(
+                    ErrorCode.PASSWORD_REJECTED, "Vui lòng nhập mật khẩu hiện tại.");
+        }
+        var user = userRepository.findById(userId).orElseThrow(UserServiceImpl::userNotFound);
+        String email = user.getEmail();
+        String currentHash = user.getPasswordHash();
+        rateLimiterService.checkLoginRateLimit(email, null);
+        String current = Normalizer.normalize(currentPassword, Normalizer.Form.NFC);
+        if (currentHash == null || !passwordEncoder.matches(current, currentHash)) {
+            rateLimiterService.recordLoginFailure(email, null);
+            throw new BusinessException(
+                    ErrorCode.PASSWORD_REJECTED, "Mật khẩu hiện tại không đúng.");
+        }
+        tx.executeWithoutResult(
+                status -> {
+                    var fresh =
+                            userRepository
+                                    .findByIdForUpdate(userId)
+                                    .orElseThrow(UserServiceImpl::userNotFound);
+                    fresh.changeStatus(UserStatus.DISABLED);
+                    Instant now = Instant.now();
+                    sessionRepository.revokeAllActiveSessions(
+                            userId, RevokeReason.ACCOUNT_DISABLED, now);
+                    if (refreshTokenRepository != null) {
+                        refreshTokenRepository.revokeAllActiveTokensForUser(userId, now);
+                    }
+                });
+        try {
+            rateLimiterService.resetLoginFailure(email);
+        } catch (BusinessException exception) {
+            if (exception.getErrorCode() != ErrorCode.SERVICE_UNAVAILABLE) {
+                throw exception;
+            }
+            log.warn("Could not clear the login rate limit after account deactivation");
         }
     }
 

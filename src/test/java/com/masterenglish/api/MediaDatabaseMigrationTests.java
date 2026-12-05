@@ -79,9 +79,9 @@ class MediaDatabaseMigrationTests {
                                     "classpath:db/migration",
                                     "classpath:db/m08-integration-baseline")
                             .load();
-            assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(19);
+            assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(20);
             upgrade.validate();
-            assertThat(upgrade.info().current().getVersion().getVersion()).isEqualTo("36");
+            assertThat(upgrade.info().current().getVersion().getVersion()).isEqualTo("37");
         }
     }
 
@@ -207,9 +207,9 @@ class MediaDatabaseMigrationTests {
                 statement.execute(
                         "CREATE TEMP TABLE baseline_history AS SELECT version,checksum,script FROM flyway_schema_history WHERE success");
                 var upgrade = configuration.target("latest").load();
-                assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(19);
+                assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(20);
                 upgrade.validate();
-                assertThat(upgrade.info().current().getVersion().getVersion()).isEqualTo("36");
+                assertThat(upgrade.info().current().getVersion().getVersion()).isEqualTo("37");
                 var entityManagerFactory =
                         new org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean();
                 entityManagerFactory.setDataSource(

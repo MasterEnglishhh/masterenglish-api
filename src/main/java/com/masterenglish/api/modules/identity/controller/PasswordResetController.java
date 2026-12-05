@@ -47,8 +47,8 @@ public class PasswordResetController {
 
     @PostMapping("/reset")
     public ResponseEntity<AuthMessageResponse> reset(
-            @Valid @RequestBody ResetPasswordRequest input) {
-        service.reset(input);
+            @Valid @RequestBody ResetPasswordRequest input, HttpServletRequest request) {
+        service.reset(input, request.getRemoteAddr());
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.SET_COOKIE, cookies.clearAccessTokenCookie().toString())

@@ -10,6 +10,10 @@ public interface AuthenticationService {
 
     RefreshResult refresh(String rawRefreshToken);
 
+    default RefreshResult refresh(String rawRefreshToken, String clientIp) {
+        return refresh(rawRefreshToken);
+    }
+
     void logout(UUID sessionId);
 
     void logout(String accessToken, String rawRefreshToken);

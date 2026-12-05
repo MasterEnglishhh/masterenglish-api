@@ -211,4 +211,24 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
             @Param("targetUrl") String targetUrl,
             @Param("dedupeKey") String dedupeKey,
             @Param("createdAt") Instant createdAt);
+
+    @Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM notifications n
+                    WHERE n.id IN (
+                        SELECT id FROM notifications
+                        WHERE read_at IS NOT NULL
+                          AND read_at < :cutoff
+                          AND NOT EXISTS (
+                              SELECT 1 FROM notification_deliveries d
+                              WHERE d.notification_id = notifications.id
+                          )
+                        LIMIT :batchSize
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteReadNotificationsBefore(
+            @Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
 }

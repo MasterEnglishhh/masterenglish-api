@@ -68,6 +68,7 @@ public class AuthSession {
         this.userAgent = userAgent;
         this.expiresAt = Objects.requireNonNull(expiresAt);
         this.createdAt = createdAt != null ? createdAt : Instant.now();
+        this.lastActiveAt = this.createdAt;
     }
 
     @PrePersist
@@ -77,6 +78,9 @@ public class AuthSession {
         }
         if (createdAt == null) {
             createdAt = Instant.now();
+        }
+        if (lastActiveAt == null) {
+            lastActiveAt = createdAt;
         }
     }
 

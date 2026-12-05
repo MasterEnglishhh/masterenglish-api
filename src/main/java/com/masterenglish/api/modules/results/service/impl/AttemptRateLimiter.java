@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.results.service.impl;
 
 import com.masterenglish.api.common.error.RateLimitExceededException;
 import com.masterenglish.api.modules.results.service.AttemptRateLimitStore;
+import jakarta.annotation.PostConstruct;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -91,6 +92,15 @@ final class AttemptRateLimiter {
         this.maxSaveAnswersPerWindow = maxSaveAnswersPerWindow;
         this.window = window;
         this.hourWindow = hourWindow;
+    }
+
+    @PostConstruct
+    void warnIfInMemory() {
+        if (distributedStore == null) {
+            log.warn(
+                    "AttemptRateLimiter is running in in-memory mode (per-instance). "
+                            + "Set AUTH_RATE_LIMIT_BACKEND=redis when running multiple API replicas.");
+        }
     }
 
     void checkStart(UUID userId) {

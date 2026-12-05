@@ -501,7 +501,7 @@ class AuthControllerIntegrationTests {
     @Test
     @DisplayName("Test 7: Tái sử dụng refresh token cũ trả 401 và thu hồi phiên")
     void refresh_reuseOldRefreshToken_returns401() throws Exception {
-        createVerifiedUser("learner@example.com", CORRECT_PASSWORD);
+        User learner = createVerifiedUser("learner@example.com", CORRECT_PASSWORD);
         CsrfBootstrap csrf = bootstrapCsrf();
 
         String loginBody =
@@ -553,6 +553,31 @@ class AuthControllerIntegrationTests {
         String refreshCookie = findSetCookieHeader(reuseResult.getResponse(), "refresh_token");
         assertThat(accessCookie).contains("Max-Age=0");
         assertThat(refreshCookie).contains("Max-Age=0");
+
+        // Reuse outside grace period must commit session revocation even when returning 401.
+        String oldTokenHash =
+                new com.masterenglish.api.infrastructure.security.JwtTokenService(
+                                jwtProperties, java.time.Clock.systemUTC())
+                        .hashToken(initialRefreshToken);
+        var oldToken = refreshTokenRepository.findByTokenHash(oldTokenHash).orElseThrow();
+        oldToken.revoke(oldToken.getReplacedById(), Instant.now().minusSeconds(30));
+        refreshTokenRepository.saveAndFlush(oldToken);
+
+        mockMvc.perform(
+                        post("/api/v1/auth/refresh")
+                                .cookie(
+                                        csrf.cookie(),
+                                        new Cookie("refresh_token", initialRefreshToken))
+                                .header(csrf.headerName(), csrf.token())
+                                .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+
+        var sessions = authSessionRepository.findByUserId(learner.getId());
+        assertThat(sessions).hasSize(1);
+        assertThat(sessions.getFirst().getRevokedAt()).isNotNull();
+        assertThat(sessions.getFirst().getRevokeReason())
+                .isEqualTo(com.masterenglish.api.modules.identity.entity.RevokeReason.SECURITY);
     }
 
     @Test
