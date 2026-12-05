@@ -22,7 +22,10 @@ public record R2Properties(
                         "Enabled R2 requires endpoint, region, bucket and credentials.");
             }
             URI uri = URI.create(endpoint);
-            if (!"https".equals(uri.getScheme())
+            boolean validScheme =
+                    "https".equals(uri.getScheme())
+                            || ("http".equals(uri.getScheme()) && isLoopbackHost(uri.getHost()));
+            if (!validScheme
                     || uri.getHost() == null
                     || uri.getUserInfo() != null
                     || uri.getRawQuery() != null
@@ -31,7 +34,8 @@ public record R2Properties(
                             && !uri.getRawPath().isEmpty()
                             && !"/".equals(uri.getRawPath()))) {
                 throw new IllegalArgumentException(
-                        "R2 endpoint must be an HTTPS origin without credentials or a bucket path.");
+                        "R2 endpoint must be an HTTPS origin (or loopback HTTP for local MinIO)"
+                                + " without credentials or a bucket path.");
             }
             if (!bucket.matches("[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")) {
                 throw new IllegalArgumentException(
@@ -42,6 +46,12 @@ public record R2Properties(
 
     private static boolean blank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        return "127.0.0.1".equals(host)
+                || "localhost".equalsIgnoreCase(host)
+                || "[::1]".equals(host);
     }
 
     @Override
