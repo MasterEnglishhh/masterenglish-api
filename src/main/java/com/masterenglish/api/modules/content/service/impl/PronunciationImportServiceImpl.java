@@ -18,6 +18,8 @@ import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +33,7 @@ public class PronunciationImportServiceImpl implements PronunciationImportServic
     private final ContentSnapshots snapshots;
     private final IdentityEvents identity;
     private final ContentAuthoringService authoring;
+    private final Environment environment;
 
     public PronunciationImportServiceImpl(
             ObjectProvider<PronunciationStorage> storageProvider,
@@ -38,13 +41,15 @@ public class PronunciationImportServiceImpl implements PronunciationImportServic
             PronunciationManifestReader manifests,
             ContentSnapshots snapshots,
             IdentityEvents identity,
-            ContentAuthoringService authoring) {
+            ContentAuthoringService authoring,
+            Environment environment) {
         this.storageProvider = storageProvider;
         this.repository = repository;
         this.manifests = manifests;
         this.snapshots = snapshots;
         this.identity = identity;
         this.authoring = authoring;
+        this.environment = environment;
     }
 
     @Override
@@ -101,8 +106,16 @@ public class PronunciationImportServiceImpl implements PronunciationImportServic
         if (storage == null) {
             throw new IllegalStateException("Enable R2 media storage before importing.");
         }
-        if (storage.bucket().toLowerCase(Locale.ROOT).contains("backup")) {
+        String lowerBucket = storage.bucket().toLowerCase(Locale.ROOT);
+        if (lowerBucket.contains("backup")) {
             throw new IllegalStateException("Use the media bucket, not backup storage.");
+        }
+        if (environment.acceptsProfiles(Profiles.of("local"))
+                && (lowerBucket.contains("production")
+                        || lowerBucket.contains("-prod")
+                        || lowerBucket.endsWith("prod"))) {
+            throw new IllegalStateException(
+                    "Local profile refuses to write to production bucket: " + storage.bucket());
         }
         return storage;
     }

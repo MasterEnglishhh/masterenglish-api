@@ -41,6 +41,7 @@ public class AdminImportController {
             @RequestParam("module") String module,
             @RequestParam("requestId") UUID requestId,
             @RequestParam(value = "namespace", defaultValue = "default") String namespace,
+            @RequestParam(value = "sourceId", required = false) UUID sourceId,
             @CurrentUser AuthenticatedUser currentUser) {
 
         if (!"VOCABULARY".equalsIgnoreCase(module) && !"QUESTION_BANK".equalsIgnoreCase(module)) {
@@ -71,7 +72,8 @@ public class AdminImportController {
                         module,
                         namespace,
                         file.getOriginalFilename(),
-                        bytes);
+                        bytes,
+                        sourceId);
 
         if (result.isReplay()) {
             return ResponseEntity.ok(result.job());
@@ -112,7 +114,7 @@ public class AdminImportController {
         return ResponseEntity.ok(contentEvents.confirmImportJob(currentUser.getId(), id));
     }
 
-    @PostMapping("/{id}/review/{action:submit|approve}")
+    @PostMapping("/{id}/review/{action:submit|approve|publish}")
     public ContentEvents.BundleResult reviewImportJob(
             @PathVariable UUID id,
             @PathVariable String action,
@@ -120,8 +122,7 @@ public class AdminImportController {
         return contentEvents.reviewImportJob(
                 id,
                 currentUser.getId(),
-                "submit".equals(action)
-                        ? ContentEvents.ImportReviewAction.SUBMIT
-                        : ContentEvents.ImportReviewAction.APPROVE);
+                ContentEvents.ImportReviewAction.valueOf(
+                        action.toUpperCase(java.util.Locale.ROOT)));
     }
 }

@@ -70,6 +70,22 @@ public class R2PronunciationStorage implements PronunciationStorage {
     }
 
     @Override
+    public boolean existsWithChecksum(String key, String checksum) {
+        if (key == null || key.isBlank() || checksum == null || checksum.isBlank()) {
+            return false;
+        }
+        try {
+            var stored = client.headObject(b -> b.bucket(bucket()).key(key));
+            return checksum.equals(stored.metadata().get("sha256"));
+        } catch (software.amazon.awssdk.services.s3.model.S3Exception ex) {
+            if (ex.statusCode() == 404) {
+                return false;
+            }
+            throw ex;
+        }
+    }
+
+    @Override
     public URI signGet(String key) {
         return URI.create(
                 presigner

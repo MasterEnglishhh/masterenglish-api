@@ -61,6 +61,10 @@ public class WordCsvParser {
             List<ParsedRow> rows, int totalRows, int validRows, int invalidRows) {}
 
     public ParseResult parse(byte[] csvBytes, Set<UUID> existingSourceIds) {
+        return parse(csvBytes, existingSourceIds, null);
+    }
+
+    public ParseResult parse(byte[] csvBytes, Set<UUID> existingSourceIds, UUID defaultSourceId) {
         if (csvBytes == null || csvBytes.length == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "CSV file is empty");
         }
@@ -171,6 +175,11 @@ public class WordCsvParser {
                     }
                 } catch (IllegalArgumentException e) {
                     addError(errors, "sourceId", "Invalid UUID format for sourceId.");
+                }
+            } else if (defaultSourceId != null) {
+                sourceId = defaultSourceId;
+                if (existingSourceIds != null && !existingSourceIds.contains(sourceId)) {
+                    addError(errors, "sourceId", "Source ID does not exist: " + defaultSourceId);
                 }
             }
 

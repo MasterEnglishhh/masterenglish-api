@@ -7,6 +7,7 @@ import com.masterenglish.api.modules.content.dto.response.ContentSourceResponse;
 import com.masterenglish.api.modules.content.dto.response.ValidationResult;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public interface ContentAuthoringService {
@@ -78,6 +79,9 @@ public interface ContentAuthoringService {
     ContentRevisionResponse approve(UUID revisionId, UUID reviewerId, String reviewNote);
 
     ContentRevisionResponse publish(UUID revisionId, UUID publisherId);
+
+    ContentRevisionResponse publishInImportBatch(
+            UUID revisionId, UUID publisherId, Set<UUID> batchRevisionIds);
 
     ContentRevisionResponse reject(UUID revisionId, UUID reviewerId, String reviewNote);
 
