@@ -13,6 +13,9 @@ import org.springframework.data.repository.query.Param;
 
 public interface PronunciationOperations {
 
+    @Query(value = "SELECT current_database()", nativeQuery = true)
+    String currentDatabaseName();
+
     @Query(
             value =
                     """
