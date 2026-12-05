@@ -47,7 +47,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -78,6 +81,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
     private final ContentSnapshots snapshots;
     private final ObjectMapper objectMapper;
     private final IdentityEvents identityEvents;
+    private final Executor asyncExecutor;
 
     public ContentAdminServiceImpl(
             ContentAuthoringService authoringService,
@@ -98,6 +102,46 @@ public class ContentAdminServiceImpl implements ContentAdminService {
             ContentSnapshots snapshots,
             ObjectMapper objectMapper,
             IdentityEvents identityEvents) {
+        this(
+                authoringService,
+                itemRepository,
+                revisionRepository,
+                sourceRepository,
+                sourceLinkRepository,
+                auditLogRepository,
+                mediaAssetRepository,
+                revisionMediaRefRepository,
+                uploadGrantRepository,
+                mediaReservationService,
+                mediaStagingService,
+                mediaVerificationService,
+                snapshots,
+                objectMapper,
+                identityEvents,
+                null);
+    }
+
+    @Autowired
+    public ContentAdminServiceImpl(
+            ContentAuthoringService authoringService,
+            ContentItemRepository itemRepository,
+            ContentRevisionRepository revisionRepository,
+            ContentSourceRepository sourceRepository,
+            ContentSourceLinkRepository sourceLinkRepository,
+            AuditLogRepository auditLogRepository,
+            MediaAssetRepository mediaAssetRepository,
+            RevisionMediaRefRepository revisionMediaRefRepository,
+            com.masterenglish.api.modules.content.repository.MediaUploadGrantRepository
+                    uploadGrantRepository,
+            com.masterenglish.api.modules.content.service.MediaReservationService
+                    mediaReservationService,
+            com.masterenglish.api.modules.content.service.MediaStagingService mediaStagingService,
+            com.masterenglish.api.modules.content.service.MediaVerificationService
+                    mediaVerificationService,
+            ContentSnapshots snapshots,
+            ObjectMapper objectMapper,
+            IdentityEvents identityEvents,
+            @Qualifier("applicationVirtualExecutor") Executor asyncExecutor) {
         this.authoringService =
                 Objects.requireNonNull(authoringService, "authoringService must not be null");
         this.itemRepository =
@@ -132,6 +176,7 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.identityEvents =
                 Objects.requireNonNull(identityEvents, "identityEvents must not be null");
+        this.asyncExecutor = asyncExecutor;
     }
 
     @Override
@@ -1232,20 +1277,23 @@ public class ContentAdminServiceImpl implements ContentAdminService {
             var claimed = mediaVerificationService.completeUpload(actorId, uploadRequestId);
             if (claimed.leaseAcquired() && claimed.claimToken() != null) {
                 UUID finalClaimToken = claimed.claimToken();
-                Thread.ofVirtual()
-                        .name("media-verify-" + uploadRequestId)
-                        .start(
-                                () -> {
-                                    try {
-                                        mediaVerificationService.verifyAndFinalize(
-                                                uploadRequestId, finalClaimToken);
-                                    } catch (Exception e) {
-                                        log.warn(
-                                                "Async media verification failed for uploadRequestId={}: {}",
-                                                uploadRequestId,
-                                                e.getClass().getSimpleName());
-                                    }
-                                });
+                Runnable verifyTask =
+                        () -> {
+                            try {
+                                mediaVerificationService.verifyAndFinalize(
+                                        uploadRequestId, finalClaimToken);
+                            } catch (Exception e) {
+                                log.warn(
+                                        "Async media verification failed for uploadRequestId={}",
+                                        uploadRequestId,
+                                        e);
+                            }
+                        };
+                if (asyncExecutor != null) {
+                    asyncExecutor.execute(verifyTask);
+                } else {
+                    Thread.ofVirtual().name("media-verify-" + uploadRequestId).start(verifyTask);
+                }
             }
             return new ContentEvents.CompleteResult(
                     claimed.uploadRequestId(),

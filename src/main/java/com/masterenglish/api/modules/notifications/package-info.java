@@ -8,6 +8,7 @@
             "common::error",
             "common::security",
             "common::pagination",
-            "common::time"
+            "common::time",
+            "common::scheduling"
         })
 package com.masterenglish.api.modules.notifications;

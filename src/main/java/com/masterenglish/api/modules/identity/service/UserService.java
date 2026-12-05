@@ -20,6 +20,8 @@ public interface UserService {
 
     void changePassword(UUID userId, ChangePasswordRequest request);
 
+    void deactivateAccount(UUID userId, String currentPassword);
+
     LearningGoalResponse findGoalByUserId(UUID userId);
 
     Optional<LearningGoalView> findOptionalGoalByUserId(UUID userId);

@@ -1,6 +1,5 @@
 package com.masterenglish.api.modules.identity.service;
 
-import com.masterenglish.api.config.JwtProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.HexFormat;
@@ -14,18 +13,26 @@ import org.springframework.stereotype.Component;
 public class LoginRateLimitSubjects {
     public static final String EMAIL_SCOPE = "LOGIN_FAILURE_EMAIL";
     public static final String IP_SCOPE = "LOGIN_IP";
+    public static final String REFRESH_IP_SCOPE = "AUTH_REFRESH_IP";
+    public static final String PASSWORD_RESET_IP_SCOPE = "PASSWORD_RESET_IP";
     public static final int EMAIL_LIMIT = 5;
     public static final int IP_LIMIT = 300;
+    public static final int REFRESH_IP_LIMIT = 60;
+    public static final int PASSWORD_RESET_IP_LIMIT = 15;
     public static final int WINDOW_SECONDS = 900;
     public static final int BLOCK_SECONDS = 900;
 
     private final SecretKeySpec key;
 
-    LoginRateLimitSubjects(
-            JwtProperties jwtProperties,
-            @Value("${app.security.rate-limit.secret:}") String rateLimitSecret) {
-        String secret = rateLimitSecret.isBlank() ? jwtProperties.secret() : rateLimitSecret;
-        this.key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+    LoginRateLimitSubjects(@Value("${app.security.rate-limit.secret:}") String rateLimitSecret) {
+        if (rateLimitSecret == null
+                || rateLimitSecret.isBlank()
+                || rateLimitSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalArgumentException(
+                    "RATE_LIMIT_SECRET must be configured with at least 32 bytes.");
+        }
+        this.key =
+                new SecretKeySpec(rateLimitSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 
     public String emailHash(String email) {

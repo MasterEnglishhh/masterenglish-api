@@ -8,6 +8,7 @@ import com.masterenglish.api.modules.vocabulary.dto.response.TypingCompleteRespo
 import com.masterenglish.api.modules.vocabulary.dto.response.TypingStartResponse;
 import com.masterenglish.api.modules.vocabulary.dto.response.TypingSummaryResponse;
 import com.masterenglish.api.modules.vocabulary.service.TypingSessionService;
+import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,7 +32,7 @@ public class TypingSessionController {
     @PostMapping
     public TypingStartResponse start(
             @CurrentUser AuthenticatedUser currentUser,
-            @RequestBody StartTypingSessionRequest request) {
+            @Valid @RequestBody StartTypingSessionRequest request) {
         return service.startSession(currentUser.getId(), request);
     }
 
@@ -39,7 +40,7 @@ public class TypingSessionController {
     public TypingCompleteResponse complete(
             @CurrentUser AuthenticatedUser currentUser,
             @PathVariable UUID sessionId,
-            @RequestBody CompleteTypingSessionRequest request) {
+            @Valid @RequestBody CompleteTypingSessionRequest request) {
         return service.completeSession(currentUser.getId(), sessionId, request);
     }
 

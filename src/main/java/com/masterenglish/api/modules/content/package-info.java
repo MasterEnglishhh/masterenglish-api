@@ -10,6 +10,7 @@
             "common::security",
             "common::pagination",
             "common::validation",
-            "common::time"
+            "common::time",
+            "common::scheduling"
         })
 package com.masterenglish.api.modules.content;
