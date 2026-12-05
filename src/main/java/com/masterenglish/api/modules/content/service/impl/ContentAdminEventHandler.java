@@ -287,7 +287,8 @@ class ContentAdminEventHandler {
                                     event.requestId(),
                                     event.namespace(),
                                     event.originalFilename(),
-                                    event.fileBytes()));
+                                    event.fileBytes(),
+                                    event.sourceId()));
         } else {
             event.reply()
                     .complete(
@@ -296,7 +297,8 @@ class ContentAdminEventHandler {
                                     event.requestId(),
                                     event.namespace(),
                                     event.originalFilename(),
-                                    event.fileBytes()));
+                                    event.fileBytes(),
+                                    event.sourceId()));
         }
     }
 

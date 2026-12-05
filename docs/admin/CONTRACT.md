@@ -917,10 +917,11 @@ Quyền `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`, không cần `LEARNER`.
 #### `POST /api/v1/admin/import/jobs`
 - **Mô tả:** Tải lên tệp CSV từ vựng (`VOCABULARY`) hoặc JSON ngân hàng câu hỏi (`QUESTION_BANK`), tự động kiểm tra cú pháp, giới hạn kích thước (tối đa 5 MiB, 5.000 dòng), nguồn trích dẫn và chạy DryRun ghi nhận từng dòng hợp lệ (`VALID`) hay không hợp lệ (`INVALID`). Giữ chỗ quota lưu trữ `RESERVED` trong suốt vòng đời import. Hỗ trợ cơ chế idempotency qua `requestId`: gửi lại cùng file và `requestId` trả về `200 OK` kèm thông tin job sẵn có; gửi khác file trả về `409 Conflict`.
 - **Form-data params:**
-  - `file`: `MultipartFile` (CSV UTF-8 hoặc JSON `schema_version: 1`).
+  - `file`: `MultipartFile` (CSV UTF-8 hoặc JSON `schema_version: 1` hoặc `.xlsx`).
   - `module`: `"VOCABULARY"` hoặc `"QUESTION_BANK"`.
   - `requestId`: `UUID` (Idempotency key).
   - `namespace`: `string` (Không gian định danh nguồn dữ liệu).
+  - `sourceId`: `UUID` (tùy chọn — nguồn trích dẫn mặc định áp cho các mục/bộ đề chưa khai `source_id` trong file).
 - **Response:** `201 Created` (hoặc `200 OK` khi replay idempotent)
 ```json
 {
@@ -953,7 +954,7 @@ Quyền `CONTENT_ADMIN` hoặc `SYSTEM_ADMIN`, không cần `LEARNER`.
 - **Query params:**
   - `status`: `"VALID" | "INVALID" | "SUCCESS" | "FAILED" | "SKIPPED"` (tùy chọn).
   - `page`, `size`: `integer`.
-- **Response:** `200 OK` (`PageResponse<ImportJobRowView>`).
+- **Response:** `200 OK` (`PageResponse<ImportJobRowView>` — gồm `preview` cho dòng `VALID` của chủ sở hữu, `reviewItems[]` với `itemId`/`contentType`/`title`/`status`/`data` cho dòng `SUCCESS`, và `publishIssues[]` với `field`/`message`/`hint` liệt kê các thiếu sót chưa chặn tạo bản nháp nhưng cần bổ sung trước khi xuất bản).
 
 #### `POST /api/v1/admin/import/jobs/{id}/confirm`
 - **Mô tả:** Xác nhận thực thi nhập liệu: nhận quyền xử lý độc quyền, duyệt qua từng dòng `VALID` và tạo `ContentItem` kèm revision `DRAFT` (tuyệt đối không tự động submit hay publish).
@@ -1014,6 +1015,7 @@ Các thay đổi dưới đây chỉ thêm, client cũ vẫn chạy. Web mới c
 - Quyền `CONTENT_ADMIN`. Trả `PageResponse<ImportJobView>` gồm lượt import của người gọi và các đợt đã xác nhận thành công toàn bộ hoặc một phần của admin khác, mới nhất trước. `size` từ 1 đến 100.
 - `GET /{id}/rows` trả `preview` của dòng hợp lệ trước xác nhận cho chủ đợt, và `reviewItems` gồm nội dung đã tạo cùng trạng thái revision. Admin khác chỉ thấy các dòng import thành công.
 - `POST /{id}/review/submit` gửi duyệt các bản nháp của đợt đã xác nhận. Chủ đợt hoặc System Admin thực hiện được. `POST /{id}/review/approve` duyệt các bản đang chờ duyệt trong một transaction, áp dụng cùng quy tắc tự duyệt như duyệt từng mục. Hai thao tác trả `BundleResult` và có thể gọi lại để xử lý các bản còn ở trạng thái đích.
+- `POST /{id}/review/publish` xuất bản các revision đã duyệt của các dòng import thành công, bao gồm câu con được tạo cùng nhóm. Nội dung đang ở trạng thái khác `APPROVED` hoặc `PUBLISHED` chặn thao tác. Tất cả nội dung được xuất bản trong một transaction theo quy tắc kiểm tra nguồn và dữ liệu hiện có. Mục đã xuất bản được bỏ qua khi gọi lại. Bộ đề sinh từ trường `set` được xuất bản qua API của bộ đề.
 
 #### Người dùng
 - `lastLoginAt` là thời điểm tạo phiên mới nhất còn lưu; `null` khi chưa đăng nhập hoặc phiên cũ đã bị dọn.

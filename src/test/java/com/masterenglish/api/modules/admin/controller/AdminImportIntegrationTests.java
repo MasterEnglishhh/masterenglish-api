@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.admin.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -441,6 +442,112 @@ class AdminImportIntegrationTests {
                 .andExpect(
                         jsonPath("$.items[0].resultContentItemId").value(item.getId().toString()))
                 .andExpect(jsonPath("$.items[1].status").value("INVALID"));
+
+        String review = "/api/v1/admin/import/jobs/" + jobId + "/review/";
+        mockMvc.perform(post(review + "publish").with(user(contentAdminPrincipal)).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.processed").value(0))
+                .andExpect(jsonPath("$.issues[0].itemId").value(item.getId().toString()));
+        mockMvc.perform(post(review + "submit").with(user(contentAdminPrincipal)).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(1));
+        mockMvc.perform(post(review + "approve").with(user(otherAdminPrincipal)).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(1));
+        assertThat(itemRepository.findById(item.getId()).orElseThrow().getPublishedRevisionId())
+                .isNull();
+        transactionTemplate.executeWithoutResult(
+                transaction -> {
+                    assertDoesNotThrow(
+                            () -> {
+                                mockMvc.perform(
+                                                post(review + "publish")
+                                                        .with(user(contentAdminPrincipal))
+                                                        .with(csrf()))
+                                        .andExpect(status().isOk())
+                                        .andExpect(jsonPath("$.success").value(true))
+                                        .andExpect(jsonPath("$.processed").value(1));
+                                mockMvc.perform(
+                                                post(review + "publish")
+                                                        .with(user(contentAdminPrincipal))
+                                                        .with(csrf()))
+                                        .andExpect(status().isOk())
+                                        .andExpect(jsonPath("$.success").value(true))
+                                        .andExpect(jsonPath("$.processed").value(0));
+                            });
+                    assertThat(
+                                    itemRepository
+                                            .findById(item.getId())
+                                            .orElseThrow()
+                                            .getPublishedRevisionId())
+                            .isEqualTo(rev.getId());
+                    // Dữ liệu đã xuất bản bất biến, nên không để fixture tồn tại qua các test sau.
+                    transaction.setRollbackOnly();
+                });
+    }
+
+    @Test
+    void batchPublicationRollsBackIfOneApprovedItemHasNoSource() throws Exception {
+        String csv =
+                "external_key,lemma,part_of_speech,cefr_level,meaning_vi,source_id\n"
+                        + "with-source,abandon,VERB,B2,từ bỏ,"
+                        + activeSource.getId()
+                        + "\n"
+                        + "without-source,hello,NOUN,A1,xin chào,\n";
+        var upload =
+                mockMvc.perform(
+                                multipart("/api/v1/admin/import/jobs")
+                                        .file(
+                                                new MockMultipartFile(
+                                                        "file",
+                                                        "words.csv",
+                                                        "text/csv",
+                                                        csv.getBytes(StandardCharsets.UTF_8)))
+                                        .param("module", "VOCABULARY")
+                                        .param("requestId", UUID.randomUUID().toString())
+                                        .param("namespace", "publish-rollback")
+                                        .with(user(contentAdminPrincipal))
+                                        .with(csrf()))
+                        .andExpect(status().isCreated())
+                        .andReturn();
+        String path =
+                "/api/v1/admin/import/jobs/"
+                        + objectMapper
+                                .readTree(upload.getResponse().getContentAsString())
+                                .path("id")
+                                .asText();
+        mockMvc.perform(post(path + "/confirm").with(user(contentAdminPrincipal)).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.successRows").value(2));
+        mockMvc.perform(
+                        post(path + "/review/submit")
+                                .with(user(contentAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(2));
+        mockMvc.perform(post(path + "/review/approve").with(user(otherAdminPrincipal)).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processed").value(2));
+        mockMvc.perform(
+                        post(path + "/review/publish")
+                                .with(user(contentAdminPrincipal))
+                                .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.processed").value(0))
+                .andExpect(jsonPath("$.issues[0].code").value("Dòng 2 · without-source"));
+        ContentItem valid =
+                itemRepository
+                        .findByImportNamespaceAndExternalKey("publish-rollback", "with-source")
+                        .orElseThrow();
+        assertThat(valid.getPublishedRevisionId()).isNull();
+        assertThat(
+                        revisionRepository
+                                .findByContentItemIdAndVersionNo(valid.getId(), 1)
+                                .orElseThrow()
+                                .getStatus())
+                .isEqualTo("APPROVED");
     }
 
     @Test

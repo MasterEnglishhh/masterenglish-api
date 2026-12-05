@@ -22,9 +22,11 @@ public final class SimpleImportNormalizer {
     private static final Pattern BLANK = Pattern.compile("\\{\\{blank:([A-Za-z0-9_-]+)\\}\\}");
 
     private final Function<String, List<MediaRef>> media;
-    private final List<String> errors;
+    private final List<QuestionBankJsonParser.FieldError> errors;
 
-    private SimpleImportNormalizer(Function<String, List<MediaRef>> media, List<String> errors) {
+    private SimpleImportNormalizer(
+            Function<String, List<MediaRef>> media,
+            List<QuestionBankJsonParser.FieldError> errors) {
         this.media = media;
         this.errors = errors;
     }
@@ -45,7 +47,7 @@ public final class SimpleImportNormalizer {
             ObjectNode item,
             String defaultSourceId,
             Function<String, List<MediaRef>> media,
-            List<String> errors) {
+            List<QuestionBankJsonParser.FieldError> errors) {
         ObjectNode data = item.deepCopy();
         SimpleImportNormalizer normalizer = new SimpleImportNormalizer(media, errors);
         move(data, "part", "part_number");
@@ -99,14 +101,20 @@ public final class SimpleImportNormalizer {
         data.remove("correct");
         int index = correct.length() == 1 ? correct.charAt(0) - 'A' : -1;
         if (index < 0 || index >= options.size()) {
-            errors.add(label + ": correct phải là chữ cái của một lựa chọn (A, B, C...).");
+            errors.add(
+                    new QuestionBankJsonParser.FieldError(
+                            "answer_key",
+                            label + ": correct phải là chữ cái của một lựa chọn (A, B, C...)."));
         } else {
             data.putObject("answer_key")
                     .put("correctOptionId", options.get(index).path("id").asText());
         }
         // Báo ngay ở bước xem trước: máy chủ chặn xuất bản câu thiếu giải thích.
         if (data.path("explanation").asText("").isBlank()) {
-            errors.add(label + ": explanation (giải thích đáp án) là bắt buộc.");
+            errors.add(
+                    new QuestionBankJsonParser.FieldError(
+                            "explanation",
+                            label + ": explanation (giải thích đáp án) là bắt buộc."));
         }
     }
 
@@ -168,7 +176,9 @@ public final class SimpleImportNormalizer {
         int index = 0;
         for (JsonNode node : data.path("children")) {
             if (!(node instanceof ObjectNode child)) {
-                errors.add(key + ": mỗi câu con phải là một object.");
+                errors.add(
+                        new QuestionBankJsonParser.FieldError(
+                                "children", key + ": mỗi câu con phải là một object."));
                 continue;
             }
             index++;
@@ -231,7 +241,9 @@ public final class SimpleImportNormalizer {
         String alt = data.path("image_alt").asText("");
         data.remove("image_alt");
         if (alt.isBlank()) {
-            errors.add("image_alt (mô tả ảnh) là bắt buộc khi có image.");
+            errors.add(
+                    new QuestionBankJsonParser.FieldError(
+                            "materials", "image_alt (mô tả ảnh) là bắt buộc khi có image."));
         }
         ObjectNode material = material(materials, key, "IMAGE", "BEFORE_SUBMIT");
         material.putObject("body").put("alt_text", alt);
@@ -253,7 +265,10 @@ public final class SimpleImportNormalizer {
             seconds = Math.max(1, (ref.durationMs() + 999) / 1000);
         }
         if (seconds <= 0 && ref != null) {
-            errors.add("Không rõ thời lượng của " + filename + ": thêm audio_seconds.");
+            errors.add(
+                    new QuestionBankJsonParser.FieldError(
+                            "materials",
+                            "Không rõ thời lượng của " + filename + ": thêm audio_seconds."));
         }
         ObjectNode material = material(materials, "audio", "AUDIO", "BEFORE_SUBMIT");
         material.putObject("body").put("duration_seconds", seconds);
@@ -269,9 +284,13 @@ public final class SimpleImportNormalizer {
                         .toList();
         if (found.size() != 1) {
             errors.add(
-                    found.isEmpty()
-                            ? "Chưa tải lên file " + mediaType + " tên " + filename + "."
-                            : "Có nhiều file tên " + filename + ": lưu trữ bớt bản trùng.");
+                    new QuestionBankJsonParser.FieldError(
+                            "materials",
+                            found.isEmpty()
+                                    ? "Chưa tải lên file " + mediaType + " tên " + filename + "."
+                                    : "Có nhiều file tên "
+                                            + filename
+                                            + ": lưu trữ bớt bản trùng."));
             return null;
         }
         return found.getFirst();

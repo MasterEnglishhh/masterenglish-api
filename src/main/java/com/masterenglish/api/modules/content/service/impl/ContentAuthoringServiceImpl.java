@@ -1837,6 +1837,32 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
     @Override
     @Transactional
     public ContentRevisionResponse publish(UUID revisionId, UUID publisherId) {
+        return publishWithChildPublisher(
+                revisionId, publisherId, approvedChildPublisher(publisherId));
+    }
+
+    @Override
+    @Transactional
+    public ContentRevisionResponse publishInImportBatch(
+            UUID revisionId, UUID publisherId, Set<UUID> batchRevisionIds) {
+        return publishWithChildPublisher(
+                revisionId,
+                publisherId,
+                (groupId, childItem, childRevision) -> {
+                    if (!batchRevisionIds.contains(childRevision.getId())) {
+                        throw new BusinessException(
+                                ErrorCode.CONFLICT,
+                                "Câu hỏi ngoài đợt import cần được xuất bản trước: "
+                                        + childItem.getId());
+                    }
+                    publishApprovedQuestionChild(groupId, childItem, childRevision, publisherId);
+                });
+    }
+
+    private ContentRevisionResponse publishWithChildPublisher(
+            UUID revisionId,
+            UUID publisherId,
+            ContentPublication.ApprovedChildPublisher childPublisher) {
         identity.verifyContentAuthor(publisherId);
         ContentRevision revision =
                 revisionRepository
@@ -1853,12 +1879,27 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                                                 "Content item not found: "
                                                         + revision.getContentItemId()));
 
-        publishRevision(item, revision, publisherId, true);
+        publishRevision(item, revision, publisherId, true, childPublisher);
         return response(revision);
     }
 
     private void publishRevision(
             ContentItem item, ContentRevision revision, UUID publisherId, boolean manualPublish) {
+        publishRevision(
+                item, revision, publisherId, manualPublish, approvedChildPublisher(publisherId));
+    }
+
+    private ContentPublication.ApprovedChildPublisher approvedChildPublisher(UUID publisherId) {
+        return (groupId, childItem, childRevision) ->
+                publishApprovedQuestionChild(groupId, childItem, childRevision, publisherId);
+    }
+
+    private void publishRevision(
+            ContentItem item,
+            ContentRevision revision,
+            UUID publisherId,
+            boolean manualPublish,
+            ContentPublication.ApprovedChildPublisher childPublisher) {
         log.debug("Publishing content revision {}", revision.getId());
         if (!item.allowsRevisionChanges()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Content item cannot be edited.");
@@ -1877,13 +1918,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                 item.getPublishedRevisionId() == null
                         && !revisionRepository.existsByContentItemIdAndStatus(
                                 item.getId(), "PUBLISHED");
-        publication.prepare(
-                item,
-                revision,
-                publisherId,
-                (groupId, childItem, childRevision) ->
-                        publishApprovedQuestionChild(
-                                groupId, childItem, childRevision, publisherId));
+        publication.prepare(item, revision, publisherId, childPublisher);
         // Write source snapshots and dependencies before their parent becomes immutable.
         revisionRepository.flush();
         revision.publish(publisherId);

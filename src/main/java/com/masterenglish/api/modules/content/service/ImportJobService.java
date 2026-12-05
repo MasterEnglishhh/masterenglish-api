@@ -7,19 +7,41 @@ import org.springframework.data.domain.Pageable;
 
 public interface ImportJobService {
 
+    default ContentEvents.CreateImportJobResult createWordCsvImportJob(
+            UUID actorId,
+            UUID requestId,
+            String namespace,
+            String originalFilename,
+            byte[] fileBytes) {
+        return createWordCsvImportJob(
+                actorId, requestId, namespace, originalFilename, fileBytes, null);
+    }
+
     ContentEvents.CreateImportJobResult createWordCsvImportJob(
             UUID actorId,
             UUID requestId,
             String namespace,
             String originalFilename,
-            byte[] fileBytes);
+            byte[] fileBytes,
+            UUID defaultSourceId);
+
+    default ContentEvents.CreateImportJobResult createQuestionBankJsonImportJob(
+            UUID actorId,
+            UUID requestId,
+            String namespace,
+            String originalFilename,
+            byte[] fileBytes) {
+        return createQuestionBankJsonImportJob(
+                actorId, requestId, namespace, originalFilename, fileBytes, null);
+    }
 
     ContentEvents.CreateImportJobResult createQuestionBankJsonImportJob(
             UUID actorId,
             UUID requestId,
             String namespace,
             String originalFilename,
-            byte[] fileBytes);
+            byte[] fileBytes,
+            UUID defaultSourceId);
 
     PageResponse<ContentEvents.ImportJobView> findJobs(UUID actorId, Pageable pageable);
 

@@ -3,6 +3,7 @@ package com.masterenglish.api.modules.content.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
@@ -91,7 +92,8 @@ public class ImportJobServiceImpl implements ImportJobService {
             UUID requestId,
             String namespace,
             String originalFilename,
-            byte[] fileBytes) {
+            byte[] fileBytes,
+            UUID defaultSourceId) {
         identity.verifyContentAdmin(actorId);
 
         if (fileBytes == null || fileBytes.length == 0) {
@@ -106,7 +108,13 @@ public class ImportJobServiceImpl implements ImportJobService {
         String sanitizedFilename = sanitizeOriginalFilename(originalFilename, "import.csv");
 
         String fileSha256 = sha256Hex(fileBytes);
-        String requestHash = sha256Hex("VOCABULARY_CSV:" + normalizedNamespace + ":" + fileSha256);
+        String requestHash =
+                sha256Hex(
+                        "VOCABULARY_CSV:"
+                                + normalizedNamespace
+                                + ":"
+                                + fileSha256
+                                + (defaultSourceId != null ? ":" + defaultSourceId : ""));
 
         Optional<ImportJob> existing =
                 jobRepository.findByCreatedByAndRequestId(actorId, requestId);
@@ -125,6 +133,8 @@ public class ImportJobServiceImpl implements ImportJobService {
             }
         }
 
+        requirePublishableSource(defaultSourceId);
+
         // Parse CSV outside of DB transaction
         Set<UUID> existingSources =
                 new HashSet<>(
@@ -133,7 +143,8 @@ public class ImportJobServiceImpl implements ImportJobService {
                                 .map(ContentSource::getId)
                                 .toList());
 
-        WordCsvParser.ParseResult parseResult = csvParser.parse(fileBytes, existingSources);
+        WordCsvParser.ParseResult parseResult =
+                csvParser.parse(fileBytes, existingSources, defaultSourceId);
 
         UUID jobId = UUID.randomUUID();
         String objectKey = "imports/" + jobId + "/input";
@@ -186,7 +197,8 @@ public class ImportJobServiceImpl implements ImportJobService {
             UUID requestId,
             String namespace,
             String originalFilename,
-            byte[] fileBytes) {
+            byte[] fileBytes,
+            UUID defaultSourceId) {
         identity.verifyContentAdmin(actorId);
 
         if (fileBytes == null || fileBytes.length == 0) {
@@ -209,8 +221,20 @@ public class ImportJobServiceImpl implements ImportJobService {
             }
         }
 
+        fileBytes = injectDefaultSourceId(fileBytes, defaultSourceId);
+        if (fileBytes.length > MAX_FILE_SIZE) {
+            throw new BusinessException(
+                    ErrorCode.PAYLOAD_TOO_LARGE, "Imported content exceeds 5 MiB limit.");
+        }
+
         String fileSha256 = sha256Hex(fileBytes);
-        String requestHash = sha256Hex("QUESTIONS_JSON:" + normalizedNamespace + ":" + fileSha256);
+        String requestHash =
+                sha256Hex(
+                        "QUESTIONS_JSON:"
+                                + normalizedNamespace
+                                + ":"
+                                + fileSha256
+                                + (defaultSourceId != null ? ":" + defaultSourceId : ""));
 
         Optional<ImportJob> existing =
                 jobRepository.findByCreatedByAndRequestId(actorId, requestId);
@@ -228,6 +252,8 @@ public class ImportJobServiceImpl implements ImportJobService {
                         "Request ID already used with different file or parameters.");
             }
         }
+
+        requirePublishableSource(defaultSourceId);
 
         Set<UUID> existingSources =
                 new HashSet<>(
@@ -430,7 +456,7 @@ public class ImportJobServiceImpl implements ImportJobService {
                         ? rowRepository.findByJobIdAndStatusOrderByRowNumberAsc(
                                 jobId, filter.toUpperCase(java.util.Locale.ROOT), pageable)
                         : rowRepository.findByJobIdOrderByRowNumberAsc(jobId, pageable);
-        var imported = importReview.importedRevisions(page.getContent());
+        var enriched = importReview.enrichRows(job, page.getContent(), owner);
 
         List<ContentEvents.ImportJobRowView> rowViews =
                 page.getContent().stream()
@@ -447,13 +473,10 @@ public class ImportJobServiceImpl implements ImportJobService {
                                                 owner && "VALID".equals(r.getStatus())
                                                         ? readRowPreview(r)
                                                         : null,
-                                                r.getResultContentItemId() != null
-                                                        ? importReview.preview(
-                                                                job,
-                                                                r,
-                                                                imported.get(
-                                                                        r.getResultContentItemId()))
-                                                        : List.of()))
+                                                enriched.reviewItems()
+                                                        .getOrDefault(r.getRowNumber(), List.of()),
+                                                enriched.publishIssues()
+                                                        .getOrDefault(r.getRowNumber(), List.of())))
                         .toList();
 
         return new PageResponse<>(
@@ -463,6 +486,43 @@ public class ImportJobServiceImpl implements ImportJobService {
                 page.getTotalElements(),
                 page.getTotalPages(),
                 page.hasNext());
+    }
+
+    private void requirePublishableSource(UUID sourceId) {
+        if (sourceId == null) {
+            return;
+        }
+        ContentSource src =
+                sourceRepository
+                        .findById(sourceId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.VALIDATION_ERROR,
+                                                "Nguồn trích dẫn không tồn tại: " + sourceId));
+        if (!src.availableForPublication()) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Nguồn trích dẫn phải đang ACTIVE và có giấy phép/ghi chú quyền.");
+        }
+    }
+
+    private byte[] injectDefaultSourceId(byte[] fileBytes, UUID defaultSourceId) {
+        if (defaultSourceId == null) {
+            return fileBytes;
+        }
+        try {
+            JsonNode root = mapper.readTree(fileBytes);
+            if (root instanceof ObjectNode obj
+                    && (!obj.hasNonNull("source_id")
+                            || obj.path("source_id").asText("").isBlank())) {
+                obj.put("source_id", defaultSourceId.toString());
+                return mapper.writeValueAsBytes(obj);
+            }
+        } catch (Exception ignored) {
+            // Giữ nguyên bytes lỗi để jsonParser trả đúng lỗi cú pháp chuẩn.
+        }
+        return fileBytes;
     }
 
     private Map<String, Object> readRowPreview(ImportJobRow row) {

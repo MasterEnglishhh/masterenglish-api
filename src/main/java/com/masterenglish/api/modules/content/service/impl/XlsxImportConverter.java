@@ -135,6 +135,8 @@ final class XlsxImportConverter {
                 row,
                 data,
                 "external_key",
+                "category",
+                "source_id",
                 "prompt",
                 "correct",
                 "speaker",
@@ -146,6 +148,17 @@ final class XlsxImportConverter {
                 "image",
                 "image_alt",
                 "difficulty");
+        if (row.containsKey("topic_ids") || row.containsKey("topic_id")) {
+            ArrayNode topicIds = data.putArray("topic_ids");
+            String rawTopics =
+                    row.containsKey("topic_ids") ? row.get("topic_ids") : row.get("topic_id");
+            for (String token : rawTopics.split(",")) {
+                String trimmed = token.strip();
+                if (!trimmed.isEmpty()) {
+                    topicIds.add(trimmed);
+                }
+            }
+        }
         if (row.containsKey("part")) {
             data.put("part", number(row.get("part")));
         }
@@ -172,7 +185,7 @@ final class XlsxImportConverter {
 
     private static ObjectNode group(ObjectMapper mapper, Map<String, String> row) {
         ObjectNode data = mapper.createObjectNode();
-        copy(row, data, "external_key", "title", "audio", "image", "image_alt");
+        copy(row, data, "external_key", "source_id", "title", "audio", "image", "image_alt");
         if (row.containsKey("part")) {
             data.put("part", number(row.get("part")));
         }

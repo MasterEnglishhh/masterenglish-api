@@ -226,6 +226,18 @@ public class ContentEvents {
             String namespace,
             String originalFilename,
             byte[] fileBytes) {
+        return createImportJob(
+                actorId, requestId, module, namespace, originalFilename, fileBytes, null);
+    }
+
+    public CreateImportJobResult createImportJob(
+            UUID actorId,
+            UUID requestId,
+            String module,
+            String namespace,
+            String originalFilename,
+            byte[] fileBytes,
+            UUID sourceId) {
         return events.request(
                 reply ->
                         new AdminCreateImportJob(
@@ -235,6 +247,7 @@ public class ContentEvents {
                                 namespace,
                                 originalFilename,
                                 fileBytes,
+                                sourceId,
                                 reply));
     }
 
@@ -897,6 +910,8 @@ public class ContentEvents {
             Instant createdAt,
             Instant updatedAt) {}
 
+    public record ImportRowIssue(String field, String message, String hint) {}
+
     public record ImportJobRowView(
             UUID jobId,
             int rowNumber,
@@ -906,13 +921,47 @@ public class ContentEvents {
             String errors,
             Instant processedAt,
             Map<String, Object> preview,
-            List<ImportReviewItem> reviewItems) {}
+            List<ImportReviewItem> reviewItems,
+            List<ImportRowIssue> publishIssues) {
+        public ImportJobRowView(
+                UUID jobId,
+                int rowNumber,
+                String externalKey,
+                String status,
+                UUID resultContentItemId,
+                String errors,
+                Instant processedAt,
+                Map<String, Object> preview,
+                List<ImportReviewItem> reviewItems) {
+            this(
+                    jobId,
+                    rowNumber,
+                    externalKey,
+                    status,
+                    resultContentItemId,
+                    errors,
+                    processedAt,
+                    preview,
+                    reviewItems,
+                    List.of());
+        }
+    }
 
-    public record ImportReviewItem(UUID itemId, String status, Map<String, Object> data) {}
+    public record ImportReviewItem(
+            UUID itemId,
+            String contentType,
+            String title,
+            String status,
+            Map<String, Object> data) {
+        public ImportReviewItem(UUID itemId, String status, Map<String, Object> data) {
+            this(itemId, null, null, status, data);
+        }
+    }
 
     public enum ImportReviewAction {
         SUBMIT,
-        APPROVE
+        APPROVE,
+        PUBLISH
     }
 
     public BundleResult reviewImportJob(UUID jobId, UUID actorId, ImportReviewAction action) {
@@ -939,7 +988,19 @@ public class ContentEvents {
             String namespace,
             String originalFilename,
             byte[] fileBytes,
-            EventReply<CreateImportJobResult> reply) {}
+            UUID sourceId,
+            EventReply<CreateImportJobResult> reply) {
+        public AdminCreateImportJob(
+                UUID actorId,
+                UUID requestId,
+                String module,
+                String namespace,
+                String originalFilename,
+                byte[] fileBytes,
+                EventReply<CreateImportJobResult> reply) {
+            this(actorId, requestId, module, namespace, originalFilename, fileBytes, null, reply);
+        }
+    }
 
     public record AdminGetImportJob(UUID actorId, UUID jobId, EventReply<ImportJobView> reply) {}
 
