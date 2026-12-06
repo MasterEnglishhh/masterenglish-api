@@ -28,9 +28,7 @@ class ProductionReadinessValidatorTests {
         var web = new WebSecurityProperties(List.of("https://app.example.com"), true);
         var blankFrom = new RegistrationProperties(SECRET, true, " ", true);
 
-        assertThat(
-                        ProductionReadinessValidator.validate(
-                                web, blankFrom, "health", "false", " "))
+        assertThat(ProductionReadinessValidator.validate(web, blankFrom, "health", "false", " "))
                 .hasSize(2);
     }
 

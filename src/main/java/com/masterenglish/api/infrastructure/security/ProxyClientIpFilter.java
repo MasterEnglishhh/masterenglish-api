@@ -34,8 +34,7 @@ public class ProxyClientIpFilter extends OncePerRequestFilter {
 
     private final SecretKeySpec key;
 
-    public ProxyClientIpFilter(
-            @Value("${app.security.proxy-client-ip-secret:}") String secret) {
+    public ProxyClientIpFilter(@Value("${app.security.proxy-client-ip-secret:}") String secret) {
         if (secret == null || secret.isBlank()) {
             this.key = null;
         } else {
