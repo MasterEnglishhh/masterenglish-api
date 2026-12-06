@@ -12,10 +12,12 @@ import com.masterenglish.api.modules.vocabulary.entity.TypingSessionItem;
 import com.masterenglish.api.modules.vocabulary.repository.DeckRepository;
 import com.masterenglish.api.modules.vocabulary.repository.TypingSessionItemRepository;
 import com.masterenglish.api.modules.vocabulary.repository.TypingSessionRepository;
+import com.masterenglish.api.modules.vocabulary.repository.WordSenseRepository;
 import com.masterenglish.api.modules.vocabulary.service.TypingSessionService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -36,11 +38,20 @@ public class TypingSessionServiceImpl implements TypingSessionService {
     private final TypingSessionRepository sessionRepository;
     private final TypingSessionItemRepository itemRepository;
     private final DeckRepository deckRepository;
+    private final WordSenseRepository wordSenseRepository;
     private final Clock clock;
 
     public TypingSessionServiceImpl(
             TypingSessionRepository sessionRepository, TypingSessionItemRepository itemRepository) {
-        this(sessionRepository, itemRepository, null, Clock.systemUTC());
+        this(sessionRepository, itemRepository, null, null, Clock.systemUTC());
+    }
+
+    public TypingSessionServiceImpl(
+            TypingSessionRepository sessionRepository,
+            TypingSessionItemRepository itemRepository,
+            DeckRepository deckRepository,
+            Clock clock) {
+        this(sessionRepository, itemRepository, deckRepository, null, clock);
     }
 
     @Autowired
@@ -48,10 +59,12 @@ public class TypingSessionServiceImpl implements TypingSessionService {
             TypingSessionRepository sessionRepository,
             TypingSessionItemRepository itemRepository,
             DeckRepository deckRepository,
+            WordSenseRepository wordSenseRepository,
             Clock clock) {
         this.sessionRepository = Objects.requireNonNull(sessionRepository);
         this.itemRepository = Objects.requireNonNull(itemRepository);
         this.deckRepository = deckRepository;
+        this.wordSenseRepository = wordSenseRepository;
         this.clock = Objects.requireNonNull(clock);
     }
 
@@ -112,6 +125,7 @@ public class TypingSessionServiceImpl implements TypingSessionService {
                 || request.totalKeystrokes() < 0
                 || request.correctKeystrokes() < 0
                 || request.correctKeystrokes() > request.totalKeystrokes()
+                || request.maxCombo() > request.correctKeystrokes()
                 || request.durationMs() > wallElapsedMs + 30000) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR, "Chỉ số phiên chơi không hợp lệ.");
@@ -128,6 +142,41 @@ public class TypingSessionServiceImpl implements TypingSessionService {
         if (items != null && items.size() > MAX_ITEMS_PER_SESSION) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR, "Số lượng từ trong phiên vượt giới hạn.");
+        }
+
+        List<TypingSessionItem> entities = List.of();
+        if (items != null && !items.isEmpty()) {
+            Set<UUID> senseIds = new HashSet<>();
+            for (CompleteTypingSessionRequest.ItemInput item : items) {
+                if (item == null
+                        || item.wordSenseId() == null
+                        || item.outcome() == null
+                        || !ALLOWED_OUTCOMES.contains(item.outcome())
+                        || item.typedMs() < 0
+                        || item.mistakes() < 0) {
+                    throw new BusinessException(
+                            ErrorCode.VALIDATION_ERROR, "Dữ liệu kết quả từ không hợp lệ.");
+                }
+                senseIds.add(item.wordSenseId());
+            }
+            if (wordSenseRepository != null
+                    && wordSenseRepository.countByIdIn(senseIds) != senseIds.size()) {
+                throw new BusinessException(
+                        ErrorCode.VALIDATION_ERROR, "Có từ vựng không tồn tại trong hệ thống.");
+            }
+            entities =
+                    items.stream()
+                            .map(
+                                    item ->
+                                            new TypingSessionItem(
+                                                    UUID.randomUUID(),
+                                                    session.getId(),
+                                                    item.wordSenseId(),
+                                                    item.outcome(),
+                                                    item.typedMs(),
+                                                    item.mistakes(),
+                                                    now))
+                            .toList();
         }
 
         int accuracy =
@@ -176,30 +225,7 @@ public class TypingSessionServiceImpl implements TypingSessionService {
                 now);
         sessionRepository.save(session);
 
-        if (items != null && !items.isEmpty()) {
-            List<TypingSessionItem> entities =
-                    items.stream()
-                            .map(
-                                    item -> {
-                                        if (item == null
-                                                || item.wordSenseId() == null
-                                                || item.outcome() == null
-                                                || !ALLOWED_OUTCOMES.contains(item.outcome())
-                                                || item.typedMs() < 0
-                                                || item.mistakes() < 0) {
-                                            throw new BusinessException(
-                                                    ErrorCode.VALIDATION_ERROR,
-                                                    "Dữ liệu kết quả từ không hợp lệ.");
-                                        }
-                                        return new TypingSessionItem(
-                                                UUID.randomUUID(),
-                                                session.getId(),
-                                                item.wordSenseId(),
-                                                item.outcome(),
-                                                item.typedMs(),
-                                                item.mistakes());
-                                    })
-                            .toList();
+        if (!entities.isEmpty()) {
             itemRepository.saveAll(entities);
         }
         return new TypingCompleteResponse(

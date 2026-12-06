@@ -25,4 +25,6 @@ public interface WordSenseRepository extends JpaRepository<WordSense, UUID> {
     Optional<UUID> findWordId(@Param("senseId") UUID senseId);
 
     boolean existsByIdAndWordIdAndArchivedFalse(UUID id, UUID wordId);
+
+    long countByIdIn(Collection<UUID> ids);
 }

@@ -35,13 +35,24 @@ public class TypingSessionItem {
 
     public TypingSessionItem(
             UUID id, UUID sessionId, UUID wordSenseId, String outcome, int typedMs, int mistakes) {
+        this(id, sessionId, wordSenseId, outcome, typedMs, mistakes, Instant.now());
+    }
+
+    public TypingSessionItem(
+            UUID id,
+            UUID sessionId,
+            UUID wordSenseId,
+            String outcome,
+            int typedMs,
+            int mistakes,
+            Instant createdAt) {
         this.id = id;
         this.sessionId = sessionId;
         this.wordSenseId = wordSenseId;
         this.outcome = outcome;
         this.typedMs = typedMs;
         this.mistakes = mistakes;
-        this.createdAt = Instant.now();
+        this.createdAt = createdAt;
     }
 
     public UUID getId() {

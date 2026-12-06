@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -18,9 +19,11 @@ import com.masterenglish.api.modules.vocabulary.entity.TypingSession;
 import com.masterenglish.api.modules.vocabulary.repository.DeckRepository;
 import com.masterenglish.api.modules.vocabulary.repository.TypingSessionItemRepository;
 import com.masterenglish.api.modules.vocabulary.repository.TypingSessionRepository;
+import com.masterenglish.api.modules.vocabulary.repository.WordSenseRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,6 +37,7 @@ class TypingSessionServiceTests {
     private TypingSessionRepository sessionRepository;
     private TypingSessionItemRepository itemRepository;
     private DeckRepository deckRepository;
+    private WordSenseRepository wordSenseRepository;
     private TypingSessionServiceImpl service;
 
     @BeforeEach
@@ -41,11 +45,19 @@ class TypingSessionServiceTests {
         sessionRepository = mock(TypingSessionRepository.class);
         itemRepository = mock(TypingSessionItemRepository.class);
         deckRepository = mock(DeckRepository.class);
+        wordSenseRepository = mock(WordSenseRepository.class);
+        when(wordSenseRepository.countByIdIn(any()))
+                .thenAnswer(
+                        inv -> {
+                            Collection<?> ids = inv.getArgument(0);
+                            return ids == null ? 0L : (long) ids.size();
+                        });
         service =
                 new TypingSessionServiceImpl(
                         sessionRepository,
                         itemRepository,
                         deckRepository,
+                        wordSenseRepository,
                         Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -196,6 +208,56 @@ class TypingSessionServiceTests {
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
+    void completeSession_rejectsMaxComboGreaterThanCorrectKeystrokes() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        TypingSession session =
+                new TypingSession(
+                        sessionId,
+                        userId,
+                        UUID.randomUUID(),
+                        "SPEED_STRIKE",
+                        "STANDARD",
+                        NOW.minusSeconds(20));
+        when(sessionRepository.findByIdAndUserIdForUpdate(sessionId, userId))
+                .thenReturn(Optional.of(session));
+
+        var impossibleCombo = new CompleteTypingSessionRequest(12_000, 2, 10, 0, 0, List.of(), 50);
+        assertThatThrownBy(() -> service.completeSession(userId, sessionId, impossibleCombo))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
+    void completeSession_rejectsUnknownWordSenseId() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        TypingSession session =
+                new TypingSession(
+                        sessionId,
+                        userId,
+                        UUID.randomUUID(),
+                        "SPEED_STRIKE",
+                        "STANDARD",
+                        NOW.minusSeconds(20));
+        when(sessionRepository.findByIdAndUserIdForUpdate(sessionId, userId))
+                .thenReturn(Optional.of(session));
+        when(wordSenseRepository.countByIdIn(any())).thenReturn(0L);
+
+        var items =
+                List.of(
+                        new CompleteTypingSessionRequest.ItemInput(
+                                UUID.randomUUID(), "CLEARED", 1000, 0));
+        var request = new CompleteTypingSessionRequest(12_000, 2, 5, 10, 10, items, 100);
+        assertThatThrownBy(() -> service.completeSession(userId, sessionId, request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+        verify(itemRepository, never()).saveAll(any());
     }
 
     @Test
