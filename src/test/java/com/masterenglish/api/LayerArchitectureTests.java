@@ -120,7 +120,15 @@ class LayerArchitectureTests {
         noClasses()
                 .should()
                 .dependOnClassesThat()
-                .resideInAnyPackage("org.springframework.jdbc..", "java.sql..", "javax.sql..")
+                .resideInAnyPackage("org.springframework.jdbc..")
+                .check(application);
+        // Session-scoped advisory locks need a dedicated JDBC connection; keep it in persistence.
+        noClasses()
+                .that()
+                .resideOutsideOfPackage("..infrastructure.persistence..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("java.sql..", "javax.sql..")
                 .check(application);
         noClasses()
                 .that()

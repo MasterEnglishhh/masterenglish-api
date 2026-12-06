@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.vocabulary.service.impl;
 
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.error.RateLimitExceededException;
 import com.masterenglish.api.modules.vocabulary.dto.request.CompleteTypingSessionRequest;
 import com.masterenglish.api.modules.vocabulary.dto.request.StartTypingSessionRequest;
 import com.masterenglish.api.modules.vocabulary.dto.response.TypingCompleteResponse;
@@ -17,11 +18,16 @@ import com.masterenglish.api.modules.vocabulary.service.TypingSessionService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,12 +40,18 @@ public class TypingSessionServiceImpl implements TypingSessionService {
     private static final Set<String> ALLOWED_DIFFICULTIES = Set.of("RELAXED", "STANDARD", "HARD");
     private static final Set<String> ALLOWED_OUTCOMES = Set.of("CLEARED", "MISSED");
     private static final int MAX_ITEMS_PER_SESSION = 500;
+    static final int MAX_STARTS_PER_MINUTE = 30;
+    private static final Duration START_WINDOW = Duration.ofMinutes(1);
+    private static final int PRUNE_SOFT_THRESHOLD = 1_024;
+    private static final long PRUNE_INTERVAL_MILLIS = 60_000L;
 
     private final TypingSessionRepository sessionRepository;
     private final TypingSessionItemRepository itemRepository;
     private final DeckRepository deckRepository;
     private final WordSenseRepository wordSenseRepository;
     private final Clock clock;
+    private final Map<UUID, Deque<Instant>> startBuckets = new ConcurrentHashMap<>();
+    private final AtomicLong lastPrunedMillis = new AtomicLong(0L);
 
     public TypingSessionServiceImpl(
             TypingSessionRepository sessionRepository, TypingSessionItemRepository itemRepository) {
@@ -71,6 +83,7 @@ public class TypingSessionServiceImpl implements TypingSessionService {
     @Override
     @Transactional
     public TypingStartResponse startSession(UUID userId, StartTypingSessionRequest request) {
+        checkStartRateLimit(userId);
         if (request == null
                 || request.deckId() == null
                 || request.mode() == null
@@ -245,5 +258,55 @@ public class TypingSessionServiceImpl implements TypingSessionService {
                 summary.getBestWpm(),
                 (int) Math.round(summary.getAvgAccuracy()),
                 (int) summary.getTotalSessions());
+    }
+
+    private void checkStartRateLimit(UUID userId) {
+        Instant now = clock.instant();
+        Instant cutoff = now.minus(START_WINDOW);
+        pruneIfNeeded(now, cutoff);
+        Deque<Instant> timestamps =
+                startBuckets.computeIfAbsent(userId, ignored -> new ArrayDeque<>());
+        synchronized (timestamps) {
+            while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(cutoff)) {
+                timestamps.pollFirst();
+            }
+            if (timestamps.size() >= MAX_STARTS_PER_MINUTE) {
+                Instant oldest = timestamps.peekFirst();
+                long retryAfter =
+                        oldest == null
+                                ? START_WINDOW.toSeconds()
+                                : Math.max(
+                                        1L,
+                                        Duration.between(now, oldest.plus(START_WINDOW))
+                                                .toSeconds());
+                throw new RateLimitExceededException(
+                        retryAfter, "Bạn khởi tạo phiên chơi quá nhanh. Vui lòng thử lại sau.");
+            }
+            timestamps.addLast(now);
+        }
+    }
+
+    private void pruneIfNeeded(Instant now, Instant cutoff) {
+        if (startBuckets.size() < PRUNE_SOFT_THRESHOLD) {
+            return;
+        }
+        long nowMillis = now.toEpochMilli();
+        long prev = lastPrunedMillis.get();
+        if (nowMillis - prev < PRUNE_INTERVAL_MILLIS
+                || !lastPrunedMillis.compareAndSet(prev, nowMillis)) {
+            return;
+        }
+        startBuckets
+                .entrySet()
+                .removeIf(
+                        entry -> {
+                            Deque<Instant> deque = entry.getValue();
+                            synchronized (deque) {
+                                while (!deque.isEmpty() && deque.peekFirst().isBefore(cutoff)) {
+                                    deque.pollFirst();
+                                }
+                                return deque.isEmpty();
+                            }
+                        });
     }
 }

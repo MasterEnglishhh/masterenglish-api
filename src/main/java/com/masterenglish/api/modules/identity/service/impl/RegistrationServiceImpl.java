@@ -23,9 +23,12 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -45,6 +48,7 @@ public class RegistrationServiceImpl implements RegistrationService {
     private final RegistrationProperties properties;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final Executor asyncExecutor;
 
     public RegistrationServiceImpl(
             UserRepository store,
@@ -56,6 +60,31 @@ public class RegistrationServiceImpl implements RegistrationService {
             RegistrationProperties properties,
             Clock clock,
             PlatformTransactionManager transactions) {
+        this(
+                store,
+                limiter,
+                encoder,
+                policy,
+                breachChecker,
+                mailer,
+                properties,
+                clock,
+                transactions,
+                null);
+    }
+
+    @Autowired
+    public RegistrationServiceImpl(
+            UserRepository store,
+            OtpRateLimiter limiter,
+            PasswordEncoder encoder,
+            RegistrationPasswordPolicy policy,
+            BreachedPasswordChecker breachChecker,
+            RegistrationMailer mailer,
+            RegistrationProperties properties,
+            Clock clock,
+            PlatformTransactionManager transactions,
+            @Qualifier("applicationVirtualExecutor") Executor asyncExecutor) {
         this.store = store;
         this.limiter = limiter;
         this.encoder = encoder;
@@ -65,6 +94,7 @@ public class RegistrationServiceImpl implements RegistrationService {
         this.properties = properties;
         this.clock = clock;
         this.tx = new TransactionTemplate(transactions);
+        this.asyncExecutor = asyncExecutor;
     }
 
     private record Issued(
@@ -205,23 +235,37 @@ public class RegistrationServiceImpl implements RegistrationService {
     }
 
     private RegistrationChallengeResponse deliver(Issued issued) {
+        // SMTP latency must not disclose whether an email is already registered.
         if (issued.email() != null) {
-            try {
-                mailer.send(issued.email(), issued.otp());
-            } catch (BusinessException e) {
-                tx.executeWithoutResult(
-                        status -> {
-                            var user = store.lockRegistrationUser(issued.email()).orElse(null);
-                            if (user != null) {
-                                var current =
-                                        store.find(issued.registrationId(), user.id()).orElse(null);
-                                if (current != null
-                                        && !current.closed()
-                                        && current.challengeId().equals(issued.challengeId()))
-                                    store.invalidateOpen(user.id(), clock.instant());
-                            }
-                        });
-                throw e;
+            Runnable task =
+                    () -> {
+                        try {
+                            mailer.send(issued.email(), issued.otp());
+                        } catch (RuntimeException e) {
+                            tx.executeWithoutResult(
+                                    status -> {
+                                        var user =
+                                                store.lockRegistrationUser(issued.email())
+                                                        .orElse(null);
+                                        if (user != null) {
+                                            var current =
+                                                    store.find(issued.registrationId(), user.id())
+                                                            .orElse(null);
+                                            if (current != null
+                                                    && !current.closed()
+                                                    && current.challengeId()
+                                                            .equals(issued.challengeId())) {
+                                                store.invalidateOpen(user.id(), clock.instant());
+                                            }
+                                        }
+                                    });
+                            log.warn("Registration email delivery failed", e);
+                        }
+                    };
+            if (asyncExecutor != null) {
+                asyncExecutor.execute(task);
+            } else {
+                task.run();
             }
         }
         return new RegistrationChallengeResponse(

@@ -49,6 +49,27 @@ public interface ContentRevisionRepository
             nativeQuery = true)
     List<UUID> findQuestionIdsNamingGroup(@Param("groupId") String groupId);
 
+    interface GroupQuestionProjection {
+        String getGroupId();
+
+        UUID getQuestionId();
+    }
+
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT
+                        COALESCE(r.snapshot -> 'data', r.snapshot) -> 'group' ->> 'group_id' AS "groupId",
+                        r.content_item_id AS "questionId"
+                    FROM content_revisions r
+                    JOIN content_items i ON i.id = r.content_item_id
+                    WHERE i.content_type = 'QUESTION' AND NOT i.is_archived
+                      AND COALESCE(r.snapshot -> 'data', r.snapshot) -> 'group' ->> 'group_id' IN (:groupIds)
+                    """,
+            nativeQuery = true)
+    List<GroupQuestionProjection> findQuestionIdsNamingGroups(
+            @Param("groupIds") Collection<String> groupIds);
+
     @Query(
             value =
                     """

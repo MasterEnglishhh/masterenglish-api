@@ -153,15 +153,17 @@ class RegistrationControllerIntegrationTests {
                                 Integer.class))
                 .isEqualTo(4);
         clock.advance(Duration.ofSeconds(61));
+        deliveredCode.set(null);
         resend(flow).andExpect(status().isAccepted());
-        Flow refreshed = new Flow(flow.id(), flow.email(), deliveredCode.get());
+        Flow refreshed = new Flow(flow.id(), flow.email(), awaitDeliveredCode());
         verifyFlow(new Flow(flow.id(), flow.email(), wrong(refreshed.otp())))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "900"));
         verifyFlow(refreshed).andExpect(status().isTooManyRequests());
         clock.advance(Duration.ofSeconds(901));
+        deliveredCode.set(null);
         resend(flow).andExpect(status().isAccepted());
-        verifyFlow(new Flow(flow.id(), flow.email(), deliveredCode.get()))
+        verifyFlow(new Flow(flow.id(), flow.email(), awaitDeliveredCode()))
                 .andExpect(status().isOk());
     }
 
@@ -177,6 +179,7 @@ class RegistrationControllerIntegrationTests {
         verifyFlow(flow)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("OTP_EXPIRED"));
+        deliveredCode.set(null);
         resend(flow).andExpect(status().isAccepted());
         assertThat(
                         jdbc.queryForObject(
@@ -184,10 +187,9 @@ class RegistrationControllerIntegrationTests {
                                         java.sql.Timestamp.class)
                                 .toInstant())
                 .isEqualTo(requestExpiry);
-        if (!flow.otp().equals(deliveredCode.get()))
-            verifyFlow(flow).andExpect(status().isBadRequest());
-        verifyFlow(new Flow(flow.id(), flow.email(), deliveredCode.get()))
-                .andExpect(status().isOk());
+        String resentCode = awaitDeliveredCode();
+        if (!flow.otp().equals(resentCode)) verifyFlow(flow).andExpect(status().isBadRequest());
+        verifyFlow(new Flow(flow.id(), flow.email(), resentCode)).andExpect(status().isOk());
     }
 
     @Test
@@ -272,7 +274,12 @@ class RegistrationControllerIntegrationTests {
                                 "An",
                                 "lastName",
                                 "Nguyễn"))
-                .andExpect(status().isServiceUnavailable());
+                .andExpect(status().isAccepted());
+        long end = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        while (jdbc.queryForObject("SELECT otp_hmac FROM otp_challenges", String.class) != null
+                && System.nanoTime() < end) {
+            Thread.sleep(10);
+        }
         assertThat(jdbc.queryForObject("SELECT otp_hmac FROM otp_challenges", String.class))
                 .isNull();
         assertThat(
@@ -348,6 +355,7 @@ class RegistrationControllerIntegrationTests {
 
     private Flow register(String email, String password, String firstName, String lastName)
             throws Exception {
+        deliveredCode.set(null);
         var result =
                 json(
                                 "/api/v1/auth/register",
@@ -368,7 +376,17 @@ class RegistrationControllerIntegrationTests {
         return new Flow(
                 UUID.fromString((String) data.get("registrationId")),
                 email.strip().toLowerCase(java.util.Locale.ROOT),
-                deliveredCode.get());
+                awaitDeliveredCode());
+    }
+
+    private String awaitDeliveredCode() throws InterruptedException {
+        long end = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        while (deliveredCode.get() == null && System.nanoTime() < end) {
+            Thread.sleep(10);
+        }
+        String code = deliveredCode.get();
+        assertThat(code).matches("[0-9]{6}");
+        return code;
     }
 
     private ResultActions verifyFlow(Flow flow) throws Exception {

@@ -109,7 +109,7 @@ class ImportBatchReviewService {
             return new RowEnrichment(Map.of(), Map.of());
         }
         Map<UUID, ContentRevision> roots = importedRevisions(pageRows);
-        Map<Integer, List<ContentRevision>> revsByRow = new LinkedHashMap<>();
+        Map<Integer, List<ContentRevision>> revsByRow = batchRowRevisions(job, pageRows, roots);
         Set<UUID> itemIds = new LinkedHashSet<>();
         Set<UUID> revIds = new LinkedHashSet<>();
         Set<UUID> mediaIds = new LinkedHashSet<>();
@@ -117,10 +117,8 @@ class ImportBatchReviewService {
         Map<Integer, JsonNode> validPayloads = new LinkedHashMap<>();
 
         for (ImportJobRow row : pageRows) {
-            if (row.getResultContentItemId() != null) {
-                List<ContentRevision> rowRevs =
-                        rowRevisions(job, row, roots.get(row.getResultContentItemId()));
-                revsByRow.put(row.getRowNumber(), rowRevs);
+            List<ContentRevision> rowRevs = revsByRow.get(row.getRowNumber());
+            if (rowRevs != null) {
                 for (ContentRevision rev : rowRevs) {
                     itemIds.add(rev.getContentItemId());
                     revIds.add(rev.getId());
@@ -172,11 +170,17 @@ class ImportBatchReviewService {
                                 .collect(
                                         Collectors.toMap(MediaAsset::getId, MediaAsset::getStatus));
 
+        Set<UUID> candidateSourceIds = new LinkedHashSet<>();
+        sourcesByRev.values().forEach(candidateSourceIds::addAll);
+        validPayloads.values().forEach(payload -> collectSourceIds(payload, candidateSourceIds));
+
         Set<UUID> availableSources =
-                sources.findAll().stream()
-                        .filter(ContentSource::availableForPublication)
-                        .map(ContentSource::getId)
-                        .collect(Collectors.toSet());
+                candidateSourceIds.isEmpty()
+                        ? Set.of()
+                        : sources.findAllById(candidateSourceIds).stream()
+                                .filter(ContentSource::availableForPublication)
+                                .map(ContentSource::getId)
+                                .collect(Collectors.toSet());
 
         Map<Integer, List<ImportReviewItem>> reviewItemsOut = new LinkedHashMap<>();
         Map<Integer, List<ImportRowIssue>> issuesOut = new LinkedHashMap<>();
@@ -272,6 +276,23 @@ class ImportBatchReviewService {
             }
         }
         return fallback;
+    }
+
+    private static void collectSourceIds(JsonNode payload, Set<UUID> out) {
+        if (payload.hasNonNull("source_id")) {
+            try {
+                out.add(UUID.fromString(payload.path("source_id").asText().strip()));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        if (payload.path("source_ids").isArray()) {
+            for (JsonNode idNode : payload.path("source_ids")) {
+                try {
+                    out.add(UUID.fromString(idNode.asText().strip()));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
     }
 
     private static boolean hasActivePayloadSource(JsonNode payload, Set<UUID> availableSources) {
@@ -657,13 +678,18 @@ class ImportBatchReviewService {
     private Map<UUID, Member> membersFor(ImportJob job) {
         List<ImportJobRow> batch = rows.findByJobIdOrderByRowNumberAsc(job.getId());
         Map<UUID, ContentRevision> roots = importedRevisions(batch);
+        List<ImportJobRow> successRows =
+                batch.stream()
+                        .filter(
+                                row ->
+                                        row.getResultContentItemId() != null
+                                                && "SUCCESS".equals(row.getStatus()))
+                        .toList();
+        Map<Integer, List<ContentRevision>> revsByRow = batchRowRevisions(job, successRows, roots);
         Map<UUID, Member> members = new LinkedHashMap<>();
-        for (ImportJobRow row : batch) {
-            UUID itemId = row.getResultContentItemId();
-            if (itemId != null && "SUCCESS".equals(row.getStatus())) {
-                for (ContentRevision revision : rowRevisions(job, row, roots.get(itemId))) {
-                    members.putIfAbsent(revision.getId(), new Member(row, revision));
-                }
+        for (ImportJobRow row : successRows) {
+            for (ContentRevision revision : revsByRow.getOrDefault(row.getRowNumber(), List.of())) {
+                members.putIfAbsent(revision.getId(), new Member(row, revision));
             }
         }
         return members;
@@ -687,38 +713,94 @@ class ImportBatchReviewService {
         }
     }
 
-    private List<ContentRevision> rowRevisions(
-            ImportJob job, ImportJobRow row, ContentRevision root) {
-        if (root == null) {
-            return List.of();
+    private Map<Integer, List<ContentRevision>> batchRowRevisions(
+            ImportJob job, List<ImportJobRow> targetRows, Map<UUID, ContentRevision> roots) {
+        Map<Integer, List<ContentRevision>> out = new LinkedHashMap<>();
+        Map<Integer, Set<UUID>> directChildrenByRow = new LinkedHashMap<>();
+        Map<Integer, String> groupIdByRow = new LinkedHashMap<>();
+        Set<String> groupIds = new LinkedHashSet<>();
+        Set<UUID> allChildIds = new LinkedHashSet<>();
+
+        for (ImportJobRow row : targetRows) {
+            UUID itemId = row.getResultContentItemId();
+            if (itemId == null) {
+                continue;
+            }
+            ContentRevision root = roots.get(itemId);
+            if (root == null) {
+                out.put(row.getRowNumber(), List.of());
+                continue;
+            }
+            JsonNode data = snapshots.data(root.getSnapshot());
+            if (!data.has("group_type")) {
+                out.put(row.getRowNumber(), List.of(root));
+                continue;
+            }
+            Set<UUID> children = new LinkedHashSet<>();
+            data.path("children")
+                    .forEach(
+                            child -> {
+                                if (child.hasNonNull("question_id")) {
+                                    children.add(
+                                            UUID.fromString(child.path("question_id").asText()));
+                                }
+                            });
+            allChildIds.addAll(children);
+            directChildrenByRow.put(row.getRowNumber(), children);
+            String groupId = root.getContentItemId().toString();
+            groupIdByRow.put(row.getRowNumber(), groupId);
+            groupIds.add(groupId);
         }
-        JsonNode data = snapshots.data(root.getSnapshot());
-        if (!data.has("group_type")) {
-            return List.of(root);
+
+        if (groupIdByRow.isEmpty()) {
+            return out;
         }
-        var result = new ArrayList<ContentRevision>();
-        result.add(root);
-        var children = new LinkedHashSet<UUID>();
-        data.path("children")
-                .forEach(
-                        child -> {
-                            if (child.hasNonNull("question_id")) {
-                                children.add(UUID.fromString(child.path("question_id").asText()));
-                            }
-                        });
-        children.addAll(revisions.findQuestionIdsNamingGroup(root.getContentItemId().toString()));
-        if (!children.isEmpty()) {
-            revisions.findByContentItemIdInAndVersionNo(children, 1).stream()
-                    .filter(
-                            child ->
-                                    job.getCreatedBy().equals(child.getCreatedBy())
-                                            && !child.getCreatedAt().isBefore(job.getCreatedAt())
-                                            && !child.getCreatedAt().isAfter(row.getProcessedAt())
-                                            && child.getChangeSummary() != null
-                                            && child.getChangeSummary()
-                                                    .startsWith("Imported group child "))
-                    .forEach(result::add);
+
+        Map<String, Set<UUID>> namedByGroup = new HashMap<>();
+        for (ContentRevisionRepository.GroupQuestionProjection match :
+                revisions.findQuestionIdsNamingGroups(groupIds)) {
+            if (match.getGroupId() != null && match.getQuestionId() != null) {
+                namedByGroup
+                        .computeIfAbsent(match.getGroupId(), ignored -> new LinkedHashSet<>())
+                        .add(match.getQuestionId());
+                allChildIds.add(match.getQuestionId());
+            }
         }
-        return result;
+
+        Map<UUID, ContentRevision> childRevByItemId =
+                allChildIds.isEmpty()
+                        ? Map.of()
+                        : revisions.findByContentItemIdInAndVersionNo(allChildIds, 1).stream()
+                                .collect(
+                                        Collectors.toMap(
+                                                ContentRevision::getContentItemId,
+                                                Function.identity(),
+                                                (left, right) -> left));
+
+        for (ImportJobRow row : targetRows) {
+            String groupId = groupIdByRow.get(row.getRowNumber());
+            if (groupId == null) {
+                continue;
+            }
+            ContentRevision root = roots.get(row.getResultContentItemId());
+            var result = new ArrayList<ContentRevision>();
+            result.add(root);
+            Set<UUID> rowChildIds =
+                    new LinkedHashSet<>(directChildrenByRow.get(row.getRowNumber()));
+            rowChildIds.addAll(namedByGroup.getOrDefault(groupId, Set.of()));
+            for (UUID childItemId : rowChildIds) {
+                ContentRevision child = childRevByItemId.get(childItemId);
+                if (child != null
+                        && job.getCreatedBy().equals(child.getCreatedBy())
+                        && !child.getCreatedAt().isBefore(job.getCreatedAt())
+                        && !child.getCreatedAt().isAfter(row.getProcessedAt())
+                        && child.getChangeSummary() != null
+                        && child.getChangeSummary().startsWith("Imported group child ")) {
+                    result.add(child);
+                }
+            }
+            out.put(row.getRowNumber(), result);
+        }
+        return out;
     }
 }

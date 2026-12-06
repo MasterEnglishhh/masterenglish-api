@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.error.RateLimitExceededException;
 import com.masterenglish.api.modules.vocabulary.dto.request.CompleteTypingSessionRequest;
 import com.masterenglish.api.modules.vocabulary.dto.request.StartTypingSessionRequest;
 import com.masterenglish.api.modules.vocabulary.dto.response.TypingCompleteResponse;
@@ -292,5 +293,24 @@ class TypingSessionServiceTests {
         assertThat(summary.bestWpm()).isEqualTo(72);
         assertThat(summary.avgAccuracy()).isEqualTo(95);
         assertThat(summary.totalSessions()).isEqualTo(4);
+    }
+
+    @Test
+    void startSession_rejectsBurstOverLimit() {
+        UUID userId = UUID.randomUUID();
+        UUID deckId = UUID.randomUUID();
+        when(deckRepository.findActiveById(deckId)).thenReturn(Optional.of(mock(Deck.class)));
+        when(sessionRepository.save(any(TypingSession.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        var request = new StartTypingSessionRequest(deckId, "SPEED_STRIKE", "STANDARD");
+
+        for (int i = 0; i < TypingSessionServiceImpl.MAX_STARTS_PER_MINUTE; i++) {
+            service.startSession(userId, request);
+        }
+
+        assertThatThrownBy(() -> service.startSession(userId, request))
+                .isInstanceOf(RateLimitExceededException.class)
+                .extracting(ex -> ((RateLimitExceededException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.RATE_LIMITED);
     }
 }
