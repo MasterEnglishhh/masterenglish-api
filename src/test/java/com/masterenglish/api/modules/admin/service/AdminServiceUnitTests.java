@@ -257,7 +257,7 @@ class AdminServiceUnitTests {
         // Storage Quota
         StorageQuotaDto quota = systemService.getStorageQuota();
         assertThat(quota.bucket()).isEqualTo("test-bucket");
-        assertThat(quota.limitBytes()).isEqualTo(10737418240L);
+        assertThat(quota.maxBytes()).isEqualTo(10737418240L);
         assertThat(quota.percentUsed()).isEqualTo(100.0);
         assertThat(quota.usedFormatted()).contains("GB");
         assertThat(quota.filesCount()).isEqualTo(500L);
