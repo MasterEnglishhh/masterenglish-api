@@ -115,14 +115,14 @@ public class CompletedMediaCleanup {
     }
 
     private void failDeadlineExceededVerifyingGrants(Instant now) {
-        if (grants.countOccupiedPhysicalSlots() > 0) {
+        if (grants.countOccupiedPhysicalSlots(now) > 0) {
             return;
         }
         for (MediaUploadGrant candidate :
                 grants.findDeadlineExceededVerifyingGrants(now, PageRequest.of(0, BATCH_SIZE))) {
             transactions.executeWithoutResult(
                     status -> {
-                        if (grants.countOccupiedPhysicalSlots() > 0) {
+                        if (grants.countOccupiedPhysicalSlots(now) > 0) {
                             return;
                         }
                         MediaUploadGrant grant =
