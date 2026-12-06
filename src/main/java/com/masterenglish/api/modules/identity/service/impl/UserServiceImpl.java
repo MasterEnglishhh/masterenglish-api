@@ -23,9 +23,11 @@ import com.masterenglish.api.modules.identity.service.RateLimiterService;
 import com.masterenglish.api.modules.identity.service.RegistrationPasswordPolicy;
 import com.masterenglish.api.modules.identity.service.UserProfileMapper;
 import com.masterenglish.api.modules.identity.service.UserService;
+import com.masterenglish.api.common.time.TimeZones;
 import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -34,6 +36,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -54,6 +57,15 @@ public class UserServiceImpl implements UserService {
     private final RateLimiterService rateLimiterService;
     private final TransactionTemplate tx;
     private final RefreshTokenRepository refreshTokenRepository;
+    private ZoneId defaultZone = ZoneId.of("Asia/Ho_Chi_Minh");
+
+    @Autowired(required = false)
+    void setDefaultTimezone(
+            @Value("${notification.default-timezone:Asia/Ho_Chi_Minh}") String timezone) {
+        if (timezone != null && !timezone.isBlank()) {
+            this.defaultZone = ZoneId.of(TimeZones.requireCanonical(timezone));
+        }
+    }
 
     public UserServiceImpl(
             UserRepository userRepository,
@@ -313,7 +325,8 @@ public class UserServiceImpl implements UserService {
                     ErrorCode.VALIDATION_ERROR,
                     "Điểm mục tiêu phải chia hết cho 5 (ví dụ: 500, 650, 750).");
         }
-        if (request.targetDate() != null && request.targetDate().isBefore(LocalDate.now())) {
+        if (request.targetDate() != null
+                && request.targetDate().isBefore(LocalDate.now(defaultZone))) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR, "Ngày mục tiêu phải từ hôm nay trở đi.");
         }

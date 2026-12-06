@@ -72,21 +72,40 @@ public class CompletedMediaCleanup {
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     void run() {
+        Instant now = grants.getDbTimestamps().getWallTime();
         if (distributedJobLock != null) {
-            distributedJobLock.runIfAcquired(
-                    "completed-media-cleanup", () -> runAt(grants.getDbTimestamps().getWallTime()));
+            boolean acquired =
+                    distributedJobLock.runIfAcquired(
+                            "completed-media-cleanup", () -> expireStaleRecords(now));
+            if (acquired) {
+                cleanupTempStorage(now);
+            }
             return;
         }
-        runAt(grants.getDbTimestamps().getWallTime());
+        runAt(now);
     }
 
     public void runAt(Instant now) {
         if (!storage.isAvailable()) {
             return;
         }
+        expireStaleRecords(now);
+        cleanupTempStorage(now);
+    }
+
+    private void expireStaleRecords(Instant now) {
+        if (!storage.isAvailable()) {
+            return;
+        }
         expirePendingGrants(now);
         failDeadlineExceededVerifyingGrants(now);
         expireUploadingImportJobs(now);
+    }
+
+    private void cleanupTempStorage(Instant now) {
+        if (!storage.isAvailable()) {
+            return;
+        }
         cleanupMediaTempObjects(now);
         cleanupImportTempObjects(now);
     }

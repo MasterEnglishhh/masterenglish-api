@@ -17,4 +17,5 @@ public record AdminNotificationDeliveryDto(
         Instant sentAt,
         Instant finishedAt,
         Instant createdAt,
-        Instant updatedAt) {}
+        Instant updatedAt,
+        String userEmail) {}

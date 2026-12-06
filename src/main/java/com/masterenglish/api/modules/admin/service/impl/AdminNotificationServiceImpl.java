@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.events.ContentEvents;
+import com.masterenglish.api.common.events.IdentityEvents;
+import com.masterenglish.api.common.events.IdentityEvents.UserLabel;
 import com.masterenglish.api.common.events.NotificationEvents;
 import com.masterenglish.api.common.events.NotificationEvents.AdminReminderHistoryView;
 import com.masterenglish.api.common.events.NotificationEvents.DeliveryView;
@@ -20,7 +22,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,10 +37,18 @@ public class AdminNotificationServiceImpl implements AdminNotificationService {
 
     private final NotificationEvents notifications;
     private final ContentEvents content;
+    private final IdentityEvents identity;
 
     public AdminNotificationServiceImpl(NotificationEvents notifications, ContentEvents content) {
+        this(notifications, content, null);
+    }
+
+    @Autowired
+    public AdminNotificationServiceImpl(
+            NotificationEvents notifications, ContentEvents content, IdentityEvents identity) {
         this.notifications = Objects.requireNonNull(notifications);
         this.content = Objects.requireNonNull(content);
+        this.identity = identity;
     }
 
     @Override
@@ -47,9 +60,14 @@ public class AdminNotificationServiceImpl implements AdminNotificationService {
             Instant from,
             Instant to,
             Pageable pageable) {
-        return notifications
-                .findDeliveries(status, channel, type, from, to, pageable)
-                .map(AdminNotificationServiceImpl::toDeliveryDto);
+        PageResponse<DeliveryView> page =
+                notifications.findDeliveries(status, channel, type, from, to, pageable);
+        Map<UUID, UserLabel> labels =
+                userLabels(
+                        page.items().stream()
+                                .map(DeliveryView::userId)
+                                .collect(Collectors.toSet()));
+        return page.map(view -> toDeliveryDto(view, labels));
     }
 
     @Override
@@ -117,12 +135,27 @@ public class AdminNotificationServiceImpl implements AdminNotificationService {
             Instant from,
             Instant to,
             Pageable pageable) {
-        return notifications
-                .findReminderHistory(userId, type, status, ruleId, from, to, pageable)
-                .map(AdminNotificationServiceImpl::toHistoryDto);
+        PageResponse<AdminReminderHistoryView> page =
+                notifications.findReminderHistory(userId, type, status, ruleId, from, to, pageable);
+        Map<UUID, UserLabel> labels =
+                userLabels(
+                        page.items().stream()
+                                .map(AdminReminderHistoryView::userId)
+                                .collect(Collectors.toSet()));
+        return page.map(view -> toHistoryDto(view, labels));
     }
 
-    private static AdminNotificationDeliveryDto toDeliveryDto(DeliveryView view) {
+    private Map<UUID, UserLabel> userLabels(Set<UUID> rawIds) {
+        if (identity == null) {
+            return Map.of();
+        }
+        Set<UUID> ids = rawIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        return ids.isEmpty() ? Map.of() : identity.findUserLabels(ids);
+    }
+
+    private static AdminNotificationDeliveryDto toDeliveryDto(
+            DeliveryView view, Map<UUID, UserLabel> labels) {
+        UserLabel label = labels.get(view.userId());
         return new AdminNotificationDeliveryDto(
                 view.id(),
                 view.notificationId(),
@@ -137,7 +170,8 @@ public class AdminNotificationServiceImpl implements AdminNotificationService {
                 view.sentAt(),
                 view.finishedAt(),
                 view.createdAt(),
-                view.updatedAt());
+                view.updatedAt(),
+                label != null ? label.email() : null);
     }
 
     private static ReminderRuleDto toRuleDto(ReminderRuleView view) {
@@ -145,7 +179,9 @@ public class AdminNotificationServiceImpl implements AdminNotificationService {
                 view.id(), view.code(), view.enabled(), view.minimumGapMinutes(), view.createdAt());
     }
 
-    private static AdminReminderHistoryDto toHistoryDto(AdminReminderHistoryView view) {
+    private static AdminReminderHistoryDto toHistoryDto(
+            AdminReminderHistoryView view, Map<UUID, UserLabel> labels) {
+        UserLabel label = labels.get(view.userId());
         return new AdminReminderHistoryDto(
                 view.notificationId(),
                 view.userId(),
@@ -165,7 +201,8 @@ public class AdminNotificationServiceImpl implements AdminNotificationService {
                                                 d.lastFailureCode(),
                                                 d.sentAt(),
                                                 d.finishedAt()))
-                        .toList());
+                        .toList(),
+                label != null ? label.email() : null);
     }
 
     @Override
