@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.vocabulary.repository;
 
 import com.masterenglish.api.modules.vocabulary.entity.TypingSession;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,6 +22,20 @@ public interface TypingSessionRepository extends JpaRepository<TypingSession, UU
             @Param("id") UUID id, @Param("userId") UUID userId);
 
     List<TypingSession> findByUserIdAndStatusOrderByCompletedAtDesc(UUID userId, String status);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(
+            value =
+                    """
+                    DELETE FROM vocab_typing_sessions
+                    WHERE id IN (
+                        SELECT id FROM vocab_typing_sessions
+                        WHERE status = 'IN_PROGRESS' AND started_at < :cutoff
+                        LIMIT :limit
+                    )
+                    """,
+            nativeQuery = true)
+    int deleteAbandonedInProgressBatch(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
     @Query(
             """
