@@ -28,7 +28,20 @@ public record CompleteTypingSessionRequest(
                 int correctKeystrokes,
         @NotNull(message = "Danh sách kết quả từ không được để trống.")
                 @Size(max = 500, message = "Số lượng từ trong phiên vượt giới hạn.")
-                List<@Valid ItemInput> items) {
+                List<@Valid ItemInput> items,
+        @Min(value = 0, message = "Điểm số không được âm.")
+                @Max(value = 5_000_000, message = "Điểm số vượt giới hạn.")
+                Integer score) {
+
+    public CompleteTypingSessionRequest(
+            long durationMs,
+            int waveReached,
+            int maxCombo,
+            int totalKeystrokes,
+            int correctKeystrokes,
+            List<ItemInput> items) {
+        this(durationMs, waveReached, maxCombo, totalKeystrokes, correctKeystrokes, items, null);
+    }
 
     public record ItemInput(
             @NotNull(message = "Thiếu mã nghĩa từ.") UUID wordSenseId,
