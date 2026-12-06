@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.error.RateLimitExceededException;
 import com.masterenglish.api.modules.vocabulary.dto.request.CompleteTypingSessionRequest;
 import com.masterenglish.api.modules.vocabulary.dto.request.StartTypingSessionRequest;
 import com.masterenglish.api.modules.vocabulary.dto.response.TypingCompleteResponse;
@@ -18,9 +20,11 @@ import com.masterenglish.api.modules.vocabulary.entity.TypingSession;
 import com.masterenglish.api.modules.vocabulary.repository.DeckRepository;
 import com.masterenglish.api.modules.vocabulary.repository.TypingSessionItemRepository;
 import com.masterenglish.api.modules.vocabulary.repository.TypingSessionRepository;
+import com.masterenglish.api.modules.vocabulary.repository.WordSenseRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,6 +38,7 @@ class TypingSessionServiceTests {
     private TypingSessionRepository sessionRepository;
     private TypingSessionItemRepository itemRepository;
     private DeckRepository deckRepository;
+    private WordSenseRepository wordSenseRepository;
     private TypingSessionServiceImpl service;
 
     @BeforeEach
@@ -41,11 +46,19 @@ class TypingSessionServiceTests {
         sessionRepository = mock(TypingSessionRepository.class);
         itemRepository = mock(TypingSessionItemRepository.class);
         deckRepository = mock(DeckRepository.class);
+        wordSenseRepository = mock(WordSenseRepository.class);
+        when(wordSenseRepository.countByIdIn(any()))
+                .thenAnswer(
+                        inv -> {
+                            Collection<?> ids = inv.getArgument(0);
+                            return ids == null ? 0L : (long) ids.size();
+                        });
         service =
                 new TypingSessionServiceImpl(
                         sessionRepository,
                         itemRepository,
                         deckRepository,
+                        wordSenseRepository,
                         Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -156,6 +169,99 @@ class TypingSessionServiceTests {
     }
 
     @Test
+    void completeSession_acceptsValidClientScoreAndRejectsInflatedScore() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        TypingSession session =
+                new TypingSession(
+                        sessionId,
+                        userId,
+                        UUID.randomUUID(),
+                        "SPEED_STRIKE",
+                        "STANDARD",
+                        NOW.minusSeconds(20));
+        when(sessionRepository.findByIdAndUserIdForUpdate(sessionId, userId))
+                .thenReturn(Optional.of(session));
+        when(sessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var items =
+                List.of(
+                        new CompleteTypingSessionRequest.ItemInput(
+                                UUID.randomUUID(), "CLEARED", 1000, 0));
+        var validWithScore = new CompleteTypingSessionRequest(12_000, 2, 12, 30, 30, items, 950);
+        TypingCompleteResponse res = service.completeSession(userId, sessionId, validWithScore);
+        assertThat(res.score()).isEqualTo(950);
+
+        UUID sessionId2 = UUID.randomUUID();
+        TypingSession session2 =
+                new TypingSession(
+                        sessionId2,
+                        userId,
+                        UUID.randomUUID(),
+                        "SPEED_STRIKE",
+                        "STANDARD",
+                        NOW.minusSeconds(20));
+        when(sessionRepository.findByIdAndUserIdForUpdate(sessionId2, userId))
+                .thenReturn(Optional.of(session2));
+
+        var inflatedScore = new CompleteTypingSessionRequest(12_000, 2, 5, 10, 10, items, 99_999);
+        assertThatThrownBy(() -> service.completeSession(userId, sessionId2, inflatedScore))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
+    void completeSession_rejectsMaxComboGreaterThanCorrectKeystrokes() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        TypingSession session =
+                new TypingSession(
+                        sessionId,
+                        userId,
+                        UUID.randomUUID(),
+                        "SPEED_STRIKE",
+                        "STANDARD",
+                        NOW.minusSeconds(20));
+        when(sessionRepository.findByIdAndUserIdForUpdate(sessionId, userId))
+                .thenReturn(Optional.of(session));
+
+        var impossibleCombo = new CompleteTypingSessionRequest(12_000, 2, 10, 0, 0, List.of(), 50);
+        assertThatThrownBy(() -> service.completeSession(userId, sessionId, impossibleCombo))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
+    void completeSession_rejectsUnknownWordSenseId() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        TypingSession session =
+                new TypingSession(
+                        sessionId,
+                        userId,
+                        UUID.randomUUID(),
+                        "SPEED_STRIKE",
+                        "STANDARD",
+                        NOW.minusSeconds(20));
+        when(sessionRepository.findByIdAndUserIdForUpdate(sessionId, userId))
+                .thenReturn(Optional.of(session));
+        when(wordSenseRepository.countByIdIn(any())).thenReturn(0L);
+
+        var items =
+                List.of(
+                        new CompleteTypingSessionRequest.ItemInput(
+                                UUID.randomUUID(), "CLEARED", 1000, 0));
+        var request = new CompleteTypingSessionRequest(12_000, 2, 5, 10, 10, items, 100);
+        assertThatThrownBy(() -> service.completeSession(userId, sessionId, request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+        verify(itemRepository, never()).saveAll(any());
+    }
+
+    @Test
     void getSummary_readsAggregateProjection() {
         UUID userId = UUID.randomUUID();
         when(sessionRepository.findCompletedSummaryByUserId(userId))
@@ -187,5 +293,24 @@ class TypingSessionServiceTests {
         assertThat(summary.bestWpm()).isEqualTo(72);
         assertThat(summary.avgAccuracy()).isEqualTo(95);
         assertThat(summary.totalSessions()).isEqualTo(4);
+    }
+
+    @Test
+    void startSession_rejectsBurstOverLimit() {
+        UUID userId = UUID.randomUUID();
+        UUID deckId = UUID.randomUUID();
+        when(deckRepository.findActiveById(deckId)).thenReturn(Optional.of(mock(Deck.class)));
+        when(sessionRepository.save(any(TypingSession.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        var request = new StartTypingSessionRequest(deckId, "SPEED_STRIKE", "STANDARD");
+
+        for (int i = 0; i < TypingSessionServiceImpl.MAX_STARTS_PER_MINUTE; i++) {
+            service.startSession(userId, request);
+        }
+
+        assertThatThrownBy(() -> service.startSession(userId, request))
+                .isInstanceOf(RateLimitExceededException.class)
+                .extracting(ex -> ((RateLimitExceededException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.RATE_LIMITED);
     }
 }

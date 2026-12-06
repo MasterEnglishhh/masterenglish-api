@@ -20,19 +20,23 @@ public interface MediaUploadGrantRepository extends JpaRepository<MediaUploadGra
     @Query(
             value =
                     """
-                    UPDATE media_verification_slots SET worker_token = :token
+                    UPDATE media_verification_slots SET worker_token = :token, lease_until = :leaseUntil
                     WHERE slot = (
-                        SELECT slot FROM media_verification_slots WHERE worker_token IS NULL
+                        SELECT slot FROM media_verification_slots
+                        WHERE worker_token IS NULL OR (lease_until IS NOT NULL AND lease_until <= :now)
                         ORDER BY slot LIMIT 1 FOR UPDATE SKIP LOCKED
                     )
                     """,
             nativeQuery = true)
-    int acquirePhysicalSlot(@Param("token") UUID token);
+    int acquirePhysicalSlot(
+            @Param("token") UUID token,
+            @Param("leaseUntil") Instant leaseUntil,
+            @Param("now") Instant now);
 
     @org.springframework.data.jpa.repository.Modifying
     @Query(
             value =
-                    "UPDATE media_verification_slots SET worker_token = NULL WHERE worker_token = :token",
+                    "UPDATE media_verification_slots SET worker_token = NULL, lease_until = NULL WHERE worker_token = :token",
             nativeQuery = true)
     int releasePhysicalSlot(@Param("token") UUID token);
 
@@ -65,9 +69,12 @@ public interface MediaUploadGrantRepository extends JpaRepository<MediaUploadGra
             @Param("now") Instant now, Pageable page);
 
     @Query(
-            value = "SELECT count(*) FROM media_verification_slots WHERE worker_token IS NOT NULL",
+            value =
+                    "SELECT count(*) FROM media_verification_slots "
+                            + "WHERE worker_token IS NOT NULL "
+                            + "AND (lease_until IS NULL OR lease_until > :now)",
             nativeQuery = true)
-    long countOccupiedPhysicalSlots();
+    long countOccupiedPhysicalSlots(@Param("now") Instant now);
 
     @org.springframework.data.jpa.repository.Lock(
             jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
