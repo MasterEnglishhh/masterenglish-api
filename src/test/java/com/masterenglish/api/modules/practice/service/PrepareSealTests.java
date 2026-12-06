@@ -886,4 +886,105 @@ class PrepareSealTests {
                     topicId);
         }
     }
+
+    @Test
+    void fixedToeicPartFilteringSealsOnlyRequestedPartsAndPreservesCacheAndGroups() {
+        SealSource part1And5 =
+                txTemplate.execute(
+                        s ->
+                                practiceEvents.prepareSeal(
+                                        UUID.randomUUID(),
+                                        new PracticeSetSeal(S01, SEED_USER, null, List.of(5, 1))));
+        assertThat(part1And5.questions()).hasSize(5);
+        assertThat(part1And5.groups()).isEmpty();
+        assertThat(part1And5.questions().stream().map(SealQuestion::partNumber).toList())
+                .containsExactly(1, 1, 5, 5, 5);
+        for (int i = 0; i < 5; i++) {
+            assertThat(part1And5.questions().get(i).displayNumber()).isEqualTo(i + 1);
+        }
+
+        // Whole group preservation (Part 1 + Part 3)
+        SealSource part1And3 =
+                txTemplate.execute(
+                        s ->
+                                practiceEvents.prepareSeal(
+                                        UUID.randomUUID(),
+                                        new PracticeSetSeal(S01, SEED_USER, null, List.of(1, 3))));
+        assertThat(part1And3.questions()).hasSize(5);
+        assertThat(part1And3.groups()).hasSize(1);
+        assertThat(part1And3.groups().getFirst().groupId()).isEqualTo(G01);
+        assertThat(part1And3.groups().getFirst().ordinal()).isEqualTo(1);
+        assertThat(part1And3.questions().stream().map(SealQuestion::partNumber).toList())
+                .containsExactly(1, 1, 3, 3, 3);
+
+        // Full set remains intact (filtered seal did not pollute fixedSealCache)
+        SealSource full =
+                txTemplate.execute(
+                        s ->
+                                practiceEvents.prepareSeal(
+                                        UUID.randomUUID(), new PracticeSetSeal(S01)));
+        assertThat(full.questions()).hasSize(24);
+        assertThat(full.groups()).hasSize(5);
+    }
+
+    @Test
+    void partNumbersRejectsMissingPartAndNonFixedOrNonToeicSets() {
+        UUID part5OnlySet =
+                insertPublishedPracticeSet("TOEIC", "Fixed Part 5 Only", "FIXED", "{}", null, null);
+        jdbc.update(
+                "INSERT INTO set_items (id, set_id, position, question_id, group_id)"
+                        + " VALUES (?, ?, 1, 'e5000000-0010-4000-8000-000000000011', NULL)",
+                UUID.randomUUID(),
+                part5OnlySet);
+        UUID dynamicToeicSet =
+                insertPublishedPracticeSet(
+                        "TOEIC",
+                        "Dynamic TOEIC P1",
+                        "DYNAMIC",
+                        "{\"questionCount\":2,\"partNumbers\":[1]}",
+                        null,
+                        null);
+
+        assertThatThrownBy(
+                        () ->
+                                txTemplate.execute(
+                                        s ->
+                                                practiceEvents.prepareSeal(
+                                                        UUID.randomUUID(),
+                                                        new PracticeSetSeal(
+                                                                part5OnlySet,
+                                                                SEED_USER,
+                                                                null,
+                                                                List.of(1, 5)))))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+
+        assertThatThrownBy(
+                        () ->
+                                txTemplate.execute(
+                                        s ->
+                                                practiceEvents.prepareSeal(
+                                                        UUID.randomUUID(),
+                                                        new PracticeSetSeal(
+                                                                S02, SEED_USER, null, List.of(1)))))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+
+        assertThatThrownBy(
+                        () ->
+                                txTemplate.execute(
+                                        s ->
+                                                practiceEvents.prepareSeal(
+                                                        UUID.randomUUID(),
+                                                        new PracticeSetSeal(
+                                                                dynamicToeicSet,
+                                                                SEED_USER,
+                                                                null,
+                                                                List.of(1)))))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+    }
 }

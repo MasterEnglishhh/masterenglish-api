@@ -12,6 +12,7 @@ import com.masterenglish.api.modules.identity.repository.RefreshTokenRepository;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import com.masterenglish.api.modules.identity.service.AuthSessionService;
 import com.masterenglish.api.modules.identity.service.AuthenticationService;
+import com.masterenglish.api.modules.identity.service.LoginRateLimitSubjects;
 import com.masterenglish.api.modules.identity.service.RateLimiterService;
 import java.text.Normalizer;
 import java.time.Clock;
@@ -127,6 +128,16 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
     @Override
     public RefreshResult refresh(String rawRefreshToken) {
+        return refresh(rawRefreshToken, null);
+    }
+
+    @Override
+    public RefreshResult refresh(String rawRefreshToken, String clientIp) {
+        rateLimiterService.checkAndRecordIpRateLimit(
+                LoginRateLimitSubjects.REFRESH_IP_SCOPE,
+                clientIp,
+                LoginRateLimitSubjects.REFRESH_IP_LIMIT,
+                "Quá nhiều yêu cầu làm mới phiên. Vui lòng thử lại sau.");
         return authSessionService.rotateRefreshToken(rawRefreshToken);
     }
 

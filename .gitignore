@@ -57,3 +57,6 @@ __pycache__/
 
 # Serena (công cụ IDE cục bộ)
 .serena/
+
+# Python bytecode
+__pycache__/

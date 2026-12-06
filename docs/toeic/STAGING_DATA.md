@@ -42,11 +42,12 @@ bằng UUID đích sau khi media tương ứng có trạng thái READY. Không d
    state; không tạo thêm tài khoản để lách giới hạn.
 
 Profile `staging` có cấu hình cửa sổ nhập riêng:
-`app.media.upload.max-hourly-requests-per-actor=${ETS_MEDIA_UPLOAD_HOURLY_LIMIT:1000}`.
+`app.media.upload.max-hourly-requests-per-actor=${ETS_MEDIA_UPLOAD_HOURLY_LIMIT:100}`.
 Người vận hành thêm `staging` vào danh sách profile đang dùng của **backend
 staging**, rồi restart/redeploy; không thay thế các profile hiện có nếu chúng
 đang cung cấp cấu hình khác. Production không kích hoạt profile này nên vẫn
-giữ mặc định 100. Sau đợt nhập, đặt `ETS_MEDIA_UPLOAD_HOURLY_LIMIT=100` và restart,
+giữ mặc định 100. Khi cần nhập nhiều media, truyền `ETS_MEDIA_UPLOAD_HOURLY_LIMIT=1000`
+vào container API staging. Sau đợt nhập, đặt lại thành `100` và restart,
 hoặc tắt profile staging nếu nó chỉ được bật cho cửa sổ nhập.
 
 Không import bằng SQL hoặc restore cả DB local lên môi trường chung. Những thao

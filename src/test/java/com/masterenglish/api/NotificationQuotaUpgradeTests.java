@@ -56,9 +56,9 @@ class NotificationQuotaUpgradeTests {
                             delivery);
             var eventBefore = sql.queryForMap("SELECT * FROM event_publication WHERE id=?", event);
             var flyway = Flyway.configure().dataSource(ds).load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(3);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(5);
             flyway.validate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("36");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("38");
             assertThat(
                             sql.queryForMap(
                                     "SELECT status,attempt_count FROM notification_deliveries WHERE id=?",

@@ -35,13 +35,13 @@ public class TypingSession {
     private int wpm;
 
     @Column(name = "accuracy_pct", nullable = false)
-    private int accuracyPct;
+    private int accuracyPct = 100;
 
     @Column(name = "max_combo", nullable = false)
     private int maxCombo;
 
     @Column(name = "wave_reached", nullable = false)
-    private int waveReached;
+    private int waveReached = 1;
 
     @Column(name = "duration_ms", nullable = false)
     private long durationMs;
@@ -62,6 +62,8 @@ public class TypingSession {
         this.mode = mode;
         this.difficulty = difficulty;
         this.status = "IN_PROGRESS";
+        this.accuracyPct = 100;
+        this.waveReached = 1;
         this.startedAt = startedAt;
     }
 

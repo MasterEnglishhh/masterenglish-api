@@ -106,6 +106,28 @@ public class RedisAuthRateLimiter implements RateLimiterService, OtpRateLimitSto
     }
 
     @Override
+    public void checkAndRecordIpRateLimit(
+            String scope, String clientIp, int limit, String message) {
+        String ipHash = subjects.ipHash(clientIp);
+        if (ipHash == null) {
+            return;
+        }
+        Instant now = clock.instant();
+        long wait = execute("blocked", now, List.of(blockKey(scope, ipHash)));
+        if (wait > 0) {
+            long retryAfter = Math.max(1, wait / 1000);
+            throw new RateLimitExceededException(retryAfter, message);
+        }
+        execute(
+                "login-failure",
+                now,
+                List.of(eventKey(scope, ipHash), blockKey(scope, ipHash)),
+                milliseconds(LoginRateLimitSubjects.WINDOW_SECONDS),
+                milliseconds(LoginRateLimitSubjects.BLOCK_SECONDS),
+                Integer.toString(limit));
+    }
+
+    @Override
     public long reserveSend(String emailHash, String ipHash, Instant now) {
         return retryAfter(
                 execute(

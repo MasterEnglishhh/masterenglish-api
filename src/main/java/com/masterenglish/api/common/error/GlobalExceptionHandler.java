@@ -117,6 +117,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<Object> handleStorageException(
             com.masterenglish.api.common.storage.StorageException exception,
             HttpServletRequest request) {
+        LOG.error(
+                "Storage operation failed: type={}, at={}, traceId={}",
+                exception.getClass().getName(),
+                originLocation(exception),
+                request.getAttribute(RequestIdFilter.ATTRIBUTE));
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(
                         problem(
@@ -205,10 +210,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> handleUnexpected(Exception exception, HttpServletRequest request) {
-        // Do not log exception messages or rejected input that may contain secrets.
+        // Do not log exception messages or throwable stack traces that may carry user secrets.
         LOG.error(
-                "Unhandled request error: type={}, traceId={}",
+                "Unhandled request error: type={}, at={}, traceId={}",
                 exception.getClass().getName(),
+                originLocation(exception),
                 request.getAttribute(RequestIdFilter.ATTRIBUTE));
         return ResponseEntity.internalServerError()
                 .body(
@@ -218,6 +224,21 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                                 "An unexpected error occurred.",
                                 request,
                                 List.of()));
+    }
+
+    private static String originLocation(Throwable exception) {
+        StackTraceElement[] frames = exception.getStackTrace();
+        if (frames == null || frames.length == 0) {
+            return "unknown";
+        }
+        StackTraceElement chosen = frames[0];
+        for (StackTraceElement frame : frames) {
+            if (frame.getClassName().startsWith("com.masterenglish.api.")) {
+                chosen = frame;
+                break;
+            }
+        }
+        return chosen.getClassName() + "#" + chosen.getMethodName() + ":" + chosen.getLineNumber();
     }
 
     private static ProblemDetail problem(

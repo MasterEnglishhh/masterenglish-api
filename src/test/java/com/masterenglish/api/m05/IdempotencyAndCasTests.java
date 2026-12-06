@@ -126,8 +126,8 @@ class IdempotencyAndCasTests {
     }
 
     @Test
-    void examModeRejected() throws Exception {
-        MvcResult res = api.startPracticeSet(learner, S01, "EXAM", UUID.randomUUID());
+    void invalidModeRejected() throws Exception {
+        MvcResult res = api.startPracticeSet(learner, S01, "TIMED", UUID.randomUUID());
         assertThat(res.getResponse().getStatus()).isEqualTo(400);
         JsonNode err = mapper.readTree(res.getResponse().getContentAsString());
         assertThat(err.path("code").asText()).isEqualTo("VALIDATION_ERROR");

@@ -1,5 +1,7 @@
 package com.masterenglish.api.modules.vocabulary.service.impl;
 
+import com.masterenglish.api.common.error.BusinessException;
+import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.modules.vocabulary.dto.request.CompleteTypingSessionRequest;
 import com.masterenglish.api.modules.vocabulary.dto.request.StartTypingSessionRequest;
 import com.masterenglish.api.modules.vocabulary.dto.response.TypingCompleteResponse;
@@ -7,36 +9,67 @@ import com.masterenglish.api.modules.vocabulary.dto.response.TypingStartResponse
 import com.masterenglish.api.modules.vocabulary.dto.response.TypingSummaryResponse;
 import com.masterenglish.api.modules.vocabulary.entity.TypingSession;
 import com.masterenglish.api.modules.vocabulary.entity.TypingSessionItem;
+import com.masterenglish.api.modules.vocabulary.repository.DeckRepository;
 import com.masterenglish.api.modules.vocabulary.repository.TypingSessionItemRepository;
 import com.masterenglish.api.modules.vocabulary.repository.TypingSessionRepository;
 import com.masterenglish.api.modules.vocabulary.service.TypingSessionService;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
-import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class TypingSessionServiceImpl implements TypingSessionService {
 
+    private static final Set<String> ALLOWED_MODES =
+            Set.of("SPEED_STRIKE", "RECALL_RAIN", "ENDLESS");
+    private static final Set<String> ALLOWED_DIFFICULTIES = Set.of("RELAXED", "STANDARD", "HARD");
+    private static final Set<String> ALLOWED_OUTCOMES = Set.of("CLEARED", "MISSED");
+    private static final int MAX_ITEMS_PER_SESSION = 500;
+
     private final TypingSessionRepository sessionRepository;
     private final TypingSessionItemRepository itemRepository;
+    private final DeckRepository deckRepository;
+    private final Clock clock;
 
     public TypingSessionServiceImpl(
             TypingSessionRepository sessionRepository, TypingSessionItemRepository itemRepository) {
-        this.sessionRepository = sessionRepository;
-        this.itemRepository = itemRepository;
+        this(sessionRepository, itemRepository, null, Clock.systemUTC());
+    }
+
+    @Autowired
+    public TypingSessionServiceImpl(
+            TypingSessionRepository sessionRepository,
+            TypingSessionItemRepository itemRepository,
+            DeckRepository deckRepository,
+            Clock clock) {
+        this.sessionRepository = Objects.requireNonNull(sessionRepository);
+        this.itemRepository = Objects.requireNonNull(itemRepository);
+        this.deckRepository = deckRepository;
+        this.clock = Objects.requireNonNull(clock);
     }
 
     @Override
     @Transactional
     public TypingStartResponse startSession(UUID userId, StartTypingSessionRequest request) {
-        if (request.deckId() == null || request.mode() == null || request.difficulty() == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Missing deckId, mode, or difficulty");
+        if (request == null
+                || request.deckId() == null
+                || request.mode() == null
+                || !ALLOWED_MODES.contains(request.mode())
+                || request.difficulty() == null
+                || !ALLOWED_DIFFICULTIES.contains(request.difficulty())) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Thông tin khởi tạo phiên chơi không hợp lệ.");
+        }
+        if (deckRepository != null && deckRepository.findActiveById(request.deckId()).isEmpty()) {
+            throw new BusinessException(
+                    ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy bộ thẻ từ vựng đang phát hành.");
         }
         TypingSession session =
                 sessionRepository.save(
@@ -46,7 +79,7 @@ public class TypingSessionServiceImpl implements TypingSessionService {
                                 request.deckId(),
                                 request.mode(),
                                 request.difficulty(),
-                                Instant.now()));
+                                clock.instant()));
         return new TypingStartResponse(session.getId(), session.getStartedAt());
     }
 
@@ -54,31 +87,47 @@ public class TypingSessionServiceImpl implements TypingSessionService {
     @Transactional
     public TypingCompleteResponse completeSession(
             UUID userId, UUID sessionId, CompleteTypingSessionRequest request) {
+        if (request == null) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Thiếu dữ liệu kết quả phiên chơi.");
+        }
         TypingSession session =
                 sessionRepository
-                        .findByIdAndUserId(sessionId, userId)
+                        .findByIdAndUserIdForUpdate(sessionId, userId)
                         .orElseThrow(
                                 () ->
-                                        new ResponseStatusException(
-                                                HttpStatus.NOT_FOUND, "Session not found"));
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Không tìm thấy phiên chơi."));
 
         if ("COMPLETED".equals(session.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Session already completed");
+            throw new BusinessException(ErrorCode.CONFLICT, "Phiên chơi này đã được hoàn tất.");
         }
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         long wallElapsedMs = Duration.between(session.getStartedAt(), now).toMillis();
         if (request.durationMs() < 500
+                || request.waveReached() < 1
+                || request.maxCombo() < 0
+                || request.totalKeystrokes() < 0
+                || request.correctKeystrokes() < 0
                 || request.correctKeystrokes() > request.totalKeystrokes()
                 || request.durationMs() > wallElapsedMs + 30000) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Invalid typing session metrics");
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Chỉ số phiên chơi không hợp lệ.");
         }
 
         double minutes = Math.max(request.durationMs() / 60000.0, 1.0 / 60.0);
         int wpm = (int) Math.round((request.correctKeystrokes() / 5.0) / minutes);
         if (wpm > 220) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unrealistic WPM detected");
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Tốc độ gõ vượt ngưỡng hợp lệ.");
+        }
+
+        List<CompleteTypingSessionRequest.ItemInput> items = request.items();
+        if (items != null && items.size() > MAX_ITEMS_PER_SESSION) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR, "Số lượng từ trong phiên vượt giới hạn.");
         }
 
         int accuracy =
@@ -100,17 +149,31 @@ public class TypingSessionServiceImpl implements TypingSessionService {
                 now);
         sessionRepository.save(session);
 
-        if (request.items() != null) {
-            for (CompleteTypingSessionRequest.ItemInput item : request.items()) {
-                itemRepository.save(
-                        new TypingSessionItem(
-                                UUID.randomUUID(),
-                                session.getId(),
-                                item.wordSenseId(),
-                                item.outcome(),
-                                item.typedMs(),
-                                item.mistakes()));
-            }
+        if (items != null && !items.isEmpty()) {
+            List<TypingSessionItem> entities =
+                    items.stream()
+                            .map(
+                                    item -> {
+                                        if (item == null
+                                                || item.wordSenseId() == null
+                                                || item.outcome() == null
+                                                || !ALLOWED_OUTCOMES.contains(item.outcome())
+                                                || item.typedMs() < 0
+                                                || item.mistakes() < 0) {
+                                            throw new BusinessException(
+                                                    ErrorCode.VALIDATION_ERROR,
+                                                    "Dữ liệu kết quả từ không hợp lệ.");
+                                        }
+                                        return new TypingSessionItem(
+                                                UUID.randomUUID(),
+                                                session.getId(),
+                                                item.wordSenseId(),
+                                                item.outcome(),
+                                                item.typedMs(),
+                                                item.mistakes());
+                                    })
+                            .toList();
+            itemRepository.saveAll(entities);
         }
         return new TypingCompleteResponse(
                 session.getScore(), session.getWpm(), session.getAccuracyPct());
@@ -119,19 +182,15 @@ public class TypingSessionServiceImpl implements TypingSessionService {
     @Override
     @Transactional(readOnly = true)
     public TypingSummaryResponse getSummary(UUID userId) {
-        List<TypingSession> completed =
-                sessionRepository.findByUserIdAndStatusOrderByCompletedAtDesc(userId, "COMPLETED");
-        int bestScore = completed.stream().mapToInt(TypingSession::getScore).max().orElse(0);
-        int bestWpm = completed.stream().mapToInt(TypingSession::getWpm).max().orElse(0);
-        int avgAccuracy =
-                completed.isEmpty()
-                        ? 100
-                        : (int)
-                                Math.round(
-                                        completed.stream()
-                                                .mapToInt(TypingSession::getAccuracyPct)
-                                                .average()
-                                                .orElse(100));
-        return new TypingSummaryResponse(bestScore, bestWpm, avgAccuracy, completed.size());
+        TypingSessionRepository.TypingSummaryProjection summary =
+                sessionRepository.findCompletedSummaryByUserId(userId);
+        if (summary == null || summary.getTotalSessions() == 0) {
+            return new TypingSummaryResponse(0, 0, 100, 0);
+        }
+        return new TypingSummaryResponse(
+                summary.getBestScore(),
+                summary.getBestWpm(),
+                (int) Math.round(summary.getAvgAccuracy()),
+                (int) summary.getTotalSessions());
     }
 }

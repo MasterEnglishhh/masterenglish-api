@@ -11,4 +11,17 @@ public record AttemptHistoryQuery(
         UUID topicId,
         LocalDate from,
         LocalDate to,
-        String timezone) {}
+        String timezone,
+        UUID sourceSetId) {
+    public AttemptHistoryQuery(
+            String status,
+            String sourceType,
+            String category,
+            Integer partNumber,
+            UUID topicId,
+            LocalDate from,
+            LocalDate to,
+            String timezone) {
+        this(status, sourceType, category, partNumber, topicId, from, to, timezone, null);
+    }
+}
