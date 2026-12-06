@@ -154,6 +154,11 @@ public class ImportJob {
         this.updatedAt = confirmedAt;
     }
 
+    public void renewLease(Instant leaseUntil, Instant at) {
+        this.leaseUntil = leaseUntil;
+        this.updatedAt = at;
+    }
+
     public void finishProcessing(int success, int failed, int skipped, Instant at) {
         this.successRows = success;
         this.failedRows = failed;

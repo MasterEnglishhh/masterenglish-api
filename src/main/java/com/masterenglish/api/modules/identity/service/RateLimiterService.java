@@ -10,4 +10,8 @@ public interface RateLimiterService {
 
     default void checkAndRecordIpRateLimit(
             String scope, String clientIp, int limit, String message) {}
+
+    default void checkIpRateLimit(String scope, String clientIp, String message) {}
+
+    default void recordIpRateLimitFailure(String scope, String clientIp, int limit) {}
 }

@@ -142,6 +142,31 @@ public class R2MediaStorage implements MediaStorage {
     }
 
     @Override
+    public boolean verifyStoredObject(String key, long expectedSizeBytes, String expectedSha256) {
+        validateKey(key);
+        if (expectedSha256 == null || expectedSha256.isBlank()) {
+            return false;
+        }
+        try {
+            HeadObjectResponse head = client.headObject(b -> b.bucket(bucket).key(key));
+            Long contentLength = head.contentLength();
+            String storedChecksum = head.metadata().get("sha256");
+            return contentLength != null
+                    && contentLength == expectedSizeBytes
+                    && expectedSha256.equalsIgnoreCase(storedChecksum);
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw new StorageException("Storage verification failed.", e);
+        } catch (SdkException e) {
+            throw new StorageException("Storage client error during verification.", e);
+        }
+    }
+
+    @Override
     public InputStream openStream(String key) {
         validateKey(key);
         try {

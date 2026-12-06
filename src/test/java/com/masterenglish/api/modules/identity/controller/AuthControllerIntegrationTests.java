@@ -535,7 +535,7 @@ class AuthControllerIntegrationTests {
                                 .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk());
 
-        // Reusing initialRefreshToken must fail with 401
+        // Reusing initialRefreshToken within grace period fails with 401 without clearing cookies
         MvcResult reuseResult =
                 mockMvc.perform(
                                 post("/api/v1/auth/refresh")
@@ -548,13 +548,10 @@ class AuthControllerIntegrationTests {
                         .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
                         .andReturn();
 
-        // Should also clear cookies
-        String accessCookie = findSetCookieHeader(reuseResult.getResponse(), "access_token");
-        String refreshCookie = findSetCookieHeader(reuseResult.getResponse(), "refresh_token");
-        assertThat(accessCookie).contains("Max-Age=0");
-        assertThat(refreshCookie).contains("Max-Age=0");
+        assertThat(findSetCookieHeader(reuseResult.getResponse(), "access_token")).isNull();
+        assertThat(findSetCookieHeader(reuseResult.getResponse(), "refresh_token")).isNull();
 
-        // Reuse outside grace period must commit session revocation even when returning 401.
+        // Reuse outside grace period must commit session revocation and clear cookies.
         String oldTokenHash =
                 new com.masterenglish.api.infrastructure.security.JwtTokenService(
                                 jwtProperties, java.time.Clock.systemUTC())
@@ -563,15 +560,22 @@ class AuthControllerIntegrationTests {
         oldToken.revoke(oldToken.getReplacedById(), Instant.now().minusSeconds(30));
         refreshTokenRepository.saveAndFlush(oldToken);
 
-        mockMvc.perform(
-                        post("/api/v1/auth/refresh")
-                                .cookie(
-                                        csrf.cookie(),
-                                        new Cookie("refresh_token", initialRefreshToken))
-                                .header(csrf.headerName(), csrf.token())
-                                .contentType(MediaType.APPLICATION_JSON))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+        MvcResult outsideGraceResult =
+                mockMvc.perform(
+                                post("/api/v1/auth/refresh")
+                                        .cookie(
+                                                csrf.cookie(),
+                                                new Cookie("refresh_token", initialRefreshToken))
+                                        .header(csrf.headerName(), csrf.token())
+                                        .contentType(MediaType.APPLICATION_JSON))
+                        .andExpect(status().isUnauthorized())
+                        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+                        .andReturn();
+
+        assertThat(findSetCookieHeader(outsideGraceResult.getResponse(), "access_token"))
+                .contains("Max-Age=0");
+        assertThat(findSetCookieHeader(outsideGraceResult.getResponse(), "refresh_token"))
+                .contains("Max-Age=0");
 
         var sessions = authSessionRepository.findByUserId(learner.getId());
         assertThat(sessions).hasSize(1);

@@ -459,13 +459,17 @@ public class ImportJobTxService {
                                         new BusinessException(
                                                 ErrorCode.RESOURCE_NOT_FOUND, "Job not found"));
 
+        Instant now = Instant.now();
         if (!"PROCESSING".equals(job.getStatus())
                 || claimToken == null
                 || !Objects.equals(job.getClaimToken(), claimToken)
                 || job.getLeaseUntil() == null
-                || !job.getLeaseUntil().isAfter(Instant.now())) {
+                || !job.getLeaseUntil().isAfter(now)) {
             throw new BusinessException(
                     ErrorCode.CONFLICT, "Import job claim is no longer active.");
+        }
+        if (job.getLeaseUntil().isBefore(now.plusSeconds(120))) {
+            job.renewLease(now.plusSeconds(300), now);
         }
         return job;
     }

@@ -9,6 +9,7 @@ import com.masterenglish.api.modules.identity.dto.response.LoginResult;
 import com.masterenglish.api.modules.identity.dto.response.RefreshResult;
 import com.masterenglish.api.modules.identity.dto.response.UserProfileResponse;
 import com.masterenglish.api.modules.identity.service.AuthenticationService;
+import com.masterenglish.api.modules.identity.service.RefreshGracePeriodException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -75,6 +76,8 @@ public class AuthController {
         RefreshResult result;
         try {
             result = authenticationService.refresh(rawRefreshToken, httpRequest.getRemoteAddr());
+        } catch (RefreshGracePeriodException e) {
+            throw e;
         } catch (BusinessException e) {
             if (e.getErrorCode() == ErrorCode.UNAUTHENTICATED) {
                 httpResponse.addHeader(

@@ -123,6 +123,33 @@ public class RateLimiterServiceImpl implements RateLimiterService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public void checkIpRateLimit(String scope, String clientIp, String message) {
+        if (clientIp == null || clientIp.isBlank()) {
+            return;
+        }
+        Instant now = clock.instant();
+        String ipHash = subjects.ipHash(clientIp);
+        Optional<AuthRateLimit> existing =
+                rateLimitRepository.findByScopeAndSubjectHash(scope, ipHash);
+        if (existing.isPresent() && existing.get().isBlocked(now)) {
+            long retryAfter =
+                    Math.max(
+                            1, Duration.between(now, existing.get().getBlockedUntil()).toSeconds());
+            throw new RateLimitExceededException(retryAfter, message);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void recordIpRateLimitFailure(String scope, String clientIp, int limit) {
+        if (clientIp == null || clientIp.isBlank()) {
+            return;
+        }
+        recordFailureForSubject(scope, subjects.ipHash(clientIp), limit, clock.instant());
+    }
+
+    @Override
     @Transactional
     public void checkAndRecordIpRateLimit(
             String scope, String clientIp, int limit, String message) {
