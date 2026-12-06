@@ -194,6 +194,11 @@ class ContentAdminEventHandler {
     }
 
     @EventListener
+    void on(ContentEvents.AdminGetStorageQuotaBytes event) {
+        event.reply().complete(admin.getStorageQuotaBytes());
+    }
+
+    @EventListener
     void on(ContentEvents.AdminGetStorageReadyCount event) {
         event.reply().complete(admin.getStorageReadyCount());
     }

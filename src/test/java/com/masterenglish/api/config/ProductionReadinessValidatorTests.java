@@ -19,8 +19,19 @@ class ProductionReadinessValidatorTests {
 
         assertThat(
                         ProductionReadinessValidator.validate(
-                                web, registration(true), "health", "false"))
+                                web, registration(true), "health", "false", "smtp.example.com"))
                 .isEmpty();
+    }
+
+    @Test
+    void validate_missingSmtpHostOrFromWhenMailEnabled_isRejected() {
+        var web = new WebSecurityProperties(List.of("https://app.example.com"), true);
+        var blankFrom = new RegistrationProperties(SECRET, true, " ", true);
+
+        assertThat(
+                        ProductionReadinessValidator.validate(
+                                web, blankFrom, "health", "false", " "))
+                .hasSize(2);
     }
 
     @Test

@@ -130,4 +130,17 @@ public class AttemptController {
                 .header("Referrer-Policy", "no-referrer")
                 .build();
     }
+
+    @GetMapping("/{attemptId}/media/{mediaAssetId}/ticket")
+    public ResponseEntity<MediaTicketResponse> mediaTicket(
+            @CurrentUser AuthenticatedUser currentUser,
+            @PathVariable UUID attemptId,
+            @PathVariable UUID mediaAssetId) {
+        URI location = attempts.mediaLocation(currentUser.getId(), attemptId, mediaAssetId);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new MediaTicketResponse(location.toString()));
+    }
+
+    public record MediaTicketResponse(String url) {}
 }

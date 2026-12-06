@@ -147,6 +147,27 @@ public class AdminMediaController {
                 .build();
     }
 
+    /** Trả JSON ticket chứa URL ký sẵn 5 phút để client fetch tự refresh JWT khi 401. */
+    @GetMapping("/assets/{id}/content/ticket")
+    public ResponseEntity<MediaTicketResponse> assetContentTicket(
+            @PathVariable UUID id, @CurrentUser AuthenticatedUser currentUser) {
+        contentEvents.getMediaAsset(currentUser.getId(), id);
+        String url =
+                contentEvents
+                        .mediaPlaybackLocation(id)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.SERVICE_UNAVAILABLE,
+                                                "Tệp media chưa sẵn sàng để xem."))
+                        .toString();
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new MediaTicketResponse(url));
+    }
+
+    public record MediaTicketResponse(String url) {}
+
     @PostMapping("/assets/{id}/archive")
     public ResponseEntity<ContentEvents.MediaAssetView> archiveAsset(
             @PathVariable UUID id, @CurrentUser AuthenticatedUser currentUser) {

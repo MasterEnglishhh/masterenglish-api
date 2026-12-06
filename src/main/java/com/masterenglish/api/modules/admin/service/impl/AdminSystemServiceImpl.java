@@ -25,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AdminSystemServiceImpl implements AdminSystemService {
 
-    private static final long DEFAULT_MAX_STORAGE_BYTES = 100L * 1024 * 1024 * 1024; // 100 GB
+    private static final long DEFAULT_MAX_STORAGE_BYTES = 10L * 1024 * 1024 * 1024; // 10 GiB
 
     private final AiTutorEvents ai;
     private final FeatureFlagRepository flagRepository;
@@ -96,7 +96,8 @@ public class AdminSystemServiceImpl implements AdminSystemService {
     public StorageQuotaDto getStorageQuota() {
         long usedBytes = content.getStorageReadyBytes();
         long fileCount = content.getStorageReadyCount();
-        long maxBytes = DEFAULT_MAX_STORAGE_BYTES;
+        long configuredQuota = content.getStorageQuotaBytes();
+        long maxBytes = configuredQuota > 0 ? configuredQuota : DEFAULT_MAX_STORAGE_BYTES;
 
         double percent = maxBytes > 0 ? (double) usedBytes / maxBytes * 100.0 : 0.0;
         String usedFormatted = formatBytes(usedBytes);

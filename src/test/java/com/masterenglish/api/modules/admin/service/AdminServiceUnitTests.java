@@ -224,6 +224,7 @@ class AdminServiceUnitTests {
         when(flagRepoMock.findById("srs_spaced_repetition")).thenReturn(Optional.of(flag));
         when(flagRepoMock.save(any())).thenReturn(flag);
         when(contentAdminMock.getStorageReadyBytes()).thenReturn(10737418240L); // 10 GB
+        when(contentAdminMock.getStorageQuotaBytes()).thenReturn(10737418240L); // 10 GB
         when(contentAdminMock.getStorageReadyCount()).thenReturn(500L);
 
         // Update feature flag (known key -> 409 CONFLICT, no mutation, no audit)
@@ -256,6 +257,8 @@ class AdminServiceUnitTests {
         // Storage Quota
         StorageQuotaDto quota = systemService.getStorageQuota();
         assertThat(quota.bucket()).isEqualTo("test-bucket");
+        assertThat(quota.limitBytes()).isEqualTo(10737418240L);
+        assertThat(quota.percentUsed()).isEqualTo(100.0);
         assertThat(quota.usedFormatted()).contains("GB");
         assertThat(quota.filesCount()).isEqualTo(500L);
 
