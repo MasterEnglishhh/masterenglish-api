@@ -66,6 +66,74 @@ The default backend remains PostgreSQL. Existing counters stay in their
 original backend when you switch. For a shared deployment, use the same
 Redis database and rate-limit secret across API instances.
 
+## Kho media local bằng MinIO
+
+Profile `storage` dùng đúng image MinIO đã được dùng trong
+`MediaVerificationMinioIntegrationTests`. Đây là kho S3 local, không truy cập
+Cloudflare R2. Các biến `R2_*` được dùng lại vì backend sử dụng S3 SDK.
+
+Cấu hình trong `.env` (khóa riêng cho local, không dùng khóa staging):
+
+```properties
+R2_ENABLED=true
+R2_ENDPOINT=https://minio.localhost:9000
+R2_REGION=us-east-1
+R2_BUCKET=masterenglish-media-local
+R2_ACCESS_KEY_ID=<local-access-key>
+R2_SECRET_ACCESS_KEY=<local-secret-key>
+MINIO_TLS_DIR=<absolute-path>/.local/minio/tls
+```
+
+Profile storage này dùng HTTPS. Backend cũng chấp nhận HTTP trên loopback,
+nhưng các bước bên dưới giữ TLS cho luồng browser/Docker. Trước khi bật
+profile, chuẩn bị trong `MINIO_TLS_DIR`:
+
+- `server/public.crt`, `server/private.key`: chứng chỉ có SAN `localhost`,
+  `minio.localhost` và `127.0.0.1`.
+- `server/CAs/local-ca.crt`: CA đã ký chứng chỉ; CA local chỉ cho phép miền
+  `localhost` và địa chỉ loopback.
+- `cacerts`: bản sao truststore của JRE backend, bổ sung CA local để giữ cả các
+  CA công khai đang dùng cho SMTP và dịch vụ ngoài.
+
+Trình duyệt Windows cần tin cậy CA local trong `Cert:\CurrentUser\Root`.
+BE Docker cần mount riêng file `cacerts` ở chế độ chỉ đọc vào
+`/app/local-tls/cacerts`, rồi đặt:
+
+```properties
+JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/app/local-tls/cacerts -Djavax.net.ssl.trustStorePassword=changeit
+```
+
+Không tắt xác minh TLS. `.local/` và `.env` bị Git bỏ qua; không commit khóa.
+DNS alias `minio.localhost` dùng trong Docker; trình duyệt Chromium truy cập
+miền `.localhost` qua loopback. Chỉ bind cổng storage vào `127.0.0.1`.
+
+Khởi động, dùng cùng project Compose với PostgreSQL hiện tại (thêm
+`-p masterenglish-dev-latest` nếu dùng project đã thiết lập trong phiên local):
+
+```powershell
+docker compose --env-file .env -f compose.local.yaml --profile storage up -d --wait minio
+```
+
+Sau lần khởi động đầu, tạo bucket private. Thay tên container dưới đây nếu
+project Compose có tên khác:
+
+```powershell
+docker exec masterenglish-dev-latest-minio-1 /bin/bash -ec 'mkdir -p /tmp/masterenglish-mc/certs/CAs; cp /certs/CAs/local-ca.crt /tmp/masterenglish-mc/certs/CAs/local-ca.crt; mc --config-dir /tmp/masterenglish-mc alias set local https://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"; mc --config-dir /tmp/masterenglish-mc mb --ignore-existing local/masterenglish-media-local'
+```
+
+Console: `https://localhost:9001`, đăng nhập bằng `R2_ACCESS_KEY_ID` và
+`R2_SECRET_ACCESS_KEY` trong `.env`. File nằm trong volume `minio_local_data`;
+metadata media nằm trong PostgreSQL. Không dùng `down -v` nếu muốn giữ dữ liệu.
+Upload qua API media của ứng dụng, chờ `READY` rồi mới import đề; upload trực
+tiếp trong console không tự tạo metadata cho ứng dụng.
+
+Giới hạn tạo yêu cầu upload là 100 yêu cầu/giờ/tài khoản quản trị theo mặc định.
+Có thể cấu hình `app.media.upload.max-hourly-requests-per-actor` khi nhập media
+theo đợt; giá trị không dương quay về 100. Giới hạn 3 yêu cầu đang mở, quota
+storage và kiểm tra quyền vẫn giữ nguyên. Trên môi trường dùng chung, chỉ tăng
+trong cửa sổ nhập dữ liệu đã thống nhất và đưa về mặc định sau khi hoàn tất.
+Chi tiết tách code và dữ liệu test: [hướng dẫn bàn giao ETS](docs/toeic/STAGING_DATA.md).
+
 ## Run tests
 
 ```powershell
