@@ -156,6 +156,49 @@ class TypingSessionServiceTests {
     }
 
     @Test
+    void completeSession_acceptsValidClientScoreAndRejectsInflatedScore() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        TypingSession session =
+                new TypingSession(
+                        sessionId,
+                        userId,
+                        UUID.randomUUID(),
+                        "SPEED_STRIKE",
+                        "STANDARD",
+                        NOW.minusSeconds(20));
+        when(sessionRepository.findByIdAndUserIdForUpdate(sessionId, userId))
+                .thenReturn(Optional.of(session));
+        when(sessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var items =
+                List.of(
+                        new CompleteTypingSessionRequest.ItemInput(
+                                UUID.randomUUID(), "CLEARED", 1000, 0));
+        var validWithScore = new CompleteTypingSessionRequest(12_000, 2, 12, 30, 30, items, 950);
+        TypingCompleteResponse res = service.completeSession(userId, sessionId, validWithScore);
+        assertThat(res.score()).isEqualTo(950);
+
+        UUID sessionId2 = UUID.randomUUID();
+        TypingSession session2 =
+                new TypingSession(
+                        sessionId2,
+                        userId,
+                        UUID.randomUUID(),
+                        "SPEED_STRIKE",
+                        "STANDARD",
+                        NOW.minusSeconds(20));
+        when(sessionRepository.findByIdAndUserIdForUpdate(sessionId2, userId))
+                .thenReturn(Optional.of(session2));
+
+        var inflatedScore = new CompleteTypingSessionRequest(12_000, 2, 5, 10, 10, items, 99_999);
+        assertThatThrownBy(() -> service.completeSession(userId, sessionId2, inflatedScore))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
     void getSummary_readsAggregateProjection() {
         UUID userId = UUID.randomUUID();
         when(sessionRepository.findCompletedSummaryByUserId(userId))

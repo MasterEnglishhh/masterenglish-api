@@ -137,7 +137,34 @@ public class TypingSessionServiceImpl implements TypingSessionService {
                                 Math.round(
                                         (request.correctKeystrokes() * 100.0)
                                                 / request.totalKeystrokes());
-        int score = Math.max(0, request.correctKeystrokes() * 10 + request.maxCombo() * 5);
+        int fallbackScore = Math.max(0, request.correctKeystrokes() * 10 + request.maxCombo() * 5);
+        int score;
+        if (request.score() != null) {
+            int clearedItems =
+                    items == null
+                            ? 0
+                            : (int)
+                                    items.stream()
+                                            .filter(
+                                                    item ->
+                                                            item != null
+                                                                    && "CLEARED"
+                                                                            .equals(item.outcome()))
+                                            .count();
+            int maxAllowedScore =
+                    Math.max(
+                            fallbackScore,
+                            request.correctKeystrokes() * 60
+                                    + request.maxCombo() * 10
+                                    + clearedItems * 200);
+            if (request.score() < 0 || request.score() > maxAllowedScore) {
+                throw new BusinessException(
+                        ErrorCode.VALIDATION_ERROR, "Điểm số phiên chơi không hợp lệ.");
+            }
+            score = request.score();
+        } else {
+            score = fallbackScore;
+        }
 
         session.complete(
                 score,
