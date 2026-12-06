@@ -8,6 +8,11 @@ DELETE FROM vocab_typing_sessions s
 WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id)
    OR NOT EXISTS (SELECT 1 FROM decks d WHERE d.id = s.deck_id);
 
+-- Sessions started before V37 could record wave 0 before play began.
+UPDATE vocab_typing_sessions
+SET wave_reached = 1
+WHERE status = 'IN_PROGRESS' AND wave_reached < 1;
+
 ALTER TABLE vocab_typing_sessions
     ADD CONSTRAINT fk_vocab_typing_sessions_user
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
