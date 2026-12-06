@@ -775,6 +775,50 @@ class AiTutorIntegrationTests {
     }
 
     @Test
+    void providerRateLimitSavesFailedLifecycleReleasesReservationAndReplaysIdempotently()
+            throws Exception {
+        submit();
+        UUID key = UUID.randomUUID();
+        doThrow(
+                        new AiGeneration.Failure(
+                                "AI_PROVIDER_RATE_LIMITED",
+                                false,
+                                "AI provider rate limit exceeded."))
+                .when(provider)
+                .generate(any(), any(), any());
+
+        var mvcResult = ask(key);
+        assertThat(mvcResult.getResponse().getStatus()).isEqualTo(200);
+        var response = body(mvcResult);
+        assertThat(response.path("status").asText()).isEqualTo("FAILED");
+        assertThat(response.path("errorCode").asText()).isEqualTo("AI_PROVIDER_RATE_LIMITED");
+        assertThat(response.path("answer").isNull()).isTrue();
+        assertThat(body(ask(key))).isEqualTo(response);
+
+        var row =
+                db.queryForMap(
+                        "SELECT status, error_code, input_tokens, output_tokens, estimated_cost_micros FROM ai_requests WHERE user_id=? AND idempotency_key=?",
+                        learner.getId(),
+                        key);
+        assertThat(row.get("status")).isEqualTo("FAILED");
+        assertThat(row.get("error_code")).isEqualTo("AI_PROVIDER_RATE_LIMITED");
+        assertThat(row.get("input_tokens")).isEqualTo(0);
+        assertThat(row.get("output_tokens")).isEqualTo(0);
+        assertThat(((Number) row.get("estimated_cost_micros")).longValue()).isZero();
+
+        var usage =
+                db.queryForMap(
+                        "SELECT requests, used_tokens, reserved_tokens, estimated_cost, reserved_cost FROM ai_daily_usage WHERE user_id=?",
+                        learner.getId());
+        assertThat(((Number) usage.get("requests")).longValue()).isOne();
+        assertThat(((Number) usage.get("used_tokens")).longValue()).isZero();
+        assertThat(((Number) usage.get("reserved_tokens")).longValue()).isZero();
+        assertThat(((Number) usage.get("estimated_cost")).longValue()).isZero();
+        assertThat(((Number) usage.get("reserved_cost")).longValue()).isZero();
+        verify(provider, times(1)).generate(any(), any(), any());
+    }
+
+    @Test
     void globalDailyAndUserTokenLimitsPreventDispatch() throws Exception {
         submit();
         try {

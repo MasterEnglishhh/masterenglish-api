@@ -55,6 +55,7 @@ public class MediaReservationServiceImpl implements MediaReservationService {
     private final IdentityEvents identityEvents;
     private final Clock clock;
     private final String tempBucketConfig;
+    private final int maxHourlyRequestsPerActor;
 
     @Autowired
     public MediaReservationServiceImpl(
@@ -65,7 +66,9 @@ public class MediaReservationServiceImpl implements MediaReservationService {
             ContentSourceRepository sourceRepository,
             IdentityEvents identityEvents,
             @Autowired(required = false) Clock clock,
-            @Value("${app.storage.r2.bucket:masterenglish-temp}") String tempBucketConfig) {
+            @Value("${app.storage.r2.bucket:masterenglish-temp}") String tempBucketConfig,
+            @Value("${app.media.upload.max-hourly-requests-per-actor:100}")
+                    int maxHourlyRequestsPerActor) {
         this.mediaAssetRepository = mediaAssetRepository;
         this.uploadGrantRepository = uploadGrantRepository;
         this.storagePoolRepository = storagePoolRepository;
@@ -74,6 +77,10 @@ public class MediaReservationServiceImpl implements MediaReservationService {
         this.identityEvents = identityEvents;
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.tempBucketConfig = tempBucketConfig;
+        this.maxHourlyRequestsPerActor =
+                maxHourlyRequestsPerActor > 0
+                        ? maxHourlyRequestsPerActor
+                        : MAX_HOURLY_REQUESTS_PER_ACTOR;
     }
 
     @Override
@@ -100,7 +107,7 @@ public class MediaReservationServiceImpl implements MediaReservationService {
 
         Instant now = clock.instant();
 
-        // 3. Enforce actor limits: open requests <= 3, hourly requests <= 100
+        // 3. Enforce actor limits: at most 3 open requests and the configured hourly limit
         long openRequests = uploadGrantRepository.countOpenRequestsForActor(actorId, now);
         if (openRequests >= MAX_OPEN_REQUESTS_PER_ACTOR) {
             throw new BusinessException(
@@ -110,12 +117,10 @@ public class MediaReservationServiceImpl implements MediaReservationService {
 
         Instant oneHourAgo = now.minus(Duration.ofHours(1));
         long hourlyRequests = uploadGrantRepository.countRequestsSinceForActor(actorId, oneHourAgo);
-        if (hourlyRequests >= MAX_HOURLY_REQUESTS_PER_ACTOR) {
+        if (hourlyRequests >= maxHourlyRequestsPerActor) {
             throw new BusinessException(
                     ErrorCode.RATE_LIMITED,
-                    "Hourly upload request limit ("
-                            + MAX_HOURLY_REQUESTS_PER_ACTOR
-                            + ") exceeded.");
+                    "Hourly upload request limit (" + maxHourlyRequestsPerActor + ") exceeded.");
         }
 
         // 4. Lock pools in ascending UUID order (CONTENT then TEMP) and verify quota capacity under

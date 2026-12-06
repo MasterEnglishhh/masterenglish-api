@@ -37,6 +37,8 @@ out/
 .vscode/
 
 ### Local environment and private keys ###
+/.local/
+__pycache__/
 .env
 .env.*
 !.env.example

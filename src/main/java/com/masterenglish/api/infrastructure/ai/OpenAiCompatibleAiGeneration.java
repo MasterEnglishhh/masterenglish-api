@@ -60,12 +60,15 @@ public final class OpenAiCompatibleAiGeneration implements AiGeneration {
             HttpResponse<InputStream> response =
                     client.send(request, HttpResponse.BodyHandlers.ofInputStream());
             try (InputStream body = response.body()) {
-                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                int status = response.statusCode();
+                if (status == 429) {
                     throw new Failure(
-                            response.statusCode() >= 500
-                                    ? "AI_PROVIDER_UNAVAILABLE"
-                                    : "AI_PROVIDER_REJECTED",
-                            response.statusCode() >= 500,
+                            "AI_PROVIDER_RATE_LIMITED", false, "AI provider rate limit exceeded.");
+                }
+                if (status < 200 || status >= 300) {
+                    throw new Failure(
+                            status >= 500 ? "AI_PROVIDER_UNAVAILABLE" : "AI_PROVIDER_REJECTED",
+                            status >= 500,
                             "AI provider rejected the request.");
                 }
                 JsonNode payload =

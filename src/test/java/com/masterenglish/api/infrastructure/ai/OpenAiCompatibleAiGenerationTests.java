@@ -67,13 +67,52 @@ class OpenAiCompatibleAiGenerationTests {
 
     @Test
     void rateLimitIsRejectedWithoutAnUncertainCharge() throws Exception {
+        var requests = new java.util.concurrent.atomic.AtomicInteger();
         start(
                 exchange -> {
-                    exchange.sendResponseHeaders(429, -1);
+                    requests.incrementAndGet();
+                    byte[] body =
+                            """
+                            {"error":{"code":429,"message":"Resource has been exhausted","status":"RESOURCE_EXHAUSTED"}}
+                            """
+                                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Retry-After", "60");
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(429, body.length);
+                    exchange.getResponseBody().write(body);
+                    exchange.close();
+                });
+
+        assertThatThrownBy(
+                        () ->
+                                provider(Duration.ofSeconds(1))
+                                        .generate(envelope(), "EXPLAIN_MISTAKE", UUID.randomUUID()))
+                .isInstanceOfSatisfying(
+                        AiGeneration.Failure.class,
+                        failure -> {
+                            assertThat(failure.code()).isEqualTo("AI_PROVIDER_RATE_LIMITED");
+                            assertThat(failure.code())
+                                    .isNotIn("AI_PROVIDER_REJECTED", "AI_PROVIDER_UNAVAILABLE");
+                            assertThat(failure.uncertain()).isFalse();
+                            assertThat(failure.measuredUsage()).isNull();
+                            assertThat(failure.getMessage())
+                                    .doesNotContain("RESOURCE_EXHAUSTED", "Retry-After");
+                        });
+        assertThat(requests.get()).isEqualTo(1);
+    }
+
+    @Test
+    void nonRateLimitClientErrorRemainsProviderRejectedWithoutRetry() throws Exception {
+        var requests = new java.util.concurrent.atomic.AtomicInteger();
+        start(
+                exchange -> {
+                    requests.incrementAndGet();
+                    exchange.sendResponseHeaders(400, -1);
                     exchange.close();
                 });
 
         assertFailure("AI_PROVIDER_REJECTED", false);
+        assertThat(requests.get()).isEqualTo(1);
     }
 
     @Test
