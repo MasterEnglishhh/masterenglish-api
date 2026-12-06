@@ -54,7 +54,9 @@ public class MediaVerificationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean tryAcquirePhysicalSlot(UUID workerToken) {
-        return grantRepository.acquirePhysicalSlot(workerToken) == 1;
+        Instant now = grantRepository.getDbTimestamps().getWallTime();
+        Instant leaseUntil = now.plus(LEASE_DURATION.plusSeconds(30));
+        return grantRepository.acquirePhysicalSlot(workerToken, leaseUntil, now) == 1;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

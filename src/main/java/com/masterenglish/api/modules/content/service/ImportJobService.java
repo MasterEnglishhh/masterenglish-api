@@ -35,13 +35,25 @@ public interface ImportJobService {
                 actorId, requestId, namespace, originalFilename, fileBytes, null);
     }
 
+    default ContentEvents.CreateImportJobResult createQuestionBankJsonImportJob(
+            UUID actorId,
+            UUID requestId,
+            String namespace,
+            String originalFilename,
+            byte[] fileBytes,
+            UUID defaultSourceId) {
+        return createQuestionBankJsonImportJob(
+                actorId, requestId, namespace, originalFilename, fileBytes, defaultSourceId, null);
+    }
+
     ContentEvents.CreateImportJobResult createQuestionBankJsonImportJob(
             UUID actorId,
             UUID requestId,
             String namespace,
             String originalFilename,
             byte[] fileBytes,
-            UUID defaultSourceId);
+            UUID defaultSourceId,
+            UUID defaultTopicId);
 
     PageResponse<ContentEvents.ImportJobView> findJobs(UUID actorId, Pageable pageable);
 

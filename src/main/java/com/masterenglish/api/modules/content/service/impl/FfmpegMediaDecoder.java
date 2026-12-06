@@ -6,6 +6,7 @@ import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.modules.content.dto.response.DecodedMediaInfo;
 import com.masterenglish.api.modules.content.service.MediaDecoder;
+import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -86,6 +87,11 @@ public class FfmpegMediaDecoder implements MediaDecoder {
         this.processTimeout = processTimeout != null ? processTimeout : DEFAULT_PROCESS_TIMEOUT;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.streamExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    }
+
+    @PreDestroy
+    void shutdown() {
+        streamExecutor.close();
     }
 
     @Override

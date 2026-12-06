@@ -11,4 +11,8 @@ public interface PasswordResetService {
     PasswordResetGrantResponse verify(PasswordResetOtpRequest input, String clientIp);
 
     void reset(ResetPasswordRequest input);
+
+    default void reset(ResetPasswordRequest input, String clientIp) {
+        reset(input);
+    }
 }

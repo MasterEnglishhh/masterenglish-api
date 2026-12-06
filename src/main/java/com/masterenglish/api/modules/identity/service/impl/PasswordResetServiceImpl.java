@@ -8,15 +8,20 @@ import com.masterenglish.api.modules.identity.dto.response.PasswordResetChalleng
 import com.masterenglish.api.modules.identity.dto.response.PasswordResetGrantResponse;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import com.masterenglish.api.modules.identity.service.BreachedPasswordChecker;
+import com.masterenglish.api.modules.identity.service.LoginRateLimitSubjects;
 import com.masterenglish.api.modules.identity.service.OtpCodec;
 import com.masterenglish.api.modules.identity.service.OtpRateLimiter;
 import com.masterenglish.api.modules.identity.service.PasswordResetService;
+import com.masterenglish.api.modules.identity.service.RateLimiterService;
 import com.masterenglish.api.modules.identity.service.RegistrationMailer;
 import com.masterenglish.api.modules.identity.service.RegistrationPasswordPolicy;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -35,6 +40,8 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private final PasswordEncoder encoder;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final RateLimiterService rateLimiterService;
+    private final Executor asyncExecutor;
 
     public PasswordResetServiceImpl(
             UserRepository store,
@@ -46,6 +53,58 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             PasswordEncoder encoder,
             Clock clock,
             PlatformTransactionManager transactions) {
+        this(
+                store,
+                limiter,
+                codec,
+                mailer,
+                policy,
+                breaches,
+                encoder,
+                clock,
+                transactions,
+                null,
+                null);
+    }
+
+    public PasswordResetServiceImpl(
+            UserRepository store,
+            OtpRateLimiter limiter,
+            OtpCodec codec,
+            RegistrationMailer mailer,
+            RegistrationPasswordPolicy policy,
+            BreachedPasswordChecker breaches,
+            PasswordEncoder encoder,
+            Clock clock,
+            PlatformTransactionManager transactions,
+            RateLimiterService rateLimiterService) {
+        this(
+                store,
+                limiter,
+                codec,
+                mailer,
+                policy,
+                breaches,
+                encoder,
+                clock,
+                transactions,
+                rateLimiterService,
+                null);
+    }
+
+    @Autowired
+    public PasswordResetServiceImpl(
+            UserRepository store,
+            OtpRateLimiter limiter,
+            OtpCodec codec,
+            RegistrationMailer mailer,
+            RegistrationPasswordPolicy policy,
+            BreachedPasswordChecker breaches,
+            PasswordEncoder encoder,
+            Clock clock,
+            PlatformTransactionManager transactions,
+            RateLimiterService rateLimiterService,
+            @Qualifier("applicationVirtualExecutor") Executor asyncExecutor) {
         this.store = store;
         this.limiter = limiter;
         this.codec = codec;
@@ -54,7 +113,9 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         this.breaches = breaches;
         this.encoder = encoder;
         this.clock = clock;
-        tx = new TransactionTemplate(transactions);
+        this.tx = new TransactionTemplate(transactions);
+        this.rateLimiterService = rateLimiterService;
+        this.asyncExecutor = asyncExecutor;
     }
 
     private record Verification(PasswordResetGrantResponse grant, BusinessException error) {}
@@ -81,24 +142,26 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         // SMTP latency must not disclose whether an email is registered. No raw OTP is
         // queued in
         // DB.
-        if (send)
-            Thread.ofVirtual()
-                    .name("password-reset-mail")
-                    .start(
-                            () -> {
-                                try {
-                                    mailer.sendPasswordReset(email, code);
-                                } catch (RuntimeException error) {
-                                    tx.executeWithoutResult(
-                                            status -> {
-                                                store.lockPasswordResetUser(email);
-                                                store.invalidateFailedDelivery(id, clock.instant());
-                                            });
-                                    log.warn(
-                                            "Password reset email delivery failed: {}",
-                                            error.getClass().getSimpleName());
-                                }
-                            });
+        if (send) {
+            Runnable task =
+                    () -> {
+                        try {
+                            mailer.sendPasswordReset(email, code);
+                        } catch (RuntimeException error) {
+                            tx.executeWithoutResult(
+                                    status -> {
+                                        store.lockPasswordResetUser(email);
+                                        store.invalidateFailedDelivery(id, clock.instant());
+                                    });
+                            log.warn("Password reset email delivery failed", error);
+                        }
+                    };
+            if (asyncExecutor != null) {
+                asyncExecutor.execute(task);
+            } else {
+                Thread.ofVirtual().name("password-reset-mail").start(task);
+            }
+        }
         return new PasswordResetChallengeResponse(
                 id,
                 now.plusSeconds(300),
@@ -153,6 +216,18 @@ public class PasswordResetServiceImpl implements PasswordResetService {
 
     @Override
     public void reset(ResetPasswordRequest input) {
+        reset(input, null);
+    }
+
+    @Override
+    public void reset(ResetPasswordRequest input, String clientIp) {
+        if (rateLimiterService != null) {
+            rateLimiterService.checkAndRecordIpRateLimit(
+                    LoginRateLimitSubjects.PASSWORD_RESET_IP_SCOPE,
+                    clientIp,
+                    LoginRateLimitSubjects.PASSWORD_RESET_IP_LIMIT,
+                    "Quá nhiều yêu cầu đặt lại mật khẩu. Vui lòng thử lại sau.");
+        }
         String email = store.emailKey(input.email());
         String hash = codec.hashToken(input.resetToken());
         String normalized = policy.normalizeAndValidate(input.newPassword());
@@ -176,18 +251,19 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                     var grant = requireGrant(user, hash, now);
                     store.completePasswordReset(user, grant, encoded, now);
                 });
-        Thread.ofVirtual()
-                .name("password-reset-notice")
-                .start(
-                        () -> {
-                            try {
-                                mailer.sendPasswordResetNotice(email);
-                            } catch (RuntimeException error) {
-                                log.warn(
-                                        "Password reset completed; security notification failed: {}",
-                                        error.getClass().getSimpleName());
-                            }
-                        });
+        Runnable noticeTask =
+                () -> {
+                    try {
+                        mailer.sendPasswordResetNotice(email);
+                    } catch (RuntimeException error) {
+                        log.warn("Password reset completed; security notification failed", error);
+                    }
+                };
+        if (asyncExecutor != null) {
+            asyncExecutor.execute(noticeTask);
+        } else {
+            Thread.ofVirtual().name("password-reset-notice").start(noticeTask);
+        }
     }
 
     private UserRepository.Grant requireGrant(

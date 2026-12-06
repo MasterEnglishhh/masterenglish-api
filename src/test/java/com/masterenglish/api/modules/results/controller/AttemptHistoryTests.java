@@ -460,6 +460,54 @@ class AttemptHistoryTests {
         assertThat(submittedTopic.path("items")).isEmpty();
     }
 
+    @Test
+    void filtersStrictlyBySourceSetIdAndIncludesExamModeAndToeicSplitCounts() throws Exception {
+        JsonNode examStart =
+                read(
+                        mockMvc.perform(
+                                        post("/api/v1/attempts")
+                                                .with(user(learner))
+                                                .with(csrf())
+                                                .header(
+                                                        "Idempotency-Key",
+                                                        UUID.randomUUID().toString())
+                                                .contentType(MediaType.APPLICATION_JSON)
+                                                .content(
+                                                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                                + S01
+                                                                + "\"},\"mode\":\"EXAM\"}"))
+                                .andExpect(status().isCreated()));
+        UUID examAttemptId = UUID.fromString(examStart.path("id").asText());
+        // Answer Part 1 (listening) and Part 5 (reading) correctly
+        answerCorrect(learner, examAttemptId, examStart.path("questions").get(0));
+        for (JsonNode q : examStart.path("questions")) {
+            if (q.path("partNumber").asInt() == 5) {
+                answerCorrect(learner, examAttemptId, q);
+                break;
+            }
+        }
+        submit(learner, examAttemptId);
+
+        // Also start a different practice set (S02) to verify strict sourceSetId filtering
+        startPracticeSet(learner, S02);
+
+        JsonNode filtered =
+                read(
+                        mockMvc.perform(
+                                        get("/api/v1/attempts")
+                                                .param("sourceSetId", S01.toString())
+                                                .with(user(learner)))
+                                .andExpect(status().isOk()));
+        assertThat(filtered.path("totalItems").asLong()).isEqualTo(1L);
+        JsonNode item = filtered.path("items").get(0);
+        assertThat(item.path("id").asText()).isEqualTo(examAttemptId.toString());
+        assertThat(item.path("sourceSetId").asText()).isEqualTo(S01.toString());
+        assertThat(item.path("attemptMode").asText()).isEqualTo("EXAM");
+        assertThat(item.path("listeningCorrect").asInt()).isEqualTo(1);
+        assertThat(item.path("readingCorrect").asInt()).isEqualTo(1);
+        assertThat(item.path("partNumbers")).hasSize(7);
+    }
+
     private JsonNode startGrammarTopic(UserPrincipal actor, UUID topicId, int count)
             throws Exception {
         return read(

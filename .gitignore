@@ -37,6 +37,8 @@ out/
 .vscode/
 
 ### Local environment and private keys ###
+/.local/
+__pycache__/
 .env
 .env.*
 !.env.example
@@ -55,3 +57,6 @@ out/
 
 # Serena (công cụ IDE cục bộ)
 .serena/
+
+# Python bytecode
+__pycache__/

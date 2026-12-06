@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.identity.service.impl;
 
+import com.masterenglish.api.common.scheduling.DistributedJobLock;
 import com.masterenglish.api.modules.identity.repository.AuthRateLimitEventRepository;
 import com.masterenglish.api.modules.identity.repository.AuthRateLimitRepository;
 import com.masterenglish.api.modules.identity.repository.AuthSessionRepository;
@@ -10,6 +11,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.function.IntSupplier;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,6 +35,7 @@ public class IdentityCleanupJob {
     private final UserRepository userRepository;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
+    private final DistributedJobLock distributedJobLock;
 
     public IdentityCleanupJob(
             AuthRateLimitEventRepository eventRepository,
@@ -41,16 +44,40 @@ public class IdentityCleanupJob {
             UserRepository userRepository,
             TransactionTemplate transactionTemplate,
             Clock clock) {
+        this(
+                eventRepository,
+                rateLimitRepository,
+                sessionRepository,
+                userRepository,
+                transactionTemplate,
+                clock,
+                null);
+    }
+
+    @Autowired
+    public IdentityCleanupJob(
+            AuthRateLimitEventRepository eventRepository,
+            AuthRateLimitRepository rateLimitRepository,
+            AuthSessionRepository sessionRepository,
+            UserRepository userRepository,
+            TransactionTemplate transactionTemplate,
+            Clock clock,
+            DistributedJobLock distributedJobLock) {
         this.eventRepository = Objects.requireNonNull(eventRepository);
         this.rateLimitRepository = Objects.requireNonNull(rateLimitRepository);
         this.sessionRepository = Objects.requireNonNull(sessionRepository);
         this.userRepository = Objects.requireNonNull(userRepository);
         this.transactionTemplate = Objects.requireNonNull(transactionTemplate);
         this.clock = Objects.requireNonNull(clock);
+        this.distributedJobLock = distributedJobLock;
     }
 
     @Scheduled(cron = "0 15 21 * * *", zone = "UTC")
     public void cleanupExpiredRecords() {
+        if (distributedJobLock != null) {
+            distributedJobLock.runIfAcquired("identity-cleanup", this::runCleanup);
+            return;
+        }
         runCleanup();
     }
 

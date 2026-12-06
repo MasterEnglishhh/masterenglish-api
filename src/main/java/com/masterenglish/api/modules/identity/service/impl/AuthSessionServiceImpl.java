@@ -5,6 +5,7 @@ import com.masterenglish.api.common.error.ErrorCode;
 import com.masterenglish.api.infrastructure.security.JwtTokenService;
 import com.masterenglish.api.modules.identity.dto.response.LoginResult;
 import com.masterenglish.api.modules.identity.dto.response.RefreshResult;
+import com.masterenglish.api.modules.identity.dto.response.UserSessionResponse;
 import com.masterenglish.api.modules.identity.entity.AuthSession;
 import com.masterenglish.api.modules.identity.entity.RefreshToken;
 import com.masterenglish.api.modules.identity.entity.RevokeReason;
@@ -17,11 +18,13 @@ import com.masterenglish.api.modules.identity.service.UserProfileMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,6 +43,7 @@ public class AuthSessionServiceImpl implements AuthSessionService {
     private final JwtTokenService jwtTokenService;
     private final Clock clock;
 
+    @Autowired
     public AuthSessionServiceImpl(
             AuthSessionRepository authSessionRepository,
             RefreshTokenRepository refreshTokenRepository,
@@ -128,7 +132,7 @@ public class AuthSessionServiceImpl implements AuthSessionService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = BusinessException.class)
     public RefreshResult rotateRefreshToken(String rawRefreshToken) {
         log.debug("Rotating authentication session token");
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
@@ -158,21 +162,19 @@ public class AuthSessionServiceImpl implements AuthSessionService {
 
         if (oldToken.getRevokedAt() != null) {
             boolean withinGracePeriod =
-                    oldToken.getRevokedAt() != null
-                            && Duration.between(oldToken.getRevokedAt(), now)
-                                            .compareTo(ROTATION_GRACE_PERIOD)
-                                    <= 0;
+                    Duration.between(oldToken.getRevokedAt(), now).compareTo(ROTATION_GRACE_PERIOD)
+                            <= 0;
             if (!withinGracePeriod) {
                 if (session.getRevokedAt() == null) {
                     session.revoke(RevokeReason.SECURITY, now);
-                    authSessionRepository.save(session);
+                    authSessionRepository.saveAndFlush(session);
                 }
                 refreshTokenRepository
                         .findBySessionIdAndRevokedAtIsNull(session.getId())
                         .ifPresent(
                                 activeToken -> {
                                     activeToken.revoke(now);
-                                    refreshTokenRepository.save(activeToken);
+                                    refreshTokenRepository.saveAndFlush(activeToken);
                                 });
             }
             throw new BusinessException(
@@ -288,5 +290,75 @@ public class AuthSessionServiceImpl implements AuthSessionService {
                                 user.getEmailVerifiedAt() != null
                                         && (user.isActive() || user.isLockExpired(now))
                                         && user.getAuthVersion() == userAuthVersion);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UserSessionResponse> listActiveSessions(UUID userId, UUID currentSessionId) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        Instant now = clock.instant();
+        Comparator<AuthSession> byCurrentThenRecent =
+                Comparator.comparing(
+                                (AuthSession session) ->
+                                        Objects.equals(session.getId(), currentSessionId))
+                        .reversed()
+                        .thenComparing(
+                                AuthSessionServiceImpl::effectiveLastActiveAt,
+                                Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(
+                                AuthSession::getCreatedAt,
+                                Comparator.nullsLast(Comparator.reverseOrder()));
+        return authSessionRepository.findActiveSessionsOldestFirst(userId, now).stream()
+                .sorted(byCurrentThenRecent)
+                .map(
+                        session ->
+                                new UserSessionResponse(
+                                        session.getId(),
+                                        session.getIpAddress(),
+                                        session.getUserAgent(),
+                                        session.getCreatedAt(),
+                                        effectiveLastActiveAt(session),
+                                        session.getExpiresAt(),
+                                        Objects.equals(session.getId(), currentSessionId)))
+                .toList();
+    }
+
+    private static Instant effectiveLastActiveAt(AuthSession session) {
+        return session.getLastActiveAt() != null
+                ? session.getLastActiveAt()
+                : session.getCreatedAt();
+    }
+
+    @Override
+    @Transactional
+    public void revokeAllSessionsForLogout(UUID userId, UUID exceptSessionId) {
+        revokeAllSessions(userId, exceptSessionId, RevokeReason.LOGOUT);
+    }
+
+    @Override
+    @Transactional
+    public void revokeAllSessions(UUID userId, UUID exceptSessionId, RevokeReason reason) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        Instant now = clock.instant();
+        RevokeReason effectiveReason = reason != null ? reason : RevokeReason.LOGOUT;
+        if (exceptSessionId == null) {
+            authSessionRepository.revokeAllActiveSessions(userId, effectiveReason, now);
+            refreshTokenRepository.revokeAllActiveTokensForUser(userId, now);
+            return;
+        }
+        List<AuthSession> active = authSessionRepository.findActiveSessionsOldestFirst(userId, now);
+        for (AuthSession session : active) {
+            if (!Objects.equals(session.getId(), exceptSessionId)) {
+                session.revoke(effectiveReason, now);
+                authSessionRepository.save(session);
+                refreshTokenRepository
+                        .findBySessionIdAndRevokedAtIsNull(session.getId())
+                        .ifPresent(
+                                token -> {
+                                    token.revoke(now);
+                                    refreshTokenRepository.save(token);
+                                });
+            }
+        }
     }
 }

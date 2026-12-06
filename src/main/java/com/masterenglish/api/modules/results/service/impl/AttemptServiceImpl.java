@@ -228,6 +228,8 @@ public class AttemptServiceImpl implements AttemptService {
                         query.partNumber() == null ? 0 : query.partNumber(),
                         query.topicId() != null,
                         query.topicId() == null ? new UUID(0, 0) : query.topicId(),
+                        query.sourceSetId() != null,
+                        query.sourceSetId() == null ? new UUID(0, 0) : query.sourceSetId(),
                         pageable);
         return PageResponse.from(page, AttemptServiceImpl::toSummaryResponse);
     }
@@ -293,7 +295,10 @@ public class AttemptServiceImpl implements AttemptService {
                         ? AttemptGradingEngine.percent(row.getCorrectCount(), row.getTotalCount())
                         : null,
                 row.getDurationSeconds(),
-                row.getPartNumbers() == null ? List.of() : List.of(row.getPartNumbers()));
+                row.getPartNumbers() == null ? List.of() : List.of(row.getPartNumbers()),
+                row.getAttemptMode(),
+                row.getListeningCorrect(),
+                row.getReadingCorrect());
     }
 
     @Override
@@ -725,6 +730,18 @@ public class AttemptServiceImpl implements AttemptService {
             seal = practiceEvents.prepareSeal(requestId, sealRequest);
         }
 
+        Integer effectiveTimeLimitSeconds;
+        if ("PRACTICE".equals(mode)) {
+            effectiveTimeLimitSeconds = request.timeLimitSeconds();
+        } else {
+            effectiveTimeLimitSeconds =
+                    seal.timeLimitSeconds() != null ? seal.timeLimitSeconds() : 7200;
+        }
+        Instant deadlineAt =
+                effectiveTimeLimitSeconds != null
+                        ? now.plusSeconds(effectiveTimeLimitSeconds)
+                        : null;
+
         UUID attemptId = UUID.randomUUID();
         SnapshotBuilder.BuiltSnapshot built =
                 SnapshotBuilder.build(
@@ -739,7 +756,10 @@ public class AttemptServiceImpl implements AttemptService {
                         src.topicIds(),
                         seal,
                         jsonMapper,
-                        selectedMistakes);
+                        selectedMistakes,
+                        src.partNumbers(),
+                        effectiveTimeLimitSeconds,
+                        deadlineAt);
 
         attempts.insertAttempt(built.attemptRow());
         attempts.insertSourceTopics(attemptId, built.sourceTopicIds());
@@ -874,10 +894,40 @@ public class AttemptServiceImpl implements AttemptService {
         if (request == null || request.source() == null || request.source().type() == null) {
             throw validation("source.type is required.");
         }
-        if (request.mode() != null && !"PRACTICE".equals(request.mode())) {
-            throw validation("Only PRACTICE mode is supported.");
+        String mode =
+                request.mode() == null || request.mode().isBlank() ? "PRACTICE" : request.mode();
+        if (!"PRACTICE".equals(mode) && !"EXAM".equals(mode)) {
+            throw validation("Mode must be PRACTICE or EXAM.");
         }
         SourceRequest src = request.source();
+        if ("EXAM".equals(mode) && !"PRACTICE_SET".equals(src.type())) {
+            throw validation("EXAM mode is only allowed for PRACTICE_SET.");
+        }
+        if (src.partNumbers() != null) {
+            if (!"PRACTICE_SET".equals(src.type()) || !"PRACTICE".equals(mode)) {
+                throw validation("partNumbers is only allowed for PRACTICE_SET in PRACTICE mode.");
+            }
+            List<Integer> parts = src.partNumbers();
+            if (parts.isEmpty() || parts.size() > 7) {
+                throw validation("partNumbers must contain 1 to 7 parts.");
+            }
+            for (Integer part : parts) {
+                if (part == null || part < 1 || part > 7) {
+                    throw validation("Each partNumber must be between 1 and 7.");
+                }
+            }
+            if (Set.copyOf(parts).size() != parts.size()) {
+                throw validation("partNumbers must not contain duplicates.");
+            }
+        }
+        if (request.timeLimitSeconds() != null) {
+            if ("EXAM".equals(mode)) {
+                throw validation("timeLimitSeconds cannot be specified in EXAM mode.");
+            }
+            if (request.timeLimitSeconds() < 60 || request.timeLimitSeconds() > 14400) {
+                throw validation("timeLimitSeconds must be between 60 and 14400.");
+            }
+        }
         Integer count = request.questionCount();
         if (!"MISTAKES".equals(src.type()) && src.mistakeIds() != null)
             throw validation("mistakeIds are only allowed for MISTAKES.");
@@ -946,7 +996,9 @@ public class AttemptServiceImpl implements AttemptService {
     private static SealRequest toSealRequest(
             UUID userId, SourceRequest src, Integer questionCount) {
         return switch (src.type()) {
-            case "PRACTICE_SET" -> new PracticeSetSeal(src.practiceSetId(), userId, questionCount);
+            case "PRACTICE_SET" ->
+                    new PracticeSetSeal(
+                            src.practiceSetId(), userId, questionCount, src.partNumbers());
             case "GRAMMAR_TOPIC" -> new TopicSeal(List.of(src.topicId()), questionCount);
             case "MIXED_GRAMMAR" -> new TopicSeal(src.topicIds(), questionCount);
             default -> throw validation("Unsupported source.type.");

@@ -1,5 +1,6 @@
 package com.masterenglish.api.modules.content.service.impl;
 
+import com.masterenglish.api.common.scheduling.DistributedJobLock;
 import com.masterenglish.api.common.storage.MediaStorage;
 import com.masterenglish.api.common.storage.StorageException;
 import com.masterenglish.api.modules.content.entity.ImportJob;
@@ -14,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -35,6 +37,7 @@ public class CompletedMediaCleanup {
     private final StoragePoolRepository pools;
     private final MediaStorage storage;
     private final TransactionTemplate transactions;
+    private final DistributedJobLock distributedJobLock;
 
     public CompletedMediaCleanup(
             MediaUploadGrantRepository grants,
@@ -44,6 +47,19 @@ public class CompletedMediaCleanup {
             StoragePoolRepository pools,
             MediaStorage storage,
             TransactionTemplate transactions) {
+        this(grants, importJobs, assets, allocations, pools, storage, transactions, null);
+    }
+
+    @Autowired
+    public CompletedMediaCleanup(
+            MediaUploadGrantRepository grants,
+            ImportJobRepository importJobs,
+            MediaAssetRepository assets,
+            StorageAllocationRepository allocations,
+            StoragePoolRepository pools,
+            MediaStorage storage,
+            TransactionTemplate transactions,
+            DistributedJobLock distributedJobLock) {
         this.grants = grants;
         this.importJobs = importJobs;
         this.assets = assets;
@@ -51,10 +67,16 @@ public class CompletedMediaCleanup {
         this.pools = pools;
         this.storage = storage;
         this.transactions = transactions;
+        this.distributedJobLock = distributedJobLock;
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     void run() {
+        if (distributedJobLock != null) {
+            distributedJobLock.runIfAcquired(
+                    "completed-media-cleanup", () -> runAt(grants.getDbTimestamps().getWallTime()));
+            return;
+        }
         runAt(grants.getDbTimestamps().getWallTime());
     }
 
@@ -93,14 +115,14 @@ public class CompletedMediaCleanup {
     }
 
     private void failDeadlineExceededVerifyingGrants(Instant now) {
-        if (grants.countOccupiedPhysicalSlots() > 0) {
+        if (grants.countOccupiedPhysicalSlots(now) > 0) {
             return;
         }
         for (MediaUploadGrant candidate :
                 grants.findDeadlineExceededVerifyingGrants(now, PageRequest.of(0, BATCH_SIZE))) {
             transactions.executeWithoutResult(
                     status -> {
-                        if (grants.countOccupiedPhysicalSlots() > 0) {
+                        if (grants.countOccupiedPhysicalSlots(now) > 0) {
                             return;
                         }
                         MediaUploadGrant grant =

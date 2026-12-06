@@ -289,15 +289,25 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                                         new BusinessException(
                                                 ErrorCode.RESOURCE_NOT_FOUND,
                                                 "Practice set not found."));
+        List<Integer> requestedParts = request.partNumbers();
+        if (!requestedParts.isEmpty()
+                && (!"TOEIC".equals(version.getCategory())
+                        || !"FIXED".equals(version.getSelectionMode()))) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "partNumbers is only supported for FIXED TOEIC practice sets.");
+        }
         if ("FIXED".equals(version.getSelectionMode())) {
             rejectCountOverride(request.questionCount());
-            return prepareFixedSet(practiceSetId, version);
+            return prepareFixedSet(practiceSetId, version, requestedParts);
         }
         return prepareDynamicSet(requestId, toHeader(version), request);
     }
 
-    private SealSource prepareFixedSet(UUID practiceSetId, FixedSealVersionRow version) {
-        boolean cacheEligible = version.getSlotCount() > 0 && version.getAllVisible();
+    private SealSource prepareFixedSet(
+            UUID practiceSetId, FixedSealVersionRow version, List<Integer> requestedParts) {
+        boolean fullSet = requestedParts.isEmpty();
+        boolean cacheEligible = fullSet && version.getSlotCount() > 0 && version.getAllVisible();
         if (cacheEligible) {
             CachedFixedSeal cached = fixedSealCache.getIfPresent(practiceSetId);
             if (cached != null
@@ -315,7 +325,26 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
         parseSlotSpecs(version.getSlotSpecs(), slots, groupIds, questionIds);
 
         LoadedSources loaded = loadSources(groupIds, questionIds, true);
-        int requestedCount = countFixedRequested(slots, loaded);
+        List<PlannedSlot> selectedSlots = slots;
+        if (!fullSet) {
+            Set<Integer> availableParts = new HashSet<>();
+            for (PlannedSlot slot : slots) {
+                Integer part = slotPartNumber(slot, loaded);
+                if (part != null) {
+                    availableParts.add(part);
+                }
+            }
+            if (!availableParts.containsAll(requestedParts)) {
+                throw new BusinessException(
+                        ErrorCode.VALIDATION_ERROR, "Requested part is not in this practice set.");
+            }
+            Set<Integer> requestedSet = Set.copyOf(requestedParts);
+            selectedSlots =
+                    slots.stream()
+                            .filter(slot -> requestedSet.contains(slotPartNumber(slot, loaded)))
+                            .toList();
+        }
+        int requestedCount = countFixedRequested(selectedSlots, loaded);
 
         SealSource assembled =
                 validateAndAssemble(
@@ -324,7 +353,7 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                         version.getCategory(),
                         version.getSetPartNumber(),
                         version.getTimeLimitSeconds(),
-                        slots,
+                        selectedSlots,
                         loaded,
                         requestedCount);
         if (cacheEligible) {
@@ -339,6 +368,15 @@ public class QuestionSelectionServiceImpl implements QuestionSelectionService {
                             assembled));
         }
         return assembled;
+    }
+
+    private static Integer slotPartNumber(PlannedSlot slot, LoadedSources loaded) {
+        if (slot.grouped()) {
+            SealGroupRow group = loaded.groupRows().get(slot.unitId());
+            return group != null ? group.getPartNumber() : null;
+        }
+        SealQuestionRow question = loaded.standaloneQuestions().get(slot.unitId());
+        return question != null ? question.getPartNumber() : null;
     }
 
     private boolean isMediaUnchanged(CachedFixedSeal cached) {

@@ -74,12 +74,16 @@ public class AuthController {
 
         RefreshResult result;
         try {
-            result = authenticationService.refresh(rawRefreshToken);
+            result = authenticationService.refresh(rawRefreshToken, httpRequest.getRemoteAddr());
         } catch (BusinessException e) {
-            httpResponse.addHeader(
-                    HttpHeaders.SET_COOKIE, authCookieHelper.clearAccessTokenCookie().toString());
-            httpResponse.addHeader(
-                    HttpHeaders.SET_COOKIE, authCookieHelper.clearRefreshTokenCookie().toString());
+            if (e.getErrorCode() == ErrorCode.UNAUTHENTICATED) {
+                httpResponse.addHeader(
+                        HttpHeaders.SET_COOKIE,
+                        authCookieHelper.clearAccessTokenCookie().toString());
+                httpResponse.addHeader(
+                        HttpHeaders.SET_COOKIE,
+                        authCookieHelper.clearRefreshTokenCookie().toString());
+            }
             throw e;
         }
 

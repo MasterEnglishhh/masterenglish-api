@@ -154,25 +154,37 @@ class AdminQuestionBankImportIntegrationTests {
         learnerPrincipal = UserPrincipal.create(learner);
     }
 
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        cleanUp();
+    }
+
     private void cleanUp() {
         transactionTemplate.execute(
                 status -> {
-                    jdbcTemplate.update(
-                            "UPDATE storage_allocations SET state = 'RELEASED', released_at = NOW() WHERE state <> 'RELEASED'");
-                    jdbcTemplate.update("DELETE FROM storage_allocations WHERE state = 'RELEASED'");
-                    jdbcTemplate.update("DELETE FROM import_job_rows");
-                    jdbcTemplate.update("DELETE FROM import_jobs");
-                    jdbcTemplate.update("DELETE FROM group_materials");
-                    jdbcTemplate.update("DELETE FROM set_items");
-                    jdbcTemplate.update("DELETE FROM question_groups");
-                    jdbcTemplate.update("DELETE FROM practice_sets");
-                    jdbcTemplate.update("DELETE FROM questions");
-                    jdbcTemplate.update("DELETE FROM revision_dependencies");
-                    jdbcTemplate.update("DELETE FROM revision_media_refs");
-                    jdbcTemplate.update("DELETE FROM content_source_links");
-                    jdbcTemplate.update("DELETE FROM content_revisions");
-                    jdbcTemplate.update("DELETE FROM content_items");
-                    jdbcTemplate.update("DELETE FROM content_sources");
+                    jdbcTemplate.execute(
+                            """
+                            TRUNCATE TABLE
+                                storage_allocations,
+                                import_job_rows,
+                                import_jobs,
+                                group_materials,
+                                set_items,
+                                question_groups,
+                                practice_sets,
+                                question_options,
+                                question_topics,
+                                questions,
+                                grammar_lessons,
+                                grammar_topics,
+                                revision_dependencies,
+                                revision_media_refs,
+                                content_source_links,
+                                content_revisions,
+                                content_items,
+                                content_sources
+                            CASCADE
+                            """);
                     return null;
                 });
     }
@@ -853,6 +865,26 @@ class AdminQuestionBankImportIntegrationTests {
 
         var xlsxBytes = new java.io.ByteArrayOutputStream();
         UUID topicId = UUID.randomUUID();
+        var topicItem =
+                authoringService.createItemWithDraft(
+                        topicId,
+                        "GRAMMAR_TOPIC",
+                        contentAdmin.getId(),
+                        "xlsx-topics",
+                        "xlsx-topic-1",
+                        """
+                        {"slug":"xlsx-present-simple","name":"Present Simple","description":"Test topic","difficulty":"BASIC","sort_order":1}
+                        """,
+                        "Topic seed",
+                        activeSource.getId());
+        UUID topicRevId =
+                revisionRepository
+                        .findByContentItemIdOrderByVersionNoDesc(topicItem.getId())
+                        .getFirst()
+                        .getId();
+        authoringService.submitForReview(topicRevId, contentAdmin.getId());
+        authoringService.approve(topicRevId, otherAdmin.getId(), "ok");
+        authoringService.publish(topicRevId, otherAdmin.getId());
         try (var wb = new org.dhatim.fastexcel.Workbook(xlsxBytes, "test", "1.0")) {
             var qSheet = wb.newWorksheet("Questions");
             List<String> headers =

@@ -122,6 +122,26 @@ public class RateLimiterServiceImpl implements RateLimiterService {
                         });
     }
 
+    @Override
+    @Transactional
+    public void checkAndRecordIpRateLimit(
+            String scope, String clientIp, int limit, String message) {
+        if (clientIp == null || clientIp.isBlank()) {
+            return;
+        }
+        Instant now = clock.instant();
+        String ipHash = subjects.ipHash(clientIp);
+        Optional<AuthRateLimit> existing =
+                rateLimitRepository.findByScopeAndSubjectHashForUpdate(scope, ipHash);
+        if (existing.isPresent() && existing.get().isBlocked(now)) {
+            long retryAfter =
+                    Math.max(
+                            1, Duration.between(now, existing.get().getBlockedUntil()).toSeconds());
+            throw new RateLimitExceededException(retryAfter, message);
+        }
+        recordFailureForSubject(scope, ipHash, limit, now);
+    }
+
     private void recordFailureForSubject(
             String scope, String subjectHash, long threshold, Instant now) {
         // Lock the parent bucket row before counting/inserting events so concurrent failures

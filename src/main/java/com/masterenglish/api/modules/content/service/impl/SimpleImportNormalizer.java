@@ -163,9 +163,27 @@ public final class SimpleImportNormalizer {
         }
         List<String> blankKeys = new ArrayList<>();
         int documents = 0;
-        for (JsonNode document : data.path("documents")) {
+        for (JsonNode doc : data.path("documents")) {
             documents++;
-            document(document, materials, "doc" + documents, blankKeys);
+            String baseKey = "doc" + documents;
+            boolean hasText = !doc.path("text").asText("").isBlank();
+            boolean hasImage = doc.hasNonNull("image") && !doc.path("image").asText("").isBlank();
+            if (!hasText && !hasImage) {
+                errors.add(
+                        new QuestionBankJsonParser.FieldError(
+                                "materials",
+                                key
+                                        + ": tài liệu #"
+                                        + documents
+                                        + " cần ít nhất text hoặc image."));
+                continue;
+            }
+            if (hasText) {
+                document(doc, materials, baseKey, blankKeys);
+            }
+            if (hasImage) {
+                readingDocumentImage(doc, materials, hasText ? baseKey + "_img" : baseKey);
+            }
         }
         data.remove("documents");
         // File tự khai "materials" đầy đủ thì giữ nguyên
@@ -230,6 +248,32 @@ public final class SimpleImportNormalizer {
     private static void text(ArrayNode inlines, String text) {
         if (!text.isEmpty()) {
             inlines.addObject().put("type", "text").put("text", text);
+        }
+    }
+
+    private void readingDocumentImage(JsonNode source, ArrayNode materials, String key) {
+        String filename = source.path("image").asText("");
+        MediaRef ref = find(filename, "IMAGE");
+        String alt = source.path("image_alt").asText("");
+        if (alt.isBlank()) {
+            errors.add(
+                    new QuestionBankJsonParser.FieldError(
+                            "materials",
+                            "image_alt (mô tả ảnh) là bắt buộc khi tài liệu có image."));
+        }
+        ObjectNode material = material(materials, key, "IMAGE", "BEFORE_SUBMIT");
+        ObjectNode body =
+                material.putObject("body")
+                        .put("alt_text", alt)
+                        .put("document_role", "READING_DOCUMENT");
+        if (source.hasNonNull("kind")) {
+            body.put("document_kind", source.path("kind").asText());
+        }
+        if (source.hasNonNull("title")) {
+            body.set("title", source.get("title"));
+        }
+        if (ref != null) {
+            material.put("media_asset_id", ref.id().toString());
         }
     }
 

@@ -215,7 +215,7 @@ class AttemptStartTests {
     }
 
     @Test
-    void examMode400WithModeField() throws Exception {
+    void invalidMode400WithModeField() throws Exception {
         mockMvc.perform(
                         post("/api/v1/attempts")
                                 .with(user(learner))
@@ -225,10 +225,198 @@ class AttemptStartTests {
                                 .content(
                                         "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
                                                 + S01
-                                                + "\"},\"mode\":\"EXAM\"}"))
+                                                + "\"},\"mode\":\"TIMED\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.errors[0].field").value("mode"));
+    }
+
+    @Test
+    void toeicPartFilteredPracticeWithTimeLimitAndIdempotency() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String body =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learner))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", key)
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                        + S01
+                                                        + "\",\"partNumbers\":[1,5]},\"mode\":\"PRACTICE\",\"timeLimitSeconds\":900}"))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.attemptMode").value("PRACTICE"))
+                        .andExpect(jsonPath("$.totalCount").value(5))
+                        .andExpect(jsonPath("$.groups.length()").value(0))
+                        .andExpect(jsonPath("$.questions[0].partNumber").value(1))
+                        .andExpect(jsonPath("$.questions[2].partNumber").value(5))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+
+        JsonNode created = mapper.readTree(body);
+        UUID attemptId = UUID.fromString(created.path("id").asText());
+        Instant startedAt = Instant.parse(created.path("startedAt").asText());
+        Instant deadlineAt = Instant.parse(created.path("deadlineAt").asText());
+        assertThat(deadlineAt).isEqualTo(startedAt.plusSeconds(900));
+
+        Map<String, Object> row =
+                jdbc.queryForMap(
+                        "SELECT time_limit_seconds, source_config::text AS source_config FROM attempts WHERE id = ?",
+                        attemptId);
+        assertThat(row.get("time_limit_seconds")).isEqualTo(900);
+        assertThat(mapper.readTree(row.get("source_config").toString()).path("selectedParts"))
+                .hasSize(2);
+
+        // Replay with reordered partNumbers returns 200 for the same attempt
+        mockMvc.perform(
+                        post("/api/v1/attempts")
+                                .with(user(learner))
+                                .with(csrf())
+                                .header("Idempotency-Key", key)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                + S01
+                                                + "\",\"partNumbers\":[5,1]},\"mode\":\"PRACTICE\",\"timeLimitSeconds\":900}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(attemptId.toString()));
+    }
+
+    @Test
+    void examModeStartsWithSetTimeLimitOrDefault7200() throws Exception {
+        String defaultExamBody =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learner))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                        + S01
+                                                        + "\"},\"mode\":\"EXAM\"}"))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.attemptMode").value("EXAM"))
+                        .andExpect(jsonPath("$.totalCount").value(24))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+
+        JsonNode defaultExam = mapper.readTree(defaultExamBody);
+        assertThat(Instant.parse(defaultExam.path("deadlineAt").asText()))
+                .isEqualTo(Instant.parse(defaultExam.path("startedAt").asText()).plusSeconds(7200));
+
+        // Create a TOEIC set with an explicit 3600s time_limit_seconds
+        UUID timedSetId = UUID.randomUUID();
+        UUID timedRevId = UUID.randomUUID();
+        UUID authorId = UUID.fromString("e5000000-0001-4000-8000-000000000001");
+        jdbc.update(
+                "INSERT INTO content_items (id, content_type, created_by) VALUES (?, 'PRACTICE_SET', ?)",
+                timedSetId,
+                authorId);
+        jdbc.update(
+                "INSERT INTO content_revisions (id, content_item_id, version_no, schema_version, snapshot, status, created_by, reviewed_by, reviewed_at, published_at)"
+                        + " VALUES (?, ?, 1, 1, '{}'::jsonb, 'PUBLISHED', ?, ?, NOW(), NOW())",
+                timedRevId,
+                timedSetId,
+                authorId,
+                authorId);
+        jdbc.update(
+                "UPDATE content_items SET published_revision_id = ? WHERE id = ?",
+                timedRevId,
+                timedSetId);
+        jdbc.update(
+                "INSERT INTO practice_sets (id, published_revision_id, category, title, selection_mode, selection_config, time_limit_seconds)"
+                        + " VALUES (?, ?, 'TOEIC', 'Timed TOEIC Set', 'FIXED', '{}'::jsonb, 3600)",
+                timedSetId,
+                timedRevId);
+        jdbc.update(
+                "INSERT INTO set_items (id, set_id, position, question_id, group_id)"
+                        + " VALUES (?, ?, 1, 'e5000000-0010-4000-8000-000000000001', NULL)",
+                UUID.randomUUID(),
+                timedSetId);
+
+        String customExamBody =
+                mockMvc.perform(
+                                post("/api/v1/attempts")
+                                        .with(user(learner))
+                                        .with(csrf())
+                                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(
+                                                "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                                        + timedSetId
+                                                        + "\"},\"mode\":\"EXAM\"}"))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.attemptMode").value("EXAM"))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        JsonNode customExam = mapper.readTree(customExamBody);
+        assertThat(Instant.parse(customExam.path("deadlineAt").asText()))
+                .isEqualTo(Instant.parse(customExam.path("startedAt").asText()).plusSeconds(3600));
+    }
+
+    @Test
+    void rejectsInvalidPartNumbersAndTimeLimitCombinations() throws Exception {
+        for (String payload :
+                List.of(
+                        // empty partNumbers
+                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                + S01
+                                + "\",\"partNumbers\":[]},\"mode\":\"PRACTICE\"}",
+                        // duplicate partNumbers
+                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                + S01
+                                + "\",\"partNumbers\":[1,1]},\"mode\":\"PRACTICE\"}",
+                        // out of range partNumber
+                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                + S01
+                                + "\",\"partNumbers\":[8]},\"mode\":\"PRACTICE\"}",
+                        // partNumbers in EXAM mode
+                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                + S01
+                                + "\",\"partNumbers\":[1]},\"mode\":\"EXAM\"}",
+                        // partNumbers on GRAMMAR_TOPIC
+                        "{\"source\":{\"type\":\"GRAMMAR_TOPIC\",\"topicId\":\""
+                                + T01
+                                + "\",\"partNumbers\":[1]},\"questionCount\":2}",
+                        // timeLimitSeconds below min (59s)
+                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                + S01
+                                + "\"},\"mode\":\"PRACTICE\",\"timeLimitSeconds\":59}",
+                        // timeLimitSeconds above max (14401s)
+                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                + S01
+                                + "\"},\"mode\":\"PRACTICE\",\"timeLimitSeconds\":14401}",
+                        // timeLimitSeconds in EXAM mode
+                        "{\"source\":{\"type\":\"PRACTICE_SET\",\"practiceSetId\":\""
+                                + S01
+                                + "\"},\"mode\":\"EXAM\",\"timeLimitSeconds\":900}",
+                        // EXAM mode on GRAMMAR_TOPIC
+                        "{\"source\":{\"type\":\"GRAMMAR_TOPIC\",\"topicId\":\""
+                                + T01
+                                + "\"},\"questionCount\":2,\"mode\":\"EXAM\"}",
+                        // EXAM mode on MIXED_GRAMMAR
+                        "{\"source\":{\"type\":\"MIXED_GRAMMAR\",\"topicIds\":[\""
+                                + T01
+                                + "\"]},\"questionCount\":2,\"mode\":\"EXAM\"}",
+                        // EXAM mode on MISTAKES
+                        "{\"source\":{\"type\":\"MISTAKES\",\"mistakeIds\":[\""
+                                + UUID.randomUUID()
+                                + "\"]},\"mode\":\"EXAM\"}")) {
+            mockMvc.perform(
+                            post("/api/v1/attempts")
+                                    .with(user(learner))
+                                    .with(csrf())
+                                    .header("Idempotency-Key", UUID.randomUUID().toString())
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(payload))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        }
     }
 
     @Test

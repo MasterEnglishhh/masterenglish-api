@@ -9,6 +9,7 @@ import java.io.PrintWriter;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -31,10 +32,13 @@ class MediaVerificationProcessTests {
                     .migrate();
             String acquireSql =
                     MediaUploadGrantRepository.class
-                            .getMethod("acquirePhysicalSlot", UUID.class)
+                            .getMethod(
+                                    "acquirePhysicalSlot", UUID.class, Instant.class, Instant.class)
                             .getAnnotation(Query.class)
                             .value()
-                            .replace(":token", "?");
+                            .replace(":token", "?")
+                            .replace(":leaseUntil", "CURRENT_TIMESTAMP + INTERVAL '90 seconds'")
+                            .replace(":now", "CURRENT_TIMESTAMP");
             String releaseSql =
                     MediaUploadGrantRepository.class
                             .getMethod("releasePhysicalSlot", UUID.class)

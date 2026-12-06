@@ -69,10 +69,19 @@ public class PracticeEvents {
 
     public sealed interface SealRequest permits PracticeSetSeal, TopicSeal {}
 
-    public record PracticeSetSeal(UUID practiceSetId, UUID learnerId, Integer questionCount)
+    public record PracticeSetSeal(
+            UUID practiceSetId, UUID learnerId, Integer questionCount, List<Integer> partNumbers)
             implements SealRequest {
+        public PracticeSetSeal {
+            partNumbers = partNumbers == null ? List.of() : List.copyOf(partNumbers);
+        }
+
         public PracticeSetSeal(UUID practiceSetId) {
-            this(practiceSetId, null, null);
+            this(practiceSetId, null, null, List.of());
+        }
+
+        public PracticeSetSeal(UUID practiceSetId, UUID learnerId, Integer questionCount) {
+            this(practiceSetId, learnerId, questionCount, List.of());
         }
     }
 

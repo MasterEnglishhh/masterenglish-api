@@ -800,6 +800,12 @@ public interface AttemptRepository
         Integer getDurationSeconds();
 
         Integer[] getPartNumbers();
+
+        String getAttemptMode();
+
+        Integer getListeningCorrect();
+
+        Integer getReadingCorrect();
     }
 
     boolean existsByIdAndUserId(UUID id, UUID userId);
@@ -897,6 +903,7 @@ public interface AttemptRepository
         AND (:partNumber=0 OR EXISTS (SELECT 1 FROM attempt_question_snapshots sp WHERE sp.attempt_id=a.id AND sp.part_number=:partNumber))
         AND (:hasTopic=false OR EXISTS (SELECT 1 FROM attempt_question_snapshots st WHERE st.attempt_id=a.id
           AND (st.topic_id=:topicId OR st.question_snapshot#>'{meta,topic_ids}' @> jsonb_build_array(CAST(:topicId AS text)))))
+        AND (:hasSourceSet=false OR a.source_set_id=:sourceSetId)
         """;
 
     @Query(
@@ -909,7 +916,8 @@ public interface AttemptRepository
                a.started_at AS startedAt,a.submitted_at AS submittedAt,
                COALESCE(a.effective_finished_at,a.submitted_at,a.started_at) AS historyAt,
                a.effective_finished_at AS effectiveFinishedAt,a.answered_count AS answeredCount,a.duration_seconds AS durationSeconds,
-               ARRAY(SELECT DISTINCT sp.part_number::int FROM attempt_question_snapshots sp WHERE sp.attempt_id=a.id AND sp.part_number IS NOT NULL ORDER BY sp.part_number::int) AS partNumbers
+               ARRAY(SELECT DISTINCT sp.part_number::int FROM attempt_question_snapshots sp WHERE sp.attempt_id=a.id AND sp.part_number IS NOT NULL ORDER BY sp.part_number::int) AS partNumbers,
+               a.attempt_mode AS attemptMode,a.listening_correct AS listeningCorrect,a.reading_correct AS readingCorrect
         """
                             + HISTORY_FROM
                             + " ORDER BY COALESCE(a.effective_finished_at,a.submitted_at,a.started_at) DESC,a.id DESC",
@@ -929,5 +937,7 @@ public interface AttemptRepository
             @Param("partNumber") int partNumber,
             @Param("hasTopic") boolean hasTopic,
             @Param("topicId") UUID topicId,
+            @Param("hasSourceSet") boolean hasSourceSet,
+            @Param("sourceSetId") UUID sourceSetId,
             Pageable pageable);
 }

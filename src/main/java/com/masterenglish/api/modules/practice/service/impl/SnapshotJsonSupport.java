@@ -44,7 +44,10 @@ final class SnapshotJsonSupport {
     static final Pattern EMAIL_HEADER_ANGLE = Pattern.compile("<\\s*[a-zA-Z]");
     private static final Set<String> AUDIO_BODY_FIELDS =
             Set.of("duration_seconds", "directions_text");
-    private static final Set<String> IMAGE_BODY_FIELDS = Set.of("alt_text", "caption");
+    private static final Set<String> IMAGE_BODY_FIELDS =
+            Set.of("alt_text", "caption", "document_role", "document_kind", "title");
+    private static final Set<String> IMAGE_DOCUMENT_ROLES =
+            Set.of("READING_DOCUMENT", "ILLUSTRATION");
     private static final Set<String> TABLE_BODY_FIELDS =
             Set.of("title", "headers", "rows", "caption");
     private static final Set<String> CHAT_BODY_FIELDS = Set.of("channel", "title", "messages");
@@ -203,6 +206,20 @@ final class SnapshotJsonSupport {
                 rejectUnknown(body, IMAGE_BODY_FIELDS, "ImageBody field");
                 plainText(body, "alt_text", 500);
                 optionalPlainText(body, "caption", 300);
+                optionalPlainText(body, "title", 200);
+                if (body.hasNonNull("document_role")) {
+                    String role = text(body, "document_role");
+                    if (role == null || !IMAGE_DOCUMENT_ROLES.contains(role)) {
+                        throw fail(
+                                "ImageBody.document_role chỉ nhận READING_DOCUMENT hoặc ILLUSTRATION.");
+                    }
+                }
+                if (body.hasNonNull("document_kind")) {
+                    String kind = text(body, "document_kind");
+                    if (kind == null || !DOCUMENT_KINDS.contains(kind)) {
+                        throw fail("ImageBody.document_kind không hợp lệ.");
+                    }
+                }
             }
             case "RICH_TEXT" -> validateRichTextBody(body);
             case "TABLE" -> validateTableBody(body);

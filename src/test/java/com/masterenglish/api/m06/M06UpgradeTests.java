@@ -79,9 +79,9 @@ class M06UpgradeTests {
                     jdbc.queryForList(
                             "SELECT * FROM mistake_processed_attempts ORDER BY attempt_id");
             var upgrade = Flyway.configure().dataSource(data).load();
-            assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(3);
+            assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(7);
             upgrade.validate();
-            assertThat(upgrade.info().current().getVersion().getVersion()).isEqualTo("35");
+            assertThat(upgrade.info().current().getVersion().getVersion()).isEqualTo("39");
             assertThat(jdbc.queryForList(projectionRows, String.class)).isEqualTo(mistakesAtV32);
             assertThat(
                             jdbc.queryForList(

@@ -111,6 +111,40 @@ final class SnapshotBuilder {
             SealSource seal,
             JsonMapper jsonMapper,
             List<UUID> mistakeIds) {
+        return build(
+                attemptId,
+                requestId,
+                userId,
+                now,
+                attemptMode,
+                requestHash,
+                sourceType,
+                singleTopicId,
+                requestedTopicIds,
+                seal,
+                jsonMapper,
+                mistakeIds,
+                List.of(),
+                null,
+                null);
+    }
+
+    static BuiltSnapshot build(
+            UUID attemptId,
+            UUID requestId,
+            UUID userId,
+            Instant now,
+            String attemptMode,
+            String requestHash,
+            String sourceType,
+            UUID singleTopicId,
+            List<UUID> requestedTopicIds,
+            SealSource seal,
+            JsonMapper jsonMapper,
+            List<UUID> mistakeIds,
+            List<Integer> selectedParts,
+            Integer timeLimitSeconds,
+            Instant deadlineAt) {
         List<UUID> sortedMixedTopics =
                 "MIXED_GRAMMAR".equals(sourceType) && requestedTopicIds != null
                         ? requestedTopicIds.stream()
@@ -133,7 +167,8 @@ final class SnapshotBuilder {
                         seal.practiceSetId(),
                         responseTopics,
                         jsonMapper,
-                        mistakeIds);
+                        mistakeIds,
+                        selectedParts);
 
         NewAttemptRow attemptRow =
                 new NewAttemptRow(
@@ -149,7 +184,9 @@ final class SnapshotBuilder {
                         requestHash,
                         seal.questions().size(),
                         attemptMode,
-                        now);
+                        now,
+                        deadlineAt,
+                        timeLimitSeconds);
 
         String mediaPrefix = mediaUrlPrefix(attemptId);
         Set<UUID> mediaAssetIds = new LinkedHashSet<>();
@@ -333,7 +370,7 @@ final class SnapshotBuilder {
                         seal.questions().size(),
                         now,
                         now,
-                        null,
+                        deadlineAt,
                         groupResponses,
                         questionResponses,
                         savedAnswers);
@@ -457,7 +494,8 @@ final class SnapshotBuilder {
             UUID practiceSetId,
             List<UUID> topicIds,
             JsonMapper mapper,
-            List<UUID> mistakeIds) {
+            List<UUID> mistakeIds,
+            List<Integer> selectedParts) {
         ObjectNode node = mapper.createObjectNode();
         node.put("category", category);
         node.put("mode", mode);
@@ -472,6 +510,10 @@ final class SnapshotBuilder {
         if (!mistakeIds.isEmpty()) {
             ArrayNode selected = node.putArray("mistakeIds");
             mistakeIds.forEach(id -> selected.add(id.toString()));
+        }
+        if (selectedParts != null && !selectedParts.isEmpty()) {
+            ArrayNode partsArr = node.putArray("selectedParts");
+            selectedParts.stream().distinct().sorted().forEach(partsArr::add);
         }
         return writeJson(mapper, node);
     }

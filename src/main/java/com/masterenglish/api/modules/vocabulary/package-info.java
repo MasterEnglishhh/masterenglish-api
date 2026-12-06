@@ -7,6 +7,7 @@
             "common::entity",
             "common::error",
             "common::security",
+            "common::scheduling",
             "common::pagination",
             "common::validation"
         })

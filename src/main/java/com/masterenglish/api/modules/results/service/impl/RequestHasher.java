@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.UUID;
 
@@ -38,7 +39,14 @@ final class RequestHasher {
                                     .map(RequestHasher::uuidLower)
                                     .sorted()
                                     .toList());
-            case "PRACTICE_SET" -> sourceMap.put("practiceSetId", uuidLower(src.practiceSetId()));
+            case "PRACTICE_SET" -> {
+                sourceMap.put("practiceSetId", uuidLower(src.practiceSetId()));
+                if (src.partNumbers() != null && !src.partNumbers().isEmpty()) {
+                    sourceMap.put(
+                            "partNumbers",
+                            src.partNumbers().stream().filter(Objects::nonNull).sorted().toList());
+                }
+            }
             case "GRAMMAR_TOPIC" -> sourceMap.put("topicId", uuidLower(src.topicId()));
             case "MIXED_GRAMMAR" -> {
                 List<String> sortedTopics =
@@ -53,6 +61,9 @@ final class RequestHasher {
         root.put("source", sourceMap);
         if (request.questionCount() != null) {
             root.put("questionCount", request.questionCount());
+        }
+        if (request.timeLimitSeconds() != null) {
+            root.put("timeLimitSeconds", request.timeLimitSeconds());
         }
 
         try {
