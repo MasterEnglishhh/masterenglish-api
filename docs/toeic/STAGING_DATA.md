@@ -41,6 +41,14 @@ bằng UUID đích sau khi media tương ứng có trạng thái READY. Không d
    nhất, rồi trả về 100. Nếu giữ mặc định, nhập theo nhiều đợt và tiếp tục bằng
    state; không tạo thêm tài khoản để lách giới hạn.
 
+Profile `staging` có cấu hình cửa sổ nhập riêng:
+`app.media.upload.max-hourly-requests-per-actor=${ETS_MEDIA_UPLOAD_HOURLY_LIMIT:1000}`.
+Người vận hành thêm `staging` vào danh sách profile đang dùng của **backend
+staging**, rồi restart/redeploy; không thay thế các profile hiện có nếu chúng
+đang cung cấp cấu hình khác. Production không kích hoạt profile này nên vẫn
+giữ mặc định 100. Sau đợt nhập, đặt `ETS_MEDIA_UPLOAD_HOURLY_LIMIT=100` và restart,
+hoặc tắt profile staging nếu nó chỉ được bật cho cửa sổ nhập.
+
 Không import bằng SQL hoặc restore cả DB local lên môi trường chung. Những thao
 tác đó có thể ghi đè người dùng/lịch sử và bỏ qua vòng đời media, validation,
 review, publish của CMS.
@@ -93,6 +101,12 @@ Verifier không tự đóng các lượt làm có sẵn. Nó tạo lượt thử
 idempotency/autosave/chấm điểm, ẩn lời giải trước nộp, đủ 200 câu kết quả và
 23 nhóm transcript LC; media phải đáp ứng Range/CORS. Khi có lỗi giữa chừng,
 kiểm tra lượt thử của tài khoản nghiệm thu, không đóng lượt của người khác.
+
+Kiểm tra CORS bằng HTTP và kiểm tra phát media trên UI là hai bằng chứng khác
+nhau. FE hiện dùng `<img>`/`<audio>` gốc, không bật `crossOrigin`; browser có thể
+tải/phát media dù response không có `Access-Control-Allow-Origin`. Khi verifier
+báo CORS, phải kiểm tra browser để phân biệt lỗi phát thực tế với yêu cầu CORS
+của phép đo; không tự kết luận media đã hỏng, cũng không ghi kết quả CORS là pass.
 
 Sau khi đủ 10 đề được publish, kiểm tra thêm trên UI staging ở laptop/mobile,
 đưa hạn mức upload về mặc định và ghi checksum gói, kết quả nghiệm thu, commit
