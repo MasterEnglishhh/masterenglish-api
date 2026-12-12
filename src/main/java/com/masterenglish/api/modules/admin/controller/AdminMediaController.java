@@ -8,6 +8,7 @@ import com.masterenglish.api.common.pagination.PageRequestUtils;
 import com.masterenglish.api.common.security.AuthenticatedUser;
 import com.masterenglish.api.common.security.CurrentUser;
 import com.masterenglish.api.modules.admin.dto.request.ReserveMediaUploadHttpRequest;
+import com.masterenglish.api.modules.admin.dto.response.MediaTicketResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -165,8 +166,6 @@ public class AdminMediaController {
                 .cacheControl(CacheControl.noStore())
                 .body(new MediaTicketResponse(url));
     }
-
-    public record MediaTicketResponse(String url) {}
 
     @PostMapping("/assets/{id}/archive")
     public ResponseEntity<ContentEvents.MediaAssetView> archiveAsset(

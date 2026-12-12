@@ -10,6 +10,7 @@ import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptResultResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptSubmitResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptSummaryResponse;
+import com.masterenglish.api.modules.results.dto.response.MediaTicketResponse;
 import com.masterenglish.api.modules.results.dto.response.SaveAnswerResponse;
 import com.masterenglish.api.modules.results.service.AttemptService;
 import com.masterenglish.api.modules.results.service.StartResult;
@@ -141,6 +142,4 @@ public class AttemptController {
                 .cacheControl(CacheControl.noStore())
                 .body(new MediaTicketResponse(location.toString()));
     }
-
-    public record MediaTicketResponse(String url) {}
 }

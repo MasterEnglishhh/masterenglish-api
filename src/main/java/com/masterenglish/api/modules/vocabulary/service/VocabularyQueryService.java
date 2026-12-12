@@ -4,6 +4,7 @@ import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.api.WordSenseCardDto;
 import com.masterenglish.api.common.events.AiTutorEvents.Resource;
 import com.masterenglish.api.common.events.VocabularyEvents.DeckSummaryView;
+import com.masterenglish.api.common.events.VocabularyEvents.WordSummaryView;
 import com.masterenglish.api.modules.vocabulary.dto.response.DeckDetailDto;
 import com.masterenglish.api.modules.vocabulary.dto.response.DeckDto;
 import com.masterenglish.api.modules.vocabulary.dto.response.WordDetailDto;
@@ -38,4 +39,8 @@ public interface VocabularyQueryService {
     List<DeckSummaryView> findActiveDecksByIds(Set<UUID> deckIds);
 
     List<Resource> findAiTutorDecks(List<UUID> senseIds);
+
+    Map<UUID, WordSummaryView> findWordSummaries(Set<UUID> wordIds);
+
+    Set<UUID> searchWordIdsByLemma(String query);
 }
