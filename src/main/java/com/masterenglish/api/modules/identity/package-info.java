@@ -7,6 +7,7 @@
             "common::security",
             "common::api",
             "common::events",
+            "common::time",
             "common::validation",
             "common::scheduling"
         })

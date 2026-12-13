@@ -14,6 +14,7 @@ import com.masterenglish.api.modules.identity.service.AuthSessionService;
 import com.masterenglish.api.modules.identity.service.AuthenticationService;
 import com.masterenglish.api.modules.identity.service.LoginRateLimitSubjects;
 import com.masterenglish.api.modules.identity.service.RateLimiterService;
+import com.masterenglish.api.modules.identity.service.RefreshGracePeriodException;
 import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Instant;
@@ -133,12 +134,22 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
     @Override
     public RefreshResult refresh(String rawRefreshToken, String clientIp) {
-        rateLimiterService.checkAndRecordIpRateLimit(
+        rateLimiterService.checkIpRateLimit(
                 LoginRateLimitSubjects.REFRESH_IP_SCOPE,
                 clientIp,
-                LoginRateLimitSubjects.REFRESH_IP_LIMIT,
                 "Quá nhiều yêu cầu làm mới phiên. Vui lòng thử lại sau.");
-        return authSessionService.rotateRefreshToken(rawRefreshToken);
+        try {
+            return authSessionService.rotateRefreshToken(rawRefreshToken);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.UNAUTHENTICATED
+                    && !(e instanceof RefreshGracePeriodException)) {
+                rateLimiterService.recordIpRateLimitFailure(
+                        LoginRateLimitSubjects.REFRESH_IP_SCOPE,
+                        clientIp,
+                        LoginRateLimitSubjects.REFRESH_IP_LIMIT);
+            }
+            throw e;
+        }
     }
 
     @Override

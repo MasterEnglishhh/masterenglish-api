@@ -39,7 +39,8 @@ class ProductionReadinessValidator implements InitializingBean {
                         web,
                         registration,
                         environment.getProperty("management.endpoints.web.exposure.include", ""),
-                        environment.getProperty("springdoc.api-docs.enabled", "false"));
+                        environment.getProperty("springdoc.api-docs.enabled", "false"),
+                        environment.getProperty("spring.mail.host", ""));
         if (!problems.isEmpty()) {
             throw new IllegalStateException(
                     "Unsafe production configuration: " + String.join("; ", problems));
@@ -49,6 +50,16 @@ class ProductionReadinessValidator implements InitializingBean {
                     "PASSWORD_BREACH_CHECK_FAIL_OPEN=true: registration continues when the breach"
                             + " service is unavailable.");
         }
+        if (environment.getProperty("notification.mail.web-base-url", "").isBlank()) {
+            log.warn(
+                    "NOTIFICATION_WEB_BASE_URL is blank: reminder and content emails will not be"
+                            + " delivered.");
+        }
+        if (!Boolean.parseBoolean(environment.getProperty("app.storage.r2.enabled", "false"))) {
+            log.warn(
+                    "R2_ENABLED=false: media uploads, imports, and vocabulary pronunciations will"
+                            + " return 503.");
+        }
     }
 
     static List<String> validate(
@@ -56,6 +67,15 @@ class ProductionReadinessValidator implements InitializingBean {
             RegistrationProperties registration,
             String actuatorExposure,
             String apiDocsEnabled) {
+        return validate(web, registration, actuatorExposure, apiDocsEnabled, "smtp.example.com");
+    }
+
+    static List<String> validate(
+            WebSecurityProperties web,
+            RegistrationProperties registration,
+            String actuatorExposure,
+            String apiDocsEnabled,
+            String smtpHost) {
         var problems = new ArrayList<String>();
         if (web.allowedOrigins().isEmpty()) {
             problems.add("APP_SECURITY_ALLOWED_ORIGINS must list the browser origin");
@@ -70,6 +90,13 @@ class ProductionReadinessValidator implements InitializingBean {
         }
         if (!registration.mailEnabled()) {
             problems.add("MAIL_ENABLED must be true so OTP emails are delivered");
+        } else {
+            if (smtpHost == null || smtpHost.isBlank()) {
+                problems.add("SMTP_HOST must be set when MAIL_ENABLED=true");
+            }
+            if (registration.from() == null || registration.from().isBlank()) {
+                problems.add("MAIL_FROM must be set when MAIL_ENABLED=true");
+            }
         }
         for (String endpoint : actuatorExposure.split(",")) {
             String name = endpoint.trim();

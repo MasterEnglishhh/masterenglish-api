@@ -183,11 +183,13 @@ public class MediaVerificationServiceImpl implements MediaVerificationService {
             txService.recordFinalWrite(uploadRequestId, claimToken, destBucket, destKey);
             mediaStorage.putIfAbsent(
                     destKey, scratchFile, grant.getDeclaredMimeType(), computedSha256);
-            String storedHash = sha256(mediaStorage.openStream(destKey), totalRead);
-            if (!computedSha256.equalsIgnoreCase(storedHash)) {
-                throw new BusinessException(
-                        ErrorCode.SERVICE_UNAVAILABLE,
-                        "Stored media could not be verified against uploaded bytes.");
+            if (!mediaStorage.verifyStoredObject(destKey, totalRead, computedSha256)) {
+                String storedHash = sha256(mediaStorage.openStream(destKey), totalRead);
+                if (!computedSha256.equalsIgnoreCase(storedHash)) {
+                    throw new BusinessException(
+                            ErrorCode.SERVICE_UNAVAILABLE,
+                            "Stored media could not be verified against uploaded bytes.");
+                }
             }
 
             // Keep staged bytes for retries and post-terminal retention.

@@ -14,6 +14,7 @@ import com.masterenglish.api.modules.identity.repository.AuthSessionRepository;
 import com.masterenglish.api.modules.identity.repository.RefreshTokenRepository;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import com.masterenglish.api.modules.identity.service.AuthSessionService;
+import com.masterenglish.api.modules.identity.service.RefreshGracePeriodException;
 import com.masterenglish.api.modules.identity.service.UserProfileMapper;
 import java.time.Clock;
 import java.time.Duration;
@@ -164,19 +165,20 @@ public class AuthSessionServiceImpl implements AuthSessionService {
             boolean withinGracePeriod =
                     Duration.between(oldToken.getRevokedAt(), now).compareTo(ROTATION_GRACE_PERIOD)
                             <= 0;
-            if (!withinGracePeriod) {
-                if (session.getRevokedAt() == null) {
-                    session.revoke(RevokeReason.SECURITY, now);
-                    authSessionRepository.saveAndFlush(session);
-                }
-                refreshTokenRepository
-                        .findBySessionIdAndRevokedAtIsNull(session.getId())
-                        .ifPresent(
-                                activeToken -> {
-                                    activeToken.revoke(now);
-                                    refreshTokenRepository.saveAndFlush(activeToken);
-                                });
+            if (withinGracePeriod) {
+                throw new RefreshGracePeriodException();
             }
+            if (session.getRevokedAt() == null) {
+                session.revoke(RevokeReason.SECURITY, now);
+                authSessionRepository.saveAndFlush(session);
+            }
+            refreshTokenRepository
+                    .findBySessionIdAndRevokedAtIsNull(session.getId())
+                    .ifPresent(
+                            activeToken -> {
+                                activeToken.revoke(now);
+                                refreshTokenRepository.saveAndFlush(activeToken);
+                            });
             throw new BusinessException(
                     ErrorCode.UNAUTHENTICATED, "Phiên làm việc không hợp lệ hoặc đã hết hạn.");
         }

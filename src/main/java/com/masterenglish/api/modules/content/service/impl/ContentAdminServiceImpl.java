@@ -29,6 +29,7 @@ import com.masterenglish.api.modules.content.entity.AuditLog;
 import com.masterenglish.api.modules.content.entity.ContentItem;
 import com.masterenglish.api.modules.content.entity.ContentRevision;
 import com.masterenglish.api.modules.content.entity.ContentSource;
+import com.masterenglish.api.modules.content.entity.StoragePool;
 import com.masterenglish.api.modules.content.repository.AuditLogRepository;
 import com.masterenglish.api.modules.content.repository.ContentItemRepository;
 import com.masterenglish.api.modules.content.repository.ContentRevisionRepository;
@@ -36,6 +37,7 @@ import com.masterenglish.api.modules.content.repository.ContentSourceLinkReposit
 import com.masterenglish.api.modules.content.repository.ContentSourceRepository;
 import com.masterenglish.api.modules.content.repository.MediaAssetRepository;
 import com.masterenglish.api.modules.content.repository.RevisionMediaRefRepository;
+import com.masterenglish.api.modules.content.repository.StoragePoolRepository;
 import com.masterenglish.api.modules.content.service.ContentAdminService;
 import com.masterenglish.api.modules.content.service.ContentAuthoringService;
 import java.util.ArrayList;
@@ -82,6 +84,12 @@ public class ContentAdminServiceImpl implements ContentAdminService {
     private final ObjectMapper objectMapper;
     private final IdentityEvents identityEvents;
     private final Executor asyncExecutor;
+    private StoragePoolRepository storagePoolRepository;
+
+    @Autowired(required = false)
+    void setStoragePoolRepository(StoragePoolRepository storagePoolRepository) {
+        this.storagePoolRepository = storagePoolRepository;
+    }
 
     public ContentAdminServiceImpl(
             ContentAuthoringService authoringService,
@@ -1119,6 +1127,20 @@ public class ContentAdminServiceImpl implements ContentAdminService {
     @Transactional(readOnly = true)
     public long getStorageReadyBytes() {
         return mediaAssetRepository.sumReadyBytes();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long getStorageQuotaBytes() {
+        long fallback = 10L * 1024 * 1024 * 1024;
+        if (storagePoolRepository == null) {
+            return fallback;
+        }
+        return storagePoolRepository
+                .findById(MediaReservationServiceImpl.CONTENT_POOL_ID)
+                .map(StoragePool::getQuotaBytes)
+                .filter(quota -> quota != null && quota > 0)
+                .orElse(fallback);
     }
 
     @Override

@@ -89,6 +89,8 @@ public interface ContentAdminService {
 
     long getStorageReadyBytes();
 
+    long getStorageQuotaBytes();
+
     long getStorageReadyCount();
 
     List<AuditEntry> getRecentActivities(int limit);

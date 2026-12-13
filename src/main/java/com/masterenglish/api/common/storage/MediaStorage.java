@@ -21,6 +21,14 @@ public interface MediaStorage {
     /** Create only; leave any existing object untouched. */
     void putIfAbsent(String key, Path file, String contentType, String sha256Checksum);
 
+    /**
+     * Verifies a stored object via metadata/checksum without downloading the full payload. Returns
+     * {@code false} when the implementation cannot verify without streaming.
+     */
+    default boolean verifyStoredObject(String key, long expectedSizeBytes, String expectedSha256) {
+        return false;
+    }
+
     InputStream openStream(String key);
 
     boolean delete(String key);

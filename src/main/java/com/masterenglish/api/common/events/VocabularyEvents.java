@@ -57,6 +57,27 @@ public class VocabularyEvents {
         return events.request(reply -> new PublishedSensesSearchRequested(query, wordLimit, reply));
     }
 
+    public Map<UUID, WordSummaryView> findWordSummaries(Set<UUID> wordIds) {
+        if (wordIds == null || wordIds.isEmpty()) {
+            return Map.of();
+        }
+        return events.request(reply -> new WordSummariesRequested(Set.copyOf(wordIds), reply));
+    }
+
+    public Set<UUID> searchWordIdsByLemma(String query) {
+        if (query == null || query.isBlank()) {
+            return Set.of();
+        }
+        return events.request(reply -> new WordIdsSearchRequested(query.trim(), reply));
+    }
+
+    public record WordSummaryView(UUID id, String lemma, String ipa, String audioUrl) {}
+
+    public record WordSummariesRequested(
+            Set<UUID> wordIds, EventReply<Map<UUID, WordSummaryView>> reply) {}
+
+    public record WordIdsSearchRequested(String query, EventReply<Set<UUID>> reply) {}
+
     public record SenseOption(
             UUID senseId, String lemma, String partOfSpeech, String cefrLevel, String meaningVi) {}
 

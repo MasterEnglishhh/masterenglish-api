@@ -8,6 +8,7 @@ import com.masterenglish.api.common.pagination.PageRequestUtils;
 import com.masterenglish.api.common.security.AuthenticatedUser;
 import com.masterenglish.api.common.security.CurrentUser;
 import com.masterenglish.api.modules.admin.dto.request.ReserveMediaUploadHttpRequest;
+import com.masterenglish.api.modules.admin.dto.response.MediaTicketResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -145,6 +146,25 @@ public class AdminMediaController {
                 .cacheControl(CacheControl.noStore())
                 .header("Referrer-Policy", "no-referrer")
                 .build();
+    }
+
+    /** Trả JSON ticket chứa URL ký sẵn 5 phút để client fetch tự refresh JWT khi 401. */
+    @GetMapping("/assets/{id}/content/ticket")
+    public ResponseEntity<MediaTicketResponse> assetContentTicket(
+            @PathVariable UUID id, @CurrentUser AuthenticatedUser currentUser) {
+        contentEvents.getMediaAsset(currentUser.getId(), id);
+        String url =
+                contentEvents
+                        .mediaPlaybackLocation(id)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.SERVICE_UNAVAILABLE,
+                                                "Tệp media chưa sẵn sàng để xem."))
+                        .toString();
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new MediaTicketResponse(url));
     }
 
     @PostMapping("/assets/{id}/archive")

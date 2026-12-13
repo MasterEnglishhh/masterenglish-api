@@ -13,7 +13,8 @@ public record AdminReminderHistoryDto(
         String targetUrl,
         Instant readAt,
         Instant createdAt,
-        List<DeliverySummaryDto> deliveries) {
+        List<DeliverySummaryDto> deliveries,
+        String userEmail) {
 
     public record DeliverySummaryDto(
             String channel,

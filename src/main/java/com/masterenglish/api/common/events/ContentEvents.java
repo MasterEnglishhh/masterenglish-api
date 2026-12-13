@@ -487,6 +487,10 @@ public class ContentEvents {
         return events.request(reply -> new AdminGetStorageReadyBytes(reply));
     }
 
+    public long getStorageQuotaBytes() {
+        return events.request(reply -> new AdminGetStorageQuotaBytes(reply));
+    }
+
     public long getStorageReadyCount() {
         return events.request(reply -> new AdminGetStorageReadyCount(reply));
     }
@@ -781,6 +785,8 @@ public class ContentEvents {
             EventReply<Void> reply) {}
 
     public record AdminGetStorageReadyBytes(EventReply<Long> reply) {}
+
+    public record AdminGetStorageQuotaBytes(EventReply<Long> reply) {}
 
     public record AdminGetStorageReadyCount(EventReply<Long> reply) {}
 

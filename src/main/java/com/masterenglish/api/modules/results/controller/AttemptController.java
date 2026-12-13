@@ -10,6 +10,7 @@ import com.masterenglish.api.modules.results.dto.response.ActiveAttemptResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptResultResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptSubmitResponse;
 import com.masterenglish.api.modules.results.dto.response.AttemptSummaryResponse;
+import com.masterenglish.api.modules.results.dto.response.MediaTicketResponse;
 import com.masterenglish.api.modules.results.dto.response.SaveAnswerResponse;
 import com.masterenglish.api.modules.results.service.AttemptService;
 import com.masterenglish.api.modules.results.service.StartResult;
@@ -129,5 +130,16 @@ public class AttemptController {
                 .cacheControl(CacheControl.noStore())
                 .header("Referrer-Policy", "no-referrer")
                 .build();
+    }
+
+    @GetMapping("/{attemptId}/media/{mediaAssetId}/ticket")
+    public ResponseEntity<MediaTicketResponse> mediaTicket(
+            @CurrentUser AuthenticatedUser currentUser,
+            @PathVariable UUID attemptId,
+            @PathVariable UUID mediaAssetId) {
+        URI location = attempts.mediaLocation(currentUser.getId(), attemptId, mediaAssetId);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new MediaTicketResponse(location.toString()));
     }
 }

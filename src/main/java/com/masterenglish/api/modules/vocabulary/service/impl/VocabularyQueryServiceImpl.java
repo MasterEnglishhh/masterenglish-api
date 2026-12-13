@@ -11,6 +11,7 @@ import com.masterenglish.api.common.events.AiTutorEvents.Resource;
 import com.masterenglish.api.common.events.ContentEvents;
 import com.masterenglish.api.common.events.ContentEvents.SenseAudioTarget;
 import com.masterenglish.api.common.events.VocabularyEvents.DeckSummaryView;
+import com.masterenglish.api.common.events.VocabularyEvents.WordSummaryView;
 import com.masterenglish.api.modules.vocabulary.dto.response.DeckDetailDto;
 import com.masterenglish.api.modules.vocabulary.dto.response.DeckDto;
 import com.masterenglish.api.modules.vocabulary.dto.response.WordDetailDto;
@@ -591,6 +592,50 @@ public class VocabularyQueryServiceImpl implements VocabularyQueryService {
                             null));
         }
         return Optional.empty();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, WordSummaryView> findWordSummaries(Set<UUID> wordIds) {
+        if (wordIds == null || wordIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Word> words = wordRepository.findAllById(wordIds);
+        Map<UUID, UUID> wordRevisions = new LinkedHashMap<>();
+        for (Word word : words) {
+            if (word.getPublishedRevisionId() != null) {
+                wordRevisions.put(word.getId(), word.getPublishedRevisionId());
+            }
+        }
+        Map<UUID, String> audioByWord =
+                wordRevisions.isEmpty() ? Map.of() : content.audioUrls(wordRevisions);
+        Map<UUID, WordSummaryView> result = new LinkedHashMap<>();
+        for (Word word : words) {
+            result.put(
+                    word.getId(),
+                    new WordSummaryView(
+                            word.getId(),
+                            word.getLemma(),
+                            word.getIpa(),
+                            audioByWord.get(word.getId())));
+        }
+        return Collections.unmodifiableMap(result);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> searchWordIdsByLemma(String query) {
+        if (query == null || query.isBlank()) {
+            return Set.of();
+        }
+        String pattern = SearchPatterns.lowerPrefixPattern(query.trim());
+        return wordRepository
+                .searchByLemmaPrefix(
+                        pattern, org.springframework.data.domain.PageRequest.of(0, 200))
+                .getContent()
+                .stream()
+                .map(Word::getId)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private record DeckMemberRef(int position, UUID senseId, UUID wordId, UUID wordRevisionId) {}

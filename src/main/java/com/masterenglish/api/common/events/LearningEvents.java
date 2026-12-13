@@ -1,5 +1,6 @@
 package com.masterenglish.api.common.events;
 
+import com.masterenglish.api.common.api.PageResponse;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -119,4 +120,72 @@ public class LearningEvents {
     }
 
     public record DashboardMistakeRetryRequested(UUID userId, EventReply<Boolean> reply) {}
+
+    public PageResponse<AdminVoiceSubmissionView> findAdminVoiceSubmissions(
+            String status, String query, org.springframework.data.domain.Pageable pageable) {
+        return events.request(
+                reply -> new AdminVoiceSubmissionsRequested(status, query, pageable, reply));
+    }
+
+    public AdminVoiceSubmissionView reviewVoiceSubmission(
+            UUID submissionId,
+            UUID reviewerId,
+            String decision,
+            String feedbackNote,
+            Instant expectedUpdatedAt) {
+        return events.request(
+                reply ->
+                        new ReviewVoiceSubmissionRequested(
+                                submissionId,
+                                reviewerId,
+                                decision,
+                                feedbackNote,
+                                expectedUpdatedAt,
+                                reply));
+    }
+
+    public VoiceAudioContent loadAdminVoiceAudio(UUID submissionId) {
+        return events.request(reply -> new AdminVoiceAudioRequested(submissionId, reply));
+    }
+
+    public record AdminVoiceSubmissionView(
+            UUID id,
+            UUID userId,
+            String learnerEmail,
+            String learnerDisplayName,
+            UUID wordId,
+            String lemma,
+            String ipa,
+            String standardAudioUrl,
+            String voiceAudioUrl,
+            String mimeType,
+            long sizeBytes,
+            int durationMs,
+            String status,
+            String feedbackNote,
+            UUID reviewedBy,
+            String reviewerEmail,
+            String reviewerDisplayName,
+            Instant reviewedAt,
+            Instant createdAt,
+            Instant updatedAt) {}
+
+    public record VoiceAudioContent(String mimeType, long sizeBytes, byte[] bytes) {}
+
+    public record AdminVoiceSubmissionsRequested(
+            String status,
+            String query,
+            org.springframework.data.domain.Pageable pageable,
+            EventReply<PageResponse<AdminVoiceSubmissionView>> reply) {}
+
+    public record ReviewVoiceSubmissionRequested(
+            UUID submissionId,
+            UUID reviewerId,
+            String decision,
+            String feedbackNote,
+            Instant expectedUpdatedAt,
+            EventReply<AdminVoiceSubmissionView> reply) {}
+
+    public record AdminVoiceAudioRequested(
+            UUID submissionId, EventReply<VoiceAudioContent> reply) {}
 }

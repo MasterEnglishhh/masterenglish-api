@@ -9,6 +9,8 @@ import com.masterenglish.api.common.events.VocabularyEvents.SenseCardRequested;
 import com.masterenglish.api.common.events.VocabularyEvents.SenseCardsByIdsRequested;
 import com.masterenglish.api.common.events.VocabularyEvents.SenseOption;
 import com.masterenglish.api.common.events.VocabularyEvents.WordAccessRequested;
+import com.masterenglish.api.common.events.VocabularyEvents.WordIdsSearchRequested;
+import com.masterenglish.api.common.events.VocabularyEvents.WordSummariesRequested;
 import com.masterenglish.api.modules.vocabulary.service.VocabularyQueryService;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.PageRequest;
@@ -89,5 +91,15 @@ class VocabularyEventHandler {
     @EventListener
     void on(AiTutorDecksRequested event) {
         event.reply().complete(vocabulary.findAiTutorDecks(event.senseIds()));
+    }
+
+    @EventListener
+    void on(WordSummariesRequested event) {
+        event.reply().complete(vocabulary.findWordSummaries(event.wordIds()));
+    }
+
+    @EventListener
+    void on(WordIdsSearchRequested event) {
+        event.reply().complete(vocabulary.searchWordIdsByLemma(event.query()));
     }
 }
