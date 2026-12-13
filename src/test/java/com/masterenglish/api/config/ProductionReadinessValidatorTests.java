@@ -1,6 +1,7 @@
 package com.masterenglish.api.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -26,10 +27,13 @@ class ProductionReadinessValidatorTests {
     @Test
     void validate_missingSmtpHostOrFromWhenMailEnabled_isRejected() {
         var web = new WebSecurityProperties(List.of("https://app.example.com"), true);
-        var blankFrom = new RegistrationProperties(SECRET, true, " ", true);
-
-        assertThat(ProductionReadinessValidator.validate(web, blankFrom, "health", "false", " "))
-                .hasSize(2);
+        assertThat(
+                        ProductionReadinessValidator.validate(
+                                web, registration(true), "health", "false", " "))
+                .containsExactly("SMTP_HOST must be set when MAIL_ENABLED=true");
+        assertThatThrownBy(() -> new RegistrationProperties(SECRET, true, " ", true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("MAIL_FROM");
     }
 
     @Test

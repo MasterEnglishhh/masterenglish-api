@@ -8,6 +8,8 @@
             "common::error",
             "common::security",
             "common::pagination",
-            "common::time"
+            "common::time",
+            "common::storage",
+            "common::validation"
         })
 package com.masterenglish.api.modules.learning;

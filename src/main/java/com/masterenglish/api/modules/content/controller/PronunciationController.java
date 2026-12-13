@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/vocabulary/pronunciations/{revisionId}")
-@PreAuthorize("hasRole('LEARNER')")
+@PreAuthorize("hasAnyRole('LEARNER', 'CONTENT_ADMIN')")
 public class PronunciationController {
     private final PronunciationService pronunciation;
 

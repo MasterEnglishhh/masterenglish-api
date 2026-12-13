@@ -38,6 +38,7 @@ out/
 
 ### Local environment and private keys ###
 /.local/
+/.local-data/
 __pycache__/
 .env
 .env.*
