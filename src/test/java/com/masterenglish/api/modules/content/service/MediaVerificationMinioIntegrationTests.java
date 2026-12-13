@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -272,6 +273,9 @@ class MediaVerificationMinioIntegrationTests {
                                 reserved.uploadRequestId()));
 
         MediaStorage transientReadFailStorage = mock(MediaStorage.class, delegatesTo(grantStorage));
+        doReturn(false)
+                .when(transientReadFailStorage)
+                .verifyStoredObject(destKey, payload.length, sha256);
         doThrow(new com.masterenglish.api.common.storage.StorageException("Transient read error"))
                 .when(transientReadFailStorage)
                 .openStream(destKey);

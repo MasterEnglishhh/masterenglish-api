@@ -27,6 +27,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -120,34 +121,44 @@ class PronunciationIntegrationTests {
     }
 
     @Test
-    void ticketAndRedirectRequireLearnerAndAreNeverCached() throws Exception {
+    void ticketAndRedirectRequireLearnerOrContentAdminAndAreNeverCached() throws Exception {
         String path = "/api/v1/vocabulary/pronunciations/" + revisionId;
+        User systemAdmin = account("audio-system-admin@example.com", (short) 3);
         mvc.perform(get(path + "/ticket")).andExpect(status().isUnauthorized());
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
         mvc.perform(
                         get(path + "/ticket")
                                 .with(
                                         SecurityMockMvcRequestPostProcessors.user(
-                                                UserPrincipal.create(admin))))
+                                                UserPrincipal.create(systemAdmin))))
                 .andExpect(status().isForbidden());
-        mvc.perform(
-                        get(path + "/ticket")
-                                .with(
-                                        SecurityMockMvcRequestPostProcessors.user(
-                                                UserPrincipal.create(learner))))
-                .andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(
-                        jsonPath("$.url")
-                                .value(
-                                        "https://account.r2.cloudflarestorage.com/media-fixture/test.mp3?signature=test"));
         mvc.perform(
                         get(path)
                                 .with(
                                         SecurityMockMvcRequestPostProcessors.user(
-                                                UserPrincipal.create(learner))))
-                .andExpect(status().isFound())
-                .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(header().string("Referrer-Policy", "no-referrer"));
+                                                UserPrincipal.create(systemAdmin))))
+                .andExpect(status().isForbidden());
+        for (User permitted : List.of(learner, admin)) {
+            mvc.perform(
+                            get(path + "/ticket")
+                                    .with(
+                                            SecurityMockMvcRequestPostProcessors.user(
+                                                    UserPrincipal.create(permitted))))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(
+                            jsonPath("$.url")
+                                    .value(
+                                            "https://account.r2.cloudflarestorage.com/media-fixture/test.mp3?signature=test"));
+            mvc.perform(
+                            get(path)
+                                    .with(
+                                            SecurityMockMvcRequestPostProcessors.user(
+                                                    UserPrincipal.create(permitted))))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(header().string("Referrer-Policy", "no-referrer"));
+        }
     }
 
     @Test
