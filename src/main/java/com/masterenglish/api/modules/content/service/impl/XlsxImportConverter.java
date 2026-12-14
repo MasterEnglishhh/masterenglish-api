@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
+import java.util.zip.ZipInputStream;
 import org.dhatim.fastexcel.reader.ReadableWorkbook;
 import org.dhatim.fastexcel.reader.Row;
 import org.dhatim.fastexcel.reader.Sheet;
@@ -20,6 +22,8 @@ final class XlsxImportConverter {
 
     // shortcut: đủ cho một đề 200 câu; tăng khi cần nhập ngân hàng lớn bằng Excel
     private static final int MAX_ROWS = 2000;
+    private static final int MAX_SET_INFO_ROWS = 50;
+    private static final long MAX_UNCOMPRESSED_BYTES = 25L * 1024 * 1024;
 
     private XlsxImportConverter() {}
 
@@ -29,6 +33,13 @@ final class XlsxImportConverter {
     }
 
     static byte[] toJson(byte[] xlsx, ObjectMapper mapper) {
+        try {
+            verifyUncompressedSize(xlsx);
+        } catch (BusinessException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            throw invalid("Không đọc được tệp Excel.");
+        }
         try (ReadableWorkbook workbook = new ReadableWorkbook(new ByteArrayInputStream(xlsx))) {
             ObjectNode root = mapper.createObjectNode();
             root.put("schema_version", 1);
@@ -70,17 +81,39 @@ final class XlsxImportConverter {
         }
     }
 
+    private static void verifyUncompressedSize(byte[] xlsx) throws IOException {
+        byte[] buffer = new byte[8192];
+        long totalBytes = 0;
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(xlsx))) {
+            while (zip.getNextEntry() != null) {
+                int read;
+                while ((read = zip.read(buffer)) != -1) {
+                    totalBytes += read;
+                    if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
+                        throw invalid("Tệp Excel giải nén vượt quá giới hạn cho phép.");
+                    }
+                }
+            }
+        }
+    }
+
     private static void setInfo(ReadableWorkbook workbook, ObjectNode root) throws IOException {
         Sheet sheet = workbook.findSheet("SetInfo").orElse(null);
         if (sheet == null) {
             return;
         }
         Map<String, String> info = new LinkedHashMap<>();
-        for (Row row : sheet.read()) {
-            String key = cell(row, 0);
-            String value = cell(row, 1);
-            if (key != null && value != null) {
-                info.put(key, value);
+        try (Stream<Row> rows = sheet.openStream()) {
+            int count = 0;
+            for (Row row : (Iterable<Row>) rows::iterator) {
+                if (++count > MAX_SET_INFO_ROWS) {
+                    throw invalid("Sheet SetInfo vượt quá " + MAX_SET_INFO_ROWS + " dòng.");
+                }
+                String key = cell(row, 0);
+                String value = cell(row, 1);
+                if (key != null && value != null) {
+                    info.put(key, value);
+                }
             }
         }
         if (info.containsKey("source_id")) {
@@ -108,22 +141,29 @@ final class XlsxImportConverter {
             }
             return List.of();
         }
-        List<Row> rows = sheet.read();
-        if (rows.size() > MAX_ROWS) {
-            throw invalid("Sheet " + name + " vượt quá " + MAX_ROWS + " dòng.");
-        }
         List<Map<String, String>> result = new ArrayList<>();
-        for (int i = 1; i < rows.size(); i++) {
-            Map<String, String> values = new LinkedHashMap<>();
-            for (int column = 0; column < rows.getFirst().getCellCount(); column++) {
-                String header = cell(rows.getFirst(), column);
-                String value = cell(rows.get(i), column);
-                if (header != null && value != null) {
-                    values.put(header, value);
+        try (Stream<Row> stream = sheet.openStream()) {
+            Row headerRow = null;
+            int rowCount = 0;
+            for (Row row : (Iterable<Row>) stream::iterator) {
+                if (++rowCount > MAX_ROWS) {
+                    throw invalid("Sheet " + name + " vượt quá " + MAX_ROWS + " dòng.");
                 }
-            }
-            if (!values.isEmpty()) {
-                result.add(values);
+                if (headerRow == null) {
+                    headerRow = row;
+                    continue;
+                }
+                Map<String, String> values = new LinkedHashMap<>();
+                for (int column = 0; column < headerRow.getCellCount(); column++) {
+                    String header = cell(headerRow, column);
+                    String value = cell(row, column);
+                    if (header != null && value != null) {
+                        values.put(header, value);
+                    }
+                }
+                if (!values.isEmpty()) {
+                    result.add(values);
+                }
             }
         }
         return result;

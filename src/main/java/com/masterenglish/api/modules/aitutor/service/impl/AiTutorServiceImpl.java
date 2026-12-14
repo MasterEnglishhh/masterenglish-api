@@ -78,25 +78,25 @@ public class AiTutorServiceImpl implements AiTutorService {
 
     @Transactional(propagation = Propagation.NEVER)
     public TutorResultResponse explain(UUID user, UUID key, ExplainQuestionRequest req) {
+        String requestHash =
+                hash(
+                        req.attemptId()
+                                + "/"
+                                + req.snapshotId()
+                                + "/"
+                                + req.intent().name()
+                                + "/"
+                                + req.language());
+        // Replay must detect changed payloads even when the replacement snapshot is
+        // inaccessible, and must not fail local admission control when saturated.
+        var previous = calls.findByUserIdAndIdempotencyKey(user, key);
+        if (previous.isPresent()) {
+            if (!previous.get().getRequestHash().equals(requestHash))
+                throw AiRequestLedger.problem(ErrorCode.IDEMPOTENCY_CONFLICT);
+            return read(user, previous.get().getId());
+        }
         if (!admissions.tryAcquire()) throw AiRequestLedger.problem(ErrorCode.AI_QUOTA_EXCEEDED);
         try {
-            String requestHash =
-                    hash(
-                            req.attemptId()
-                                    + "/"
-                                    + req.snapshotId()
-                                    + "/"
-                                    + req.intent().name()
-                                    + "/"
-                                    + req.language());
-            // Replay must detect changed payloads even when the replacement snapshot is
-            // inaccessible.
-            var previous = calls.findByUserIdAndIdempotencyKey(user, key);
-            if (previous.isPresent()) {
-                if (!previous.get().getRequestHash().equals(requestHash))
-                    throw AiRequestLedger.problem(ErrorCode.IDEMPOTENCY_CONFLICT);
-                return read(user, previous.get().getId());
-            }
             var ctx = authorized(user, req.attemptId(), req.snapshotId());
             ledger.requireAvailable();
             UUID requestId = UUID.randomUUID();

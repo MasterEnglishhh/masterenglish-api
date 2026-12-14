@@ -33,26 +33,6 @@ public class QuestionBankJsonParser {
 
     private static final Set<String> ROOT_ALLOWED_FIELDS =
             Set.of("schema_version", "items", "metadata", "namespace", "source_id", "set");
-    private static final Set<String> ROW_COMMON_FIELDS =
-            Set.of(
-                    "type",
-                    "external_key",
-                    "source_id",
-                    "category",
-                    "part_number",
-                    "question_type_code",
-                    "practice_mode",
-                    "difficulty",
-                    "prompt",
-                    "options",
-                    "answer_key",
-                    "explanation",
-                    "materials",
-                    "topic_ids",
-                    "word_sense_ids",
-                    "group_type",
-                    "title",
-                    "children");
 
     private final ObjectMapper mapper;
 

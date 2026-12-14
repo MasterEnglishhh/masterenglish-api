@@ -313,9 +313,18 @@ class ContentPublication {
                         "TRANSCRIPT".equals(materialType)
                                 ? "TRANSCRIPT"
                                 : ("AFTER_SUBMIT".equals(visibility) ? "EXPLANATION" : "STIMULUS");
+                String expectedType =
+                        ("AUDIO".equals(materialType) || "IMAGE".equals(materialType))
+                                ? materialType
+                                : null;
                 var refId = new RevisionMediaRef.RevisionMediaRefId(revisionId, mediaId, role);
                 if (seen.add(refId)) {
-                    mediaRefs.save(new RevisionMediaRef(revisionId, mediaId, role));
+                    validateAndSaveMediaRef(
+                            revisionId,
+                            mediaId,
+                            role,
+                            expectedType,
+                            "Media asset type mismatch: " + mediaId);
                 }
             }
         }

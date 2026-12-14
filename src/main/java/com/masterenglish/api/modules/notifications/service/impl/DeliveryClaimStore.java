@@ -70,6 +70,13 @@ class DeliveryClaimStore {
                             : deliveries.lockClaimableExcluding(now, excludedIds, 1);
             if (locked.isEmpty()) return Optional.empty();
             NotificationDelivery delivery = deliveries.findById(locked.getFirst()).orElseThrow();
+            if (!now.isBefore(delivery.getCreatedAt().plus(Duration.ofDays(1)))) {
+                delivery.markFailed("STALE_NOTIFICATION", now);
+                deliveries.saveAndFlush(delivery);
+                log.warn("Delivery {} failed: STALE_NOTIFICATION", delivery.getId());
+                skippedExhausted++;
+                continue;
+            }
             if (delivery.getAttemptCount() >= properties.maxAttempts()) {
                 String code =
                         delivery.getStatus() == DeliveryStatus.PROCESSING
@@ -132,6 +139,9 @@ class DeliveryClaimStore {
         held(deliveryId, token)
                 .ifPresent(
                         delivery -> {
+                            if (!delivery.isDispatchStarted()) {
+                                delivery.recordPreDispatchFailureAttempt(now);
+                            }
                             int attempts = delivery.getAttemptCount();
                             if (attempts >= properties.maxAttempts()
                                     || !now.isBefore(

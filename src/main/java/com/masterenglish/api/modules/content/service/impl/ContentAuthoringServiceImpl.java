@@ -1697,7 +1697,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
     @Transactional
     public ContentRevisionResponse submitForReview(UUID revisionId, UUID actorUserId) {
         identity.verifyContentAuthor(actorUserId);
-        ContentRevision revision = revisionForUpdate(revisionId);
+        ContentRevision revision = lockActiveItemAndRevision(revisionId);
         submitRevision(revision, actorUserId);
         revision = revisionRepository.saveAndFlush(revision);
         return response(revision);
@@ -1720,7 +1720,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
     @Transactional
     public ContentRevisionResponse approve(UUID revisionId, UUID reviewerId, String reviewNote) {
         identity.verifyContentAuthor(reviewerId);
-        ContentRevision revision = revisionForUpdate(revisionId);
+        ContentRevision revision = lockActiveItemAndRevision(revisionId);
         // shortcut: "người soạn" là người tạo revision, không tính người sửa bản nháp sau đó;
         // cần lưu người sửa cuối nếu nhiều người cùng sửa một bản.
         if (reviewerId.equals(revision.getCreatedBy()) && !identity.isSystemAdmin(reviewerId)) {
@@ -1749,14 +1749,7 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
     @Transactional
     public ContentRevisionResponse reject(UUID revisionId, UUID reviewerId, String reviewNote) {
         identity.verifyContentAuthor(reviewerId);
-        ContentRevision revision =
-                revisionRepository
-                        .findByIdForUpdate(revisionId)
-                        .orElseThrow(
-                                () ->
-                                        new BusinessException(
-                                                ErrorCode.RESOURCE_NOT_FOUND,
-                                                "Revision not found: " + revisionId));
+        ContentRevision revision = lockActiveItemAndRevision(revisionId);
         revision.reject(reviewerId, reviewNote);
         auditLogRepository.save(
                 new AuditLog(
@@ -1769,6 +1762,27 @@ public class ContentAuthoringServiceImpl implements ContentAuthoringService {
                         reviewNote));
         revision = revisionRepository.saveAndFlush(revision);
         return response(revision);
+    }
+
+    private ContentRevision lockActiveItemAndRevision(UUID revisionId) {
+        ContentRevision rev =
+                revisionRepository
+                        .findById(revisionId)
+                        .orElseThrow(() -> revisionNotFound(revisionId));
+        ContentItem item =
+                itemRepository
+                        .findByIdForUpdate(rev.getContentItemId())
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Content item not found: "
+                                                        + rev.getContentItemId()));
+        ContentRevision revision = revisionForUpdate(revisionId);
+        if (!item.allowsRevisionChanges()) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Content item cannot be edited.");
+        }
+        return revision;
     }
 
     @Override

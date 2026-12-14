@@ -75,6 +75,9 @@ public class ContentNotificationServiceImpl implements ContentNotificationServic
         int created = 0;
         UUID after = FIRST_KEY;
         while (true) {
+            if (!content.isItemActive(itemId)) {
+                break;
+            }
             List<NotificationPreference> page =
                     preferences.findContentNotificationCandidates(
                             after, PageRequest.of(0, properties.schedulerBatchSize()));

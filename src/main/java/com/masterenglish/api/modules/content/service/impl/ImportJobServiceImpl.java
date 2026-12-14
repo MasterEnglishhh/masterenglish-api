@@ -300,22 +300,29 @@ public class ImportJobServiceImpl implements ImportJobService {
                                 .map(ContentSource::getId)
                                 .toList());
 
+        Map<String, List<SimpleImportNormalizer.MediaRef>> mediaCache = new java.util.HashMap<>();
         QuestionBankJsonParser.ParseResult parseResult =
                 jsonParser.parse(
                         fileBytes,
                         existingSources,
                         filename ->
-                                mediaAssetRepository
-                                        .findByPurposeAndStatusAndOriginalFilename(
-                                                "CONTENT", "READY", filename)
-                                        .stream()
-                                        .map(
-                                                asset ->
-                                                        new SimpleImportNormalizer.MediaRef(
-                                                                asset.getId(),
-                                                                asset.getMediaType(),
-                                                                asset.getDurationMs()))
-                                        .toList());
+                                mediaCache.computeIfAbsent(
+                                        filename,
+                                        key ->
+                                                mediaAssetRepository
+                                                        .findByPurposeAndStatusAndOriginalFilename(
+                                                                "CONTENT", "READY", key)
+                                                        .stream()
+                                                        .map(
+                                                                asset ->
+                                                                        new SimpleImportNormalizer
+                                                                                .MediaRef(
+                                                                                asset.getId(),
+                                                                                asset
+                                                                                        .getMediaType(),
+                                                                                asset
+                                                                                        .getDurationMs()))
+                                                        .toList()));
 
         UUID jobId = UUID.randomUUID();
         String objectKey = "imports/" + jobId + "/input";

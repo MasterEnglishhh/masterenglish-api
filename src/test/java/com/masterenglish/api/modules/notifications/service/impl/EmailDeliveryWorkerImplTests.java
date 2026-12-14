@@ -181,7 +181,17 @@ class EmailDeliveryWorkerImplTests {
     @DisplayName(
             "Lỗi identity lookup hoặc lỗi ghi recordFailure ở delivery đầu không làm dừng các delivery tiếp theo trong batch")
     void deliveryPersistenceOrIdentityErrorsDoNotAbortRemainingBatch(CapturedOutput output) {
-        ClaimedDelivery identityFails = claimed();
+        ClaimedDelivery rawIdentityFails = claimed();
+        ClaimedDelivery identityFails =
+                new ClaimedDelivery(
+                        rawIdentityFails.deliveryId(),
+                        rawIdentityFails.claimToken(),
+                        rawIdentityFails.userId(),
+                        rawIdentityFails.recipient(),
+                        rawIdentityFails.title(),
+                        rawIdentityFails.body(),
+                        rawIdentityFails.targetUrl(),
+                        com.masterenglish.api.modules.notifications.entity.NotificationType.SYSTEM);
         ClaimedDelivery dbRecordFailureFails = claimed();
         ClaimedDelivery thirdSucceeds = claimed();
         when(store.claimNext(eq(NOW), any()))
