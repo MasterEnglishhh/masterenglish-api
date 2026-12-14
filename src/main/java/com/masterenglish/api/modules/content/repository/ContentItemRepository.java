@@ -2,6 +2,7 @@ package com.masterenglish.api.modules.content.repository;
 
 import com.masterenglish.api.modules.content.entity.ContentItem;
 import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
@@ -99,4 +100,41 @@ public interface ContentItemRepository extends JpaRepository<ContentItem, UUID> 
             String contentType, String status, String search, Pageable pageable) {
         return findContentItems(null, contentType, status, search, pageable);
     }
+
+    interface KeyCountRow {
+        String getKey();
+
+        long getCount();
+    }
+
+    @Query(
+            value =
+                    """
+                    SELECT content_type AS key, count(*) AS count
+                    FROM content_items
+                    WHERE NOT is_archived
+                    GROUP BY content_type
+                    ORDER BY count DESC
+                    """,
+            nativeQuery = true)
+    List<KeyCountRow> countActiveByContentType();
+
+    @Query(
+            value =
+                    """
+                    SELECT CASE WHEN i.is_archived THEN 'ARCHIVED' ELSE COALESCE(latest.status, 'DRAFT') END AS key,
+                           count(*) AS count
+                    FROM content_items i
+                    LEFT JOIN LATERAL (
+                        SELECT r.status
+                        FROM content_revisions r
+                        WHERE r.content_item_id = i.id
+                        ORDER BY r.version_no DESC
+                        LIMIT 1
+                    ) latest ON TRUE
+                    GROUP BY 1
+                    ORDER BY count DESC
+                    """,
+            nativeQuery = true)
+    List<KeyCountRow> countByEffectiveStatus();
 }

@@ -2,7 +2,11 @@ package com.masterenglish.api.modules.results.service.impl;
 
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.ResultsEvents.AdminPracticeAnalytics;
+import com.masterenglish.api.common.events.ResultsEvents.AdminPracticeSummary;
 import com.masterenglish.api.common.events.ResultsEvents.AttemptSummaryView;
+import com.masterenglish.api.common.events.ResultsEvents.CategoryAttemptStats;
+import com.masterenglish.api.common.events.ResultsEvents.DailyAttemptStats;
 import com.masterenglish.api.common.events.ResultsEvents.DashboardCountView;
 import com.masterenglish.api.common.events.ResultsEvents.PracticeSummaryView;
 import com.masterenglish.api.common.events.ResultsEvents.TopicAccuracyView;
@@ -13,9 +17,13 @@ import com.masterenglish.api.modules.results.repository.ResultsReportRepository;
 import com.masterenglish.api.modules.results.service.AttemptStatisticsService;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -146,6 +154,90 @@ public class AttemptStatisticsServiceImpl implements AttemptStatisticsService {
                 topicStats,
                 Set.copyOf(localDays),
                 dashboardCounts);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AdminPracticeSummary getAdminPracticeSummary() {
+        AttemptRepository.AdminAttemptSummaryRow summary = attempts.findAdminAttemptSummary();
+        long totalAttempts = summary != null ? summary.getTotalAttempts() : 0L;
+        long submittedAttempts = summary != null ? summary.getSubmittedAttempts() : 0L;
+        long inProgressAttempts = summary != null ? summary.getInProgressAttempts() : 0L;
+        long abandonedAttempts = summary != null ? summary.getAbandonedAttempts() : 0L;
+        Integer averageAccuracyPercent =
+                summary == null
+                        ? null
+                        : percent(summary.getTotalCorrect(), summary.getTotalQuestions());
+        return new AdminPracticeSummary(
+                totalAttempts,
+                submittedAttempts,
+                inProgressAttempts,
+                abandonedAttempts,
+                averageAccuracyPercent);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AdminPracticeAnalytics getAdminPracticeAnalytics(int days) {
+        int clampedDays = Math.max(7, Math.min(days, 90));
+        ZoneId vnZone = ZoneId.of("Asia/Ho_Chi_Minh");
+        LocalDate today = LocalDate.now(vnZone);
+        LocalDate startDay = today.minusDays(clampedDays - 1L);
+        Instant since = startDay.atStartOfDay(vnZone).toInstant();
+
+        AttemptRepository.AdminAttemptSummaryRow summary = attempts.findAdminAttemptSummary();
+        long totalAttempts = summary != null ? summary.getTotalAttempts() : 0L;
+        long submittedAttempts = summary != null ? summary.getSubmittedAttempts() : 0L;
+        long inProgressAttempts = summary != null ? summary.getInProgressAttempts() : 0L;
+        long abandonedAttempts = summary != null ? summary.getAbandonedAttempts() : 0L;
+        Integer averageAccuracyPercent =
+                summary == null
+                        ? null
+                        : percent(summary.getTotalCorrect(), summary.getTotalQuestions());
+
+        List<CategoryAttemptStats> categoryBreakdown =
+                attempts.findAdminAttemptsByCategory().stream()
+                        .map(
+                                row ->
+                                        new CategoryAttemptStats(
+                                                row.getCategory(),
+                                                row.getSubmittedCount(),
+                                                percent(
+                                                        row.getTotalCorrect(),
+                                                        row.getTotalQuestions())))
+                        .toList();
+
+        Map<String, AttemptRepository.AdminDailyAttemptRow> byDay = new HashMap<>();
+        for (AttemptRepository.AdminDailyAttemptRow row :
+                attempts.findAdminDailySubmittedAttempts(since)) {
+            if (row.getDayKey() != null) {
+                byDay.put(row.getDayKey(), row);
+            }
+        }
+
+        List<DailyAttemptStats> dailyAttempts = new ArrayList<>(clampedDays);
+        for (int i = 0; i < clampedDays; i++) {
+            String dateKey = startDay.plusDays(i).toString();
+            AttemptRepository.AdminDailyAttemptRow row = byDay.get(dateKey);
+            if (row == null) {
+                dailyAttempts.add(new DailyAttemptStats(dateKey, 0L, null));
+            } else {
+                dailyAttempts.add(
+                        new DailyAttemptStats(
+                                dateKey,
+                                row.getSubmittedCount(),
+                                percent(row.getTotalCorrect(), row.getTotalQuestions())));
+            }
+        }
+
+        return new AdminPracticeAnalytics(
+                totalAttempts,
+                submittedAttempts,
+                inProgressAttempts,
+                abandonedAttempts,
+                averageAccuracyPercent,
+                categoryBreakdown,
+                dailyAttempts);
     }
 
     private static Integer percent(long correct, long total) {

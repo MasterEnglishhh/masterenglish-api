@@ -95,7 +95,7 @@ public class GrammarQueryServiceImpl implements GrammarQueryService {
         if (topics.findVisibleTopicById(topicId).isEmpty()) {
             throw notFound("Grammar topic not found.");
         }
-        return lessons.findVisibleByTopicId(topicId).stream()
+        return lessons.findVisibleSummariesByTopicId(topicId).stream()
                 .map(
                         l ->
                                 new GrammarLessonSummaryResponse(
@@ -151,7 +151,7 @@ public class GrammarQueryServiceImpl implements GrammarQueryService {
     @Override
     @Transactional(readOnly = true)
     public List<VisibleLessonView> listAllVisibleLessons() {
-        return lessons.findAllVisibleLessons().stream()
+        return lessons.findAllVisibleLessonSummaries().stream()
                 .map(
                         l ->
                                 new VisibleLessonView(

@@ -53,6 +53,16 @@
     "iconName": "book-open"
   },
   {
+    "id": "practice-attempts",
+    "title": "Lượt luyện tập",
+    "value": "420",
+    "subValue": "Độ chính xác TB 78%",
+    "changePercent": null,
+    "trendText": null,
+    "trendDirection": "neutral",
+    "iconName": "sparkles"
+  },
+  {
     "id": "storage-r2",
     "title": "Dung lượng Cloudflare R2",
     "value": "42.8 GB",
@@ -83,6 +93,42 @@
     "status": "SUCCESS"
   }
 ]
+```
+
+#### `GET /api/v1/admin/overview/analytics`
+- **Mô tả:** Trả số liệu phân tích tổng hợp từ dữ liệu thực tế cho trang Tổng quan Quản trị (người dùng, ngân hàng nội dung và lượt luyện tập theo ngày).
+- **Query params:**
+  - `days`: `integer` (mặc định `14`, giới hạn trong `[7, 90]`).
+- **Response:** `200 OK`
+```json
+{
+  "periodDays": 14,
+  "timezone": "Asia/Ho_Chi_Minh",
+  "users": {
+    "newUsersInPeriod": 3,
+    "statusBreakdown": [{ "key": "ACTIVE", "count": 6 }],
+    "roleBreakdown": [{ "key": "LEARNER", "count": 6 }],
+    "dailyRegistrations": [{ "date": "2026-12-07", "count": 1 }]
+  },
+  "content": {
+    "totalActiveItems": 535,
+    "publishedItems": 530,
+    "inReviewItems": 0,
+    "draftItems": 5,
+    "archivedItems": 2,
+    "typeBreakdown": [{ "key": "WORD", "count": 400 }],
+    "statusBreakdown": [{ "key": "PUBLISHED", "count": 530 }]
+  },
+  "practice": {
+    "totalAttempts": 24,
+    "submittedAttempts": 20,
+    "inProgressAttempts": 2,
+    "abandonedAttempts": 2,
+    "averageAccuracyPercent": 78,
+    "categoryBreakdown": [{ "category": "TOEIC", "submittedCount": 14, "accuracyPercent": 76 }],
+    "dailyAttempts": [{ "date": "2026-12-07", "submittedCount": 4, "accuracyPercent": 80 }]
+  }
+}
 ```
 
 ---

@@ -157,6 +157,7 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
                     WHERE id IN (
                         SELECT id FROM notification_deliveries
                         WHERE status IN ('SENT', 'FAILED')
+                          AND channel <> 'IN_APP'
                           AND finished_at IS NOT NULL
                           AND finished_at < :cutoff
                         LIMIT :batchSize

@@ -94,6 +94,47 @@ public interface UserRepository
 
     long countByStatus(UserStatus status);
 
+    @Query(
+            "SELECT ur.user.id, ur.role.code FROM UserRole ur WHERE ur.user.id IN :userIds ORDER BY ur.role.code")
+    List<Object[]> findRoleCodesForUsers(@Param("userIds") Collection<UUID> userIds);
+
+    interface KeyCountRow {
+        String getKey();
+
+        long getCount();
+    }
+
+    @Query(
+            value =
+                    "SELECT status AS key, count(*) AS count FROM users GROUP BY status ORDER BY count DESC",
+            nativeQuery = true)
+    List<KeyCountRow> countUsersByStatus();
+
+    @Query(
+            value =
+                    """
+                    SELECT r.code AS key, count(DISTINCT ur.user_id) AS count
+                    FROM user_roles ur
+                    JOIN roles r ON r.id = ur.role_id
+                    GROUP BY r.code
+                    ORDER BY count DESC
+                    """,
+            nativeQuery = true)
+    List<KeyCountRow> countUsersByRole();
+
+    @Query(
+            value =
+                    """
+                    SELECT to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS key,
+                           count(*) AS count
+                    FROM users
+                    WHERE created_at >= :since
+                    GROUP BY 1
+                    ORDER BY 1
+                    """,
+            nativeQuery = true)
+    List<KeyCountRow> countDailyRegistrations(@Param("since") Instant since);
+
     record PendingUser(UUID id, String email, String status, Instant createdAt) {}
 
     record Registration(
@@ -119,9 +160,30 @@ public interface UserRepository
             String status,
             int authVersion,
             String passwordHash,
-            boolean verified) {
+            boolean verified,
+            Instant lockedUntil) {
+        public Account(
+                UUID id,
+                String email,
+                String status,
+                int authVersion,
+                String passwordHash,
+                boolean verified) {
+            this(id, email, status, authVersion, passwordHash, verified, null);
+        }
+
+        public boolean eligible(Instant now) {
+            if (!verified) {
+                return false;
+            }
+            if ("ACTIVE".equals(status)) {
+                return true;
+            }
+            return "LOCKED".equals(status) && lockedUntil != null && !lockedUntil.isAfter(now);
+        }
+
         public boolean eligible() {
-            return status.equals("ACTIVE") && verified;
+            return eligible(Instant.now());
         }
 
         @Override

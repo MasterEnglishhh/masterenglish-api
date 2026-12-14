@@ -192,10 +192,10 @@ public class AiRequestLedger {
         Instant now = clock.instant();
         if (call.active() && !call.getLeaseUntil().isAfter(now)) {
             policies.lockPolicy();
+            calls.expireActiveLease(id, user, now);
             call =
                     calls.findByIdAndUserId(id, user)
                             .orElseThrow(() -> problem(ErrorCode.RESOURCE_NOT_FOUND));
-            reconcile(call, now);
         }
         return call;
     }

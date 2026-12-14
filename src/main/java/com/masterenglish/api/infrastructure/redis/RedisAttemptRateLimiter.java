@@ -2,6 +2,7 @@ package com.masterenglish.api.infrastructure.redis;
 
 import com.masterenglish.api.modules.results.service.AttemptRateLimitStore;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisConnectionException;
 import io.lettuce.core.RedisException;
 import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -11,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
@@ -23,10 +26,13 @@ import org.springframework.stereotype.Component;
 public class RedisAttemptRateLimiter implements AttemptRateLimitStore {
 
     private static final String KEY_PREFIX = "masterenglish:attempt:rate-limits:";
+    private static final Duration RECONNECT_COOLDOWN = Duration.ofSeconds(5);
 
     private final RedisClient client;
     private final String script;
-    private StatefulRedisConnection<String, String> connection;
+    private final ReentrantLock connectLock = new ReentrantLock();
+    private final AtomicReference<Instant> reconnectAfter = new AtomicReference<>(Instant.EPOCH);
+    private volatile StatefulRedisConnection<String, String> connection;
 
     public RedisAttemptRateLimiter(RedisClient client) throws IOException {
         this.client = client;
@@ -65,17 +71,43 @@ public class RedisAttemptRateLimiter implements AttemptRateLimitStore {
         return (waitMs + 999) / 1000;
     }
 
-    private synchronized StatefulRedisConnection<String, String> connection() {
-        if (connection == null || !connection.isOpen()) {
-            connection = client.connect();
+    private StatefulRedisConnection<String, String> connection() {
+        StatefulRedisConnection<String, String> current = this.connection;
+        if (current != null && current.isOpen()) {
+            return current;
         }
-        return connection;
+        if (Instant.now().isBefore(reconnectAfter.get())) {
+            throw new RedisConnectionException("Redis reconnect cooldown active");
+        }
+        if (!connectLock.tryLock()) {
+            throw new RedisConnectionException("Redis reconnect already in progress");
+        }
+        try {
+            current = this.connection;
+            if (current != null && current.isOpen()) {
+                return current;
+            }
+            if (Instant.now().isBefore(reconnectAfter.get())) {
+                throw new RedisConnectionException("Redis reconnect cooldown active");
+            }
+            current = client.connect();
+            this.connection = current;
+            reconnectAfter.set(Instant.EPOCH);
+            return current;
+        } catch (RedisException exception) {
+            reconnectAfter.set(Instant.now().plus(RECONNECT_COOLDOWN));
+            throw exception;
+        } finally {
+            connectLock.unlock();
+        }
     }
 
     @PreDestroy
-    synchronized void closeConnection() {
-        if (connection != null) {
-            connection.close();
+    void closeConnection() {
+        StatefulRedisConnection<String, String> current = this.connection;
+        if (current != null) {
+            this.connection = null;
+            current.close();
         }
     }
 }

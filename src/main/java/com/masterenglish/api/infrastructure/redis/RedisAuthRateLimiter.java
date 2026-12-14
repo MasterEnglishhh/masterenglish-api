@@ -7,6 +7,7 @@ import com.masterenglish.api.modules.identity.service.LoginRateLimitSubjects;
 import com.masterenglish.api.modules.identity.service.OtpRateLimitStore;
 import com.masterenglish.api.modules.identity.service.RateLimiterService;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisConnectionException;
 import io.lettuce.core.RedisException;
 import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -14,11 +15,14 @@ import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
@@ -33,12 +37,15 @@ public class RedisAuthRateLimiter implements RateLimiterService, OtpRateLimitSto
     private static final String OTP_SEND_EMAIL = "OTP_SEND_EMAIL";
     private static final String OTP_SEND_IP = "OTP_SEND_IP";
     private static final String OTP_VERIFY_IP = "OTP_VERIFY_IP";
+    private static final Duration RECONNECT_COOLDOWN = Duration.ofSeconds(5);
 
     private final RedisClient client;
     private final LoginRateLimitSubjects subjects;
     private final Clock clock;
     private final String script;
-    private StatefulRedisConnection<String, String> connection;
+    private final ReentrantLock connectLock = new ReentrantLock();
+    private final AtomicReference<Instant> reconnectAfter = new AtomicReference<>(Instant.EPOCH);
+    private volatile StatefulRedisConnection<String, String> connection;
 
     public RedisAuthRateLimiter(RedisClient client, LoginRateLimitSubjects subjects, Clock clock)
             throws IOException {
@@ -224,17 +231,44 @@ public class RedisAuthRateLimiter implements RateLimiterService, OtpRateLimitSto
         }
     }
 
-    private synchronized StatefulRedisConnection<String, String> connection() {
-        if (connection == null || !connection.isOpen()) {
-            connection = client.connect();
+    private StatefulRedisConnection<String, String> connection() {
+        StatefulRedisConnection<String, String> current = this.connection;
+        if (current != null && current.isOpen()) {
+            return current;
         }
-        return connection;
+        Instant now = clock.instant();
+        if (now.isBefore(reconnectAfter.get())) {
+            throw new RedisConnectionException("Redis reconnect cooldown active");
+        }
+        if (!connectLock.tryLock()) {
+            throw new RedisConnectionException("Redis reconnect already in progress");
+        }
+        try {
+            current = this.connection;
+            if (current != null && current.isOpen()) {
+                return current;
+            }
+            if (clock.instant().isBefore(reconnectAfter.get())) {
+                throw new RedisConnectionException("Redis reconnect cooldown active");
+            }
+            current = client.connect();
+            this.connection = current;
+            reconnectAfter.set(Instant.EPOCH);
+            return current;
+        } catch (RedisException exception) {
+            reconnectAfter.set(clock.instant().plus(RECONNECT_COOLDOWN));
+            throw exception;
+        } finally {
+            connectLock.unlock();
+        }
     }
 
     @PreDestroy
-    synchronized void closeConnection() {
-        if (connection != null) {
-            connection.close();
+    void closeConnection() {
+        StatefulRedisConnection<String, String> current = this.connection;
+        if (current != null) {
+            this.connection = null;
+            current.close();
         }
     }
 

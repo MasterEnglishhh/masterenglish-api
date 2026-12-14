@@ -28,6 +28,7 @@ import com.masterenglish.api.modules.admin.dto.request.UpdateRolesRequest;
 import com.masterenglish.api.modules.admin.dto.response.AdminContentItemDto;
 import com.masterenglish.api.modules.admin.dto.response.AdminKpiDto;
 import com.masterenglish.api.modules.admin.dto.response.AdminMessageResponse;
+import com.masterenglish.api.modules.admin.dto.response.AdminOverviewAnalyticsDto;
 import com.masterenglish.api.modules.admin.dto.response.AdminRevisionDto;
 import com.masterenglish.api.modules.admin.dto.response.AdminUserDto;
 import com.masterenglish.api.modules.admin.dto.response.AuditLogEntryDto;
@@ -162,6 +163,55 @@ class AdminControllerUnitTests {
                 .perform(get("/api/v1/admin/overview/activities?limit=5"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].action").value("LOGIN"));
+
+        when(overviewServiceMock.getAnalytics(14))
+                .thenReturn(
+                        new AdminOverviewAnalyticsDto(
+                                14,
+                                "Asia/Ho_Chi_Minh",
+                                new AdminOverviewAnalyticsDto.UserAnalyticsSection(
+                                        2,
+                                        List.of(
+                                                new AdminOverviewAnalyticsDto.LabelCountDto(
+                                                        "ACTIVE", 7)),
+                                        List.of(
+                                                new AdminOverviewAnalyticsDto.LabelCountDto(
+                                                        "LEARNER", 6)),
+                                        List.of(
+                                                new AdminOverviewAnalyticsDto.DailyCountDto(
+                                                        "2026-12-07", 2))),
+                                new AdminOverviewAnalyticsDto.ContentAnalyticsSection(
+                                        10,
+                                        8,
+                                        1,
+                                        1,
+                                        0,
+                                        List.of(
+                                                new AdminOverviewAnalyticsDto.LabelCountDto(
+                                                        "WORD", 10)),
+                                        List.of(
+                                                new AdminOverviewAnalyticsDto.LabelCountDto(
+                                                        "PUBLISHED", 8))),
+                                new AdminOverviewAnalyticsDto.PracticeAnalyticsSection(
+                                        12,
+                                        10,
+                                        1,
+                                        1,
+                                        75,
+                                        List.of(
+                                                new AdminOverviewAnalyticsDto.CategoryStatsDto(
+                                                        "TOEIC", 10, 75)),
+                                        List.of(
+                                                new AdminOverviewAnalyticsDto.DailyAttemptDto(
+                                                        "2026-12-07", 4, 80)))));
+
+        overviewMvc
+                .perform(get("/api/v1/admin/overview/analytics?days=14"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.periodDays").value(14))
+                .andExpect(jsonPath("$.users.newUsersInPeriod").value(2))
+                .andExpect(jsonPath("$.content.publishedItems").value(8))
+                .andExpect(jsonPath("$.practice.averageAccuracyPercent").value(75));
     }
 
     @Test

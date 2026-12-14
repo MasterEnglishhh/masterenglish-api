@@ -263,7 +263,11 @@ public class RegistrationServiceImpl implements RegistrationService {
                         }
                     };
             if (asyncExecutor != null) {
-                asyncExecutor.execute(task);
+                try {
+                    asyncExecutor.execute(task);
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    log.warn("Registration email executor saturated; skipping send", rejected);
+                }
             } else {
                 task.run();
             }

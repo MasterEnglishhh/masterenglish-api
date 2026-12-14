@@ -496,7 +496,11 @@ public class ContentEvents {
     }
 
     public List<AuditEntry> getRecentActivities(int limit) {
-        return events.request(reply -> new AdminGetRecentActivities(limit, reply));
+        return getRecentActivities(limit, false);
+    }
+
+    public List<AuditEntry> getRecentActivities(int limit, boolean contentOnly) {
+        return events.request(reply -> new AdminGetRecentActivities(limit, contentOnly, reply));
     }
 
     public long countTotalContentItems() {
@@ -790,7 +794,12 @@ public class ContentEvents {
 
     public record AdminGetStorageReadyCount(EventReply<Long> reply) {}
 
-    public record AdminGetRecentActivities(int limit, EventReply<List<AuditEntry>> reply) {}
+    public record AdminGetRecentActivities(
+            int limit, boolean contentOnly, EventReply<List<AuditEntry>> reply) {
+        public AdminGetRecentActivities(int limit, EventReply<List<AuditEntry>> reply) {
+            this(limit, false, reply);
+        }
+    }
 
     public record AdminCountTotalContentItems(EventReply<Long> reply) {}
 
@@ -1089,4 +1098,26 @@ public class ContentEvents {
 
     public record NotificationPublicationRequested(
             UUID itemId, String contentType, EventReply<Boolean> reply) {}
+
+    public ContentAnalytics getContentAnalytics() {
+        return events.request(reply -> new AdminGetContentAnalytics(reply));
+    }
+
+    public record ContentCount(String key, long count) {}
+
+    public record ContentAnalytics(
+            long totalActiveItems,
+            long publishedItems,
+            long inReviewItems,
+            long draftItems,
+            long archivedItems,
+            List<ContentCount> typeBreakdown,
+            List<ContentCount> statusBreakdown) {
+        public ContentAnalytics {
+            typeBreakdown = List.copyOf(typeBreakdown);
+            statusBreakdown = List.copyOf(statusBreakdown);
+        }
+    }
+
+    public record AdminGetContentAnalytics(EventReply<ContentAnalytics> reply) {}
 }

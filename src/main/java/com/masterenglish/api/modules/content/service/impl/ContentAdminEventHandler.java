@@ -205,7 +205,7 @@ class ContentAdminEventHandler {
 
     @EventListener
     void on(ContentEvents.AdminGetRecentActivities event) {
-        event.reply().complete(admin.getRecentActivities(event.limit()));
+        event.reply().complete(admin.getRecentActivities(event.limit(), event.contentOnly()));
     }
 
     @EventListener
@@ -331,5 +331,10 @@ class ContentAdminEventHandler {
         admin.setAiProcessingPermission(
                 event.id(), event.allowed(), event.reason(), event.actorId());
         event.reply().complete(true);
+    }
+
+    @EventListener
+    void on(ContentEvents.AdminGetContentAnalytics event) {
+        event.reply().complete(admin.getContentAnalytics());
     }
 }

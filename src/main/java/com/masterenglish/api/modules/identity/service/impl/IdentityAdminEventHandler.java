@@ -59,4 +59,9 @@ class IdentityAdminEventHandler {
     void on(IdentityEvents.AdminCountActiveUsers event) {
         event.reply().complete(admin.countActiveUsers());
     }
+
+    @EventListener
+    void on(IdentityEvents.AdminGetUserAnalytics event) {
+        event.reply().complete(admin.getUserAnalytics(event.days()));
+    }
 }

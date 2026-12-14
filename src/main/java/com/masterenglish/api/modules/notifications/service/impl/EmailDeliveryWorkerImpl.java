@@ -8,6 +8,8 @@ import com.masterenglish.api.modules.notifications.service.ReminderMailException
 import com.masterenglish.api.modules.notifications.service.ReminderMailer;
 import com.masterenglish.api.modules.notifications.service.impl.DeliveryClaimStore.ClaimedDelivery;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
@@ -31,6 +33,7 @@ public class EmailDeliveryWorkerImpl implements EmailDeliveryWorker {
     static final String IDENTITY_LOOKUP_FAILED = "IDENTITY_LOOKUP_FAILED";
     static final String MAIL_ERROR = "MAIL_ERROR";
     private static final int MAX_PROVIDER_MESSAGE_ID_LENGTH = 180;
+    private static final Duration MAX_RUN_DURATION = Duration.ofSeconds(45);
 
     private final DeliveryClaimStore store;
     private final ReminderMailer mailer;
@@ -55,8 +58,10 @@ public class EmailDeliveryWorkerImpl implements EmailDeliveryWorker {
     public int deliverDueEmails() {
         if (!properties.mail().deliverable()) return 0;
         int processed = 0;
+        int maxPerRun = Math.max(properties.workerBatchSize(), properties.workerBatchSize() * 10);
+        Instant deadline = clock.instant().plus(MAX_RUN_DURATION);
         Set<UUID> attemptedInBatch = new HashSet<>();
-        while (processed < properties.workerBatchSize()) {
+        while (processed < maxPerRun && clock.instant().isBefore(deadline)) {
             Optional<ClaimedDelivery> claimed = store.claimNext(clock.instant(), attemptedInBatch);
             if (claimed.isEmpty()) break;
             attemptedInBatch.add(claimed.get().deliveryId());
@@ -74,20 +79,25 @@ public class EmailDeliveryWorkerImpl implements EmailDeliveryWorker {
     }
 
     private void deliver(ClaimedDelivery delivery) {
-        Map<UUID, String> activeEmails;
-        try {
-            activeEmails = identity.findActiveEmails(Set.of(delivery.userId()));
-        } catch (RuntimeException exception) {
-            log.warn(
-                    "Delivery {} identity lookup error: {}",
-                    delivery.deliveryId(),
-                    exception.getClass().getSimpleName());
-            safeRecordFailure(delivery.deliveryId(), delivery.claimToken(), IDENTITY_LOOKUP_FAILED);
-            return;
-        }
-        if (!activeEmails.containsKey(delivery.userId())) {
-            safeRecordPermanentFailure(delivery.deliveryId(), delivery.claimToken(), USER_INACTIVE);
-            return;
+        if (delivery.type() == NotificationType.SYSTEM
+                || delivery.type() == NotificationType.SECURITY) {
+            Map<UUID, String> activeEmails;
+            try {
+                activeEmails = identity.findActiveEmails(Set.of(delivery.userId()));
+            } catch (RuntimeException exception) {
+                log.warn(
+                        "Delivery {} identity lookup error: {}",
+                        delivery.deliveryId(),
+                        exception.getClass().getSimpleName());
+                safeRecordFailure(
+                        delivery.deliveryId(), delivery.claimToken(), IDENTITY_LOOKUP_FAILED);
+                return;
+            }
+            if (!activeEmails.containsKey(delivery.userId())) {
+                safeRecordPermanentFailure(
+                        delivery.deliveryId(), delivery.claimToken(), USER_INACTIVE);
+                return;
+            }
         }
         if (!store.authorizeDispatch(delivery.deliveryId(), delivery.claimToken())) return;
         String providerId;

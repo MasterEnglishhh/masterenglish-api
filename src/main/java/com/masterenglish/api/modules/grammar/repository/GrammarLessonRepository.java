@@ -34,6 +34,33 @@ public interface GrammarLessonRepository extends JpaRepository<GrammarLesson, UU
     @Query(value = VISIBLE + "ORDER BY t.sort_order, l.sort_order, l.title", nativeQuery = true)
     List<GrammarLesson> findAllVisibleLessons();
 
+    interface VisibleLessonSummary {
+        UUID getId();
+
+        UUID getTopicId();
+
+        String getTitle();
+
+        int getSortOrder();
+
+        Short getEstimatedMinutes();
+    }
+
+    String VISIBLE_SUMMARY =
+            "SELECT l.id AS \"id\", l.topic_id AS \"topicId\", l.title AS \"title\", "
+                    + "l.sort_order AS \"sortOrder\", l.estimated_minutes AS \"estimatedMinutes\" "
+                    + VISIBLE_JOINS;
+
+    @Query(
+            value = VISIBLE_SUMMARY + "WHERE l.topic_id = :topicId ORDER BY l.sort_order, l.title",
+            nativeQuery = true)
+    List<VisibleLessonSummary> findVisibleSummariesByTopicId(@Param("topicId") UUID topicId);
+
+    @Query(
+            value = VISIBLE_SUMMARY + "ORDER BY t.sort_order, l.sort_order, l.title",
+            nativeQuery = true)
+    List<VisibleLessonSummary> findAllVisibleLessonSummaries();
+
     @Query(
             value =
                     VISIBLE

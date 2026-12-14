@@ -88,6 +88,10 @@ public class IdentityEvents {
         return events.request(reply -> new AdminCountActiveUsers(reply));
     }
 
+    public UserAnalytics getUserAnalytics(int days) {
+        return events.request(reply -> new AdminGetUserAnalytics(days, reply));
+    }
+
     public record UserView(
             UUID id,
             String email,
@@ -130,6 +134,24 @@ public class IdentityEvents {
     public record AdminCountTotalUsers(EventReply<Long> reply) {}
 
     public record AdminCountActiveUsers(EventReply<Long> reply) {}
+
+    public record LabelCount(String key, long count) {}
+
+    public record DailyCount(String date, long count) {}
+
+    public record UserAnalytics(
+            long newUsersInPeriod,
+            List<LabelCount> statusBreakdown,
+            List<LabelCount> roleBreakdown,
+            List<DailyCount> dailyRegistrations) {
+        public UserAnalytics {
+            statusBreakdown = List.copyOf(statusBreakdown);
+            roleBreakdown = List.copyOf(roleBreakdown);
+            dailyRegistrations = List.copyOf(dailyRegistrations);
+        }
+    }
+
+    public record AdminGetUserAnalytics(int days, EventReply<UserAnalytics> reply) {}
 
     /** Emails of the given users that are ACTIVE; other users are absent from the result. */
     public Map<UUID, String> findActiveEmails(Set<UUID> userIds) {

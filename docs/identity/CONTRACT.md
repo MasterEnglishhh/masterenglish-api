@@ -123,3 +123,9 @@ export interface UpdateLearningGoalRequest {
   targetDate?: string | null;
 }
 ```
+
+### Bảo vệ bản nháp khi đổi tài khoản giữa các tab
+
+Frontend gửi header tùy chọn `X-Session-User` trên yêu cầu ghi. Với phiên đã xác thực, backend trả `403 ACCESS_DENIED` và không chạy nghiệp vụ nếu header khác UUID của người trong phiên. Header không thay thế xác thực hoặc phân quyền. GET, HEAD và OPTIONS vẫn đọc theo phiên hiện tại. Client cũ không gửi header tiếp tục dùng hợp đồng hiện có.
+
+Khi triển khai cùng frontend dùng header này, đưa bản API có kiểm tra header lên trước. E2E thật xác nhận bản nháp của A không được lưu vào hồ sơ B khi cookie chuyển tài khoản.

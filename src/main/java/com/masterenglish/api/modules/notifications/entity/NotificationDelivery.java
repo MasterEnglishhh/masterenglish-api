@@ -122,6 +122,12 @@ public class NotificationDelivery {
         this.updatedAt = now;
     }
 
+    /** Consumes one retry budget slot when a failure occurs before startDispatch. */
+    public void recordPreDispatchFailureAttempt(Instant now) {
+        this.attemptCount++;
+        this.updatedAt = Objects.requireNonNull(now);
+    }
+
     public void markSent(String providerMessageId, Instant now) {
         release(DeliveryStatus.SENT, now);
         this.providerMessageId = providerMessageId;

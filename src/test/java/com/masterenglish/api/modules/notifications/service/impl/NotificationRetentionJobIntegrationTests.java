@@ -101,15 +101,21 @@ class NotificationRetentionJobIntegrationTests {
                                     NotificationDelivery.emailPending(
                                             oldRead.getId(), "retention@example.com", oldTime);
                             oldEmail.markSent("msg-1", oldTime);
+                            NotificationDelivery unreadInApp =
+                                    NotificationDelivery.inAppDelivered(unread.getId(), oldTime);
 
                             deliveryRepository.saveAndFlush(oldInApp);
                             deliveryRepository.saveAndFlush(oldEmail);
-                            return new UUID[] {oldRead.getId(), unread.getId()};
+                            deliveryRepository.saveAndFlush(unreadInApp);
+                            return new UUID[] {
+                                oldRead.getId(), unread.getId(), unreadInApp.getId()
+                            };
                         });
 
         retentionJob.runPurge();
 
         assertThat(notificationRepository.findById(ids[0])).isEmpty();
         assertThat(notificationRepository.findById(ids[1])).isPresent();
+        assertThat(deliveryRepository.findById(ids[2])).isPresent();
     }
 }

@@ -207,7 +207,11 @@ class JwtAuthenticationFilterTests {
             SecurityContextHolder.clearContext();
             filter =
                     new JwtAuthenticationFilter(
-                            authCookieHelper, jwtTokenService, authSessionService);
+                            authCookieHelper,
+                            jwtTokenService,
+                            authSessionService,
+                            new com.masterenglish.api.common.security.SecurityProblemHandler(
+                                    tools.jackson.databind.json.JsonMapper.builder().build()));
 
             userId = UUID.randomUUID();
             sessionId = UUID.randomUUID();
@@ -228,6 +232,47 @@ class JwtAuthenticationFilterTests {
         @AfterEach
         void tearDown() {
             SecurityContextHolder.clearContext();
+        }
+
+        @Test
+        void staleActorCannotWriteUnderAnotherAccount() throws Exception {
+            var principal = UserPrincipal.create(user, sessionId);
+            SecurityContextHolder.getContext()
+                    .setAuthentication(
+                            new UsernamePasswordAuthenticationToken(
+                                    principal, null, principal.getAuthorities()));
+            for (String method : List.of("POST", "PUT", "PATCH", "DELETE")) {
+                var request = new MockHttpServletRequest(method, "/api/v1/users/me");
+                request.addHeader("X-Session-User", UUID.randomUUID().toString());
+                var response = new MockHttpServletResponse();
+                var chain = new MockFilterChain();
+                filter.doFilter(request, response, chain);
+                assertThat(response.getStatus()).as(method).isEqualTo(403);
+                assertThat(chain.getRequest()).isNull();
+            }
+        }
+
+        @Test
+        void sameActorAndReadRequestsRemainCompatible() throws Exception {
+            var principal = UserPrincipal.create(user, sessionId);
+            SecurityContextHolder.getContext()
+                    .setAuthentication(
+                            new UsernamePasswordAuthenticationToken(
+                                    principal, null, principal.getAuthorities()));
+            for (String method : List.of("GET", "HEAD", "OPTIONS", "PUT")) {
+                var request = new MockHttpServletRequest(method, "/api/v1/users/me");
+                request.addHeader(
+                        "X-Session-User",
+                        method.equals("PUT") ? userId.toString() : UUID.randomUUID().toString());
+                var response = new MockHttpServletResponse();
+                var chain = new MockFilterChain();
+                filter.doFilter(request, response, chain);
+                assertThat(chain.getRequest()).as(method).isNotNull();
+            }
+            var request = new MockHttpServletRequest("PUT", "/api/v1/users/me");
+            var chain = new MockFilterChain();
+            filter.doFilter(request, new MockHttpServletResponse(), chain);
+            assertThat(chain.getRequest()).isNotNull();
         }
 
         @Test

@@ -44,4 +44,26 @@ public interface TutorCallRepository extends JpaRepository<TutorCall, UUID> {
                     "INSERT INTO ai_feedback(request_id,user_id,helpful) VALUES(:id,:user,:helpful) ON CONFLICT(request_id) DO UPDATE SET helpful=EXCLUDED.helpful,updated_at=now()",
             nativeQuery = true)
     int feedback(UUID id, UUID user, boolean helpful);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            value =
+                    """
+                    UPDATE ai_requests
+                    SET status = CASE WHEN status = 'PROCESSING' THEN 'UNCERTAIN' ELSE 'FAILED' END,
+                        error_code = 'AI_PROVIDER_UNAVAILABLE',
+                        input_tokens = CASE WHEN status = 'PROCESSING' THEN reserved_input ELSE input_tokens END,
+                        output_tokens = CASE WHEN status = 'PROCESSING' THEN reserved_output ELSE output_tokens END,
+                        estimated_cost_micros = CASE WHEN status = 'PROCESSING' THEN reserved_cost_micros ELSE estimated_cost_micros END,
+                        completed_at = :now,
+                        latency_ms = CASE WHEN started_at IS NOT NULL
+                                          THEN GREATEST(0, CAST(EXTRACT(EPOCH FROM (:now - started_at)) * 1000 AS bigint))
+                                          ELSE latency_ms END
+                    WHERE id = :id
+                      AND user_id = :userId
+                      AND status IN ('RESERVED', 'PROCESSING')
+                      AND lease_until <= :now
+                    """,
+            nativeQuery = true)
+    int expireActiveLease(UUID id, UUID userId, Instant now);
 }
