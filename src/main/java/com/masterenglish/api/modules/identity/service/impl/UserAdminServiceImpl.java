@@ -4,6 +4,9 @@ import com.masterenglish.api.common.api.PageResponse;
 import com.masterenglish.api.common.api.SearchPatterns;
 import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
+import com.masterenglish.api.common.events.IdentityEvents.DailyCount;
+import com.masterenglish.api.common.events.IdentityEvents.LabelCount;
+import com.masterenglish.api.common.events.IdentityEvents.UserAnalytics;
 import com.masterenglish.api.common.events.IdentityEvents.UserView;
 import com.masterenglish.api.common.security.RoleCode;
 import com.masterenglish.api.modules.identity.entity.RevokeReason;
@@ -15,6 +18,9 @@ import com.masterenglish.api.modules.identity.repository.RoleRepository;
 import com.masterenglish.api.modules.identity.repository.UserRepository;
 import com.masterenglish.api.modules.identity.service.UserAdminService;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,12 +70,20 @@ public class UserAdminServiceImpl implements UserAdminService {
         List<UUID> userIds = usersPage.getContent().stream().map(User::getId).toList();
         Map<UUID, Integer> activeSessionCounts = new HashMap<>();
         Map<UUID, Instant> lastLogins = lastLogins(userIds);
+        Map<UUID, List<RoleCode>> rolesByUser = new HashMap<>();
         if (!userIds.isEmpty()) {
             List<Object[]> counts = sessionRepository.countActiveSessionsForUsers(userIds, now);
             for (Object[] row : counts) {
                 UUID uId = (UUID) row[0];
                 long c = (Long) row[1];
                 activeSessionCounts.put(uId, (int) c);
+            }
+            for (Object[] row : userRepository.findRoleCodesForUsers(userIds)) {
+                UUID uId = (UUID) row[0];
+                RoleCode roleCode = (RoleCode) row[1];
+                rolesByUser
+                        .computeIfAbsent(uId, ignored -> new java.util.ArrayList<>())
+                        .add(roleCode);
             }
         }
 
@@ -79,6 +93,7 @@ public class UserAdminServiceImpl implements UserAdminService {
                                 u ->
                                         userView(
                                                 u,
+                                                rolesByUser.get(u.getId()),
                                                 activeSessionCounts.getOrDefault(u.getId(), 0),
                                                 u.getStatus() == UserStatus.LOCKED
                                                         ? "Khóa quản trị"
@@ -234,6 +249,45 @@ public class UserAdminServiceImpl implements UserAdminService {
         return userRepository.countByStatus(UserStatus.ACTIVE);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public UserAnalytics getUserAnalytics(int days) {
+        int clampedDays = Math.max(7, Math.min(days, 90));
+        ZoneId vnZone = ZoneId.of("Asia/Ho_Chi_Minh");
+        LocalDate today = LocalDate.now(vnZone);
+        LocalDate startDay = today.minusDays(clampedDays - 1L);
+        Instant since = startDay.atStartOfDay(vnZone).toInstant();
+
+        List<LabelCount> statusBreakdown =
+                userRepository.countUsersByStatus().stream()
+                        .map(row -> new LabelCount(row.getKey(), row.getCount()))
+                        .toList();
+
+        List<LabelCount> roleBreakdown =
+                userRepository.countUsersByRole().stream()
+                        .map(row -> new LabelCount(row.getKey(), row.getCount()))
+                        .toList();
+
+        Map<String, Long> dailyCounts = new HashMap<>();
+        for (UserRepository.KeyCountRow row : userRepository.countDailyRegistrations(since)) {
+            if (row.getKey() != null) {
+                dailyCounts.put(row.getKey(), row.getCount());
+            }
+        }
+
+        List<DailyCount> dailyRegistrations = new ArrayList<>(clampedDays);
+        long newUsersInPeriod = 0;
+        for (int i = 0; i < clampedDays; i++) {
+            String dateKey = startDay.plusDays(i).toString();
+            long count = dailyCounts.getOrDefault(dateKey, 0L);
+            newUsersInPeriod += count;
+            dailyRegistrations.add(new DailyCount(dateKey, count));
+        }
+
+        return new UserAnalytics(
+                newUsersInPeriod, statusBreakdown, roleBreakdown, dailyRegistrations);
+    }
+
     private Instant lastLogin(UUID userId) {
         return lastLogins(List.of(userId)).get(userId);
     }
@@ -250,9 +304,23 @@ public class UserAdminServiceImpl implements UserAdminService {
 
     private static UserView userView(
             User user, int activeSessionsCount, String lockReason, Instant lastLoginAt) {
+        return userView(user, null, activeSessionsCount, lockReason, lastLoginAt);
+    }
+
+    private static UserView userView(
+            User user,
+            List<RoleCode> preloadedRoles,
+            int activeSessionsCount,
+            String lockReason,
+            Instant lastLoginAt) {
         Objects.requireNonNull(user, "user must not be null");
         List<RoleCode> roles =
-                user.getUserRoles().stream().map(ur -> ur.getRole().getCode()).sorted().toList();
+                preloadedRoles != null
+                        ? preloadedRoles.stream().sorted().toList()
+                        : user.getUserRoles().stream()
+                                .map(ur -> ur.getRole().getCode())
+                                .sorted()
+                                .toList();
         return new UserView(
                 user.getId(),
                 user.getEmail(),

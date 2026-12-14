@@ -145,39 +145,46 @@ public interface ResultsReportRepository extends JpaRepository<Attempt, UUID> {
             value =
                     """
         WITH owned AS (
-          SELECT id, category, status, COALESCE(effective_finished_at,submitted_at) AS finished_at
+          SELECT id, category, status, total_count, correct_count, answered_count,
+                 COALESCE(effective_finished_at,submitted_at) AS finished_at
           FROM attempts WHERE user_id=:userId AND status IN ('SUBMITTED','IN_PROGRESS')
-        ), facts AS (
-          SELECT a.id AS attempt_id, a.category, a.finished_at, s.part_number,
+        ), toeic_facts AS (
+          SELECT a.id AS attempt_id, a.finished_at, s.part_number,
                  (ans.selected_option_id IS NOT NULL AND ans.is_correct IS TRUE) AS correct,
                  (ans.selected_option_id IS NULL) AS unanswered
           FROM owned a JOIN attempt_question_snapshots s ON s.attempt_id=a.id
           LEFT JOIN attempt_answers ans ON ans.attempt_id=s.attempt_id AND ans.question_position=s.position
-          WHERE a.status='SUBMITTED'
+          WHERE a.status='SUBMITTED' AND a.category='TOEIC' AND s.part_number BETWEEN 1 AND 7
         ), attempts_by_category AS (
           SELECT category, count(*) FILTER (WHERE status='SUBMITTED') AS submitted,
                  count(*) FILTER (WHERE status='IN_PROGRESS') AS in_progress
           FROM owned GROUP BY category
         ), summaries AS (
-          SELECT category AS scope, """
-                            + COUNTS
-                            + """
-          FROM facts GROUP BY category
+          SELECT category AS scope,
+                 count(*) AS attemptCount,
+                 COALESCE(sum(total_count), 0) AS questionCount,
+                 COALESCE(sum(COALESCE(correct_count, 0)), 0) AS correctCount,
+                 COALESCE(sum(GREATEST(0, COALESCE(answered_count, 0) - COALESCE(correct_count, 0))), 0) AS wrongCount,
+                 COALESCE(sum(GREATEST(0, total_count - COALESCE(answered_count, 0))), 0) AS unansweredCount
+          FROM owned WHERE status='SUBMITTED' GROUP BY category
           UNION ALL
           SELECT CASE WHEN part_number BETWEEN 1 AND 4 THEN 'LISTENING' ELSE 'READING' END, """
                             + COUNTS
                             + """
-          FROM facts WHERE category='TOEIC' AND part_number BETWEEN 1 AND 7 GROUP BY 1
+          FROM toeic_facts GROUP BY 1
           UNION ALL
           SELECT 'PART_' || part_number, """
                             + COUNTS
                             + """
-          FROM facts WHERE category='TOEIC' AND part_number BETWEEN 1 AND 7 AND finished_at>=:since GROUP BY 1
+          FROM toeic_facts WHERE finished_at>=:since GROUP BY 1
           UNION ALL
-          SELECT CASE WHEN finished_at>=:since THEN 'CURRENT_PERIOD' ELSE 'PREVIOUS_PERIOD' END, """
-                            + COUNTS
-                            + """
-          FROM facts WHERE finished_at>=:previousSince GROUP BY 1
+          SELECT CASE WHEN finished_at>=:since THEN 'CURRENT_PERIOD' ELSE 'PREVIOUS_PERIOD' END,
+                 count(*) AS attemptCount,
+                 COALESCE(sum(total_count), 0) AS questionCount,
+                 COALESCE(sum(COALESCE(correct_count, 0)), 0) AS correctCount,
+                 COALESCE(sum(GREATEST(0, COALESCE(answered_count, 0) - COALESCE(correct_count, 0))), 0) AS wrongCount,
+                 COALESCE(sum(GREATEST(0, total_count - COALESCE(answered_count, 0))), 0) AS unansweredCount
+          FROM owned WHERE status='SUBMITTED' AND finished_at>=:previousSince GROUP BY 1
         )
         SELECT COALESCE(s.scope,a.category) AS scope, COALESCE(a.submitted,s.attemptCount,0) AS attemptCount,
                COALESCE(a.in_progress,0) AS inProgressCount, COALESCE(s.questionCount,0) AS questionCount,

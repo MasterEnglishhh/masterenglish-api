@@ -940,4 +940,83 @@ public interface AttemptRepository
             @Param("hasSourceSet") boolean hasSourceSet,
             @Param("sourceSetId") UUID sourceSetId,
             Pageable pageable);
+
+    interface AdminAttemptSummaryRow {
+        long getTotalAttempts();
+
+        long getSubmittedAttempts();
+
+        long getInProgressAttempts();
+
+        long getAbandonedAttempts();
+
+        long getTotalCorrect();
+
+        long getTotalQuestions();
+    }
+
+    interface AdminCategoryAttemptRow {
+        String getCategory();
+
+        long getSubmittedCount();
+
+        long getTotalCorrect();
+
+        long getTotalQuestions();
+    }
+
+    interface AdminDailyAttemptRow {
+        String getDayKey();
+
+        long getSubmittedCount();
+
+        long getTotalCorrect();
+
+        long getTotalQuestions();
+    }
+
+    @Query(
+            value =
+                    """
+                    SELECT count(*) AS totalAttempts,
+                           count(*) FILTER (WHERE status = 'SUBMITTED') AS submittedAttempts,
+                           count(*) FILTER (WHERE status = 'IN_PROGRESS') AS inProgressAttempts,
+                           count(*) FILTER (WHERE status = 'ABANDONED') AS abandonedAttempts,
+                           COALESCE(sum(correct_count) FILTER (WHERE status = 'SUBMITTED'), 0) AS totalCorrect,
+                           COALESCE(sum(total_count) FILTER (WHERE status = 'SUBMITTED'), 0) AS totalQuestions
+                    FROM attempts
+                    """,
+            nativeQuery = true)
+    AdminAttemptSummaryRow findAdminAttemptSummary();
+
+    @Query(
+            value =
+                    """
+                    SELECT category,
+                           count(*) AS submittedCount,
+                           COALESCE(sum(correct_count), 0) AS totalCorrect,
+                           COALESCE(sum(total_count), 0) AS totalQuestions
+                    FROM attempts
+                    WHERE status = 'SUBMITTED'
+                    GROUP BY category
+                    ORDER BY submittedCount DESC
+                    """,
+            nativeQuery = true)
+    List<AdminCategoryAttemptRow> findAdminAttemptsByCategory();
+
+    @Query(
+            value =
+                    """
+                    SELECT to_char(COALESCE(submitted_at, updated_at) AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS dayKey,
+                           count(*) AS submittedCount,
+                           COALESCE(sum(correct_count), 0) AS totalCorrect,
+                           COALESCE(sum(total_count), 0) AS totalQuestions
+                    FROM attempts
+                    WHERE status = 'SUBMITTED'
+                      AND COALESCE(submitted_at, updated_at) >= :since
+                    GROUP BY 1
+                    ORDER BY 1
+                    """,
+            nativeQuery = true)
+    List<AdminDailyAttemptRow> findAdminDailySubmittedAttempts(@Param("since") Instant since);
 }

@@ -197,4 +197,43 @@ public class ResultsEvents {
             }
         }
     }
+
+    public AdminPracticeAnalytics getAdminPracticeAnalytics(int days) {
+        return events.request(reply -> new AdminPracticeAnalyticsRequested(days, reply));
+    }
+
+    public AdminPracticeSummary getAdminPracticeSummary() {
+        return events.request(AdminPracticeSummaryRequested::new);
+    }
+
+    public record AdminPracticeSummary(
+            long totalAttempts,
+            long submittedAttempts,
+            long inProgressAttempts,
+            long abandonedAttempts,
+            Integer averageAccuracyPercent) {}
+
+    public record AdminPracticeSummaryRequested(EventReply<AdminPracticeSummary> reply) {}
+
+    public record CategoryAttemptStats(
+            String category, long submittedCount, Integer accuracyPercent) {}
+
+    public record DailyAttemptStats(String date, long submittedCount, Integer accuracyPercent) {}
+
+    public record AdminPracticeAnalytics(
+            long totalAttempts,
+            long submittedAttempts,
+            long inProgressAttempts,
+            long abandonedAttempts,
+            Integer averageAccuracyPercent,
+            List<CategoryAttemptStats> categoryBreakdown,
+            List<DailyAttemptStats> dailyAttempts) {
+        public AdminPracticeAnalytics {
+            categoryBreakdown = List.copyOf(categoryBreakdown);
+            dailyAttempts = List.copyOf(dailyAttempts);
+        }
+    }
+
+    public record AdminPracticeAnalyticsRequested(
+            int days, EventReply<AdminPracticeAnalytics> reply) {}
 }

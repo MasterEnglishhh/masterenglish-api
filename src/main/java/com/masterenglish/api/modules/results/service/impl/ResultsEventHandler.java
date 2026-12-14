@@ -1,5 +1,7 @@
 package com.masterenglish.api.modules.results.service.impl;
 
+import com.masterenglish.api.common.events.ResultsEvents.AdminPracticeAnalyticsRequested;
+import com.masterenglish.api.common.events.ResultsEvents.AdminPracticeSummaryRequested;
 import com.masterenglish.api.common.events.ResultsEvents.GradedQuestionHistoryRequested;
 import com.masterenglish.api.common.events.ResultsEvents.OwnedAttemptRequested;
 import com.masterenglish.api.common.events.ResultsEvents.PracticeSummaryRequested;
@@ -53,5 +55,15 @@ class ResultsEventHandler {
                 .complete(
                         tutorContexts.getTutorContext(
                                 event.userId(), event.attemptId(), event.snapshotId()));
+    }
+
+    @EventListener
+    void on(AdminPracticeAnalyticsRequested event) {
+        event.reply().complete(statistics.getAdminPracticeAnalytics(event.days()));
+    }
+
+    @EventListener
+    void on(AdminPracticeSummaryRequested event) {
+        event.reply().complete(statistics.getAdminPracticeSummary());
     }
 }

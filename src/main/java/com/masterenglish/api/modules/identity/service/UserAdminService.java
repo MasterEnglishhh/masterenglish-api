@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.identity.service;
 
 import com.masterenglish.api.common.api.PageResponse;
+import com.masterenglish.api.common.events.IdentityEvents.UserAnalytics;
 import com.masterenglish.api.common.events.IdentityEvents.UserView;
 import com.masterenglish.api.common.security.RoleCode;
 import java.time.Instant;
@@ -26,4 +27,6 @@ public interface UserAdminService {
     long countTotalUsers();
 
     long countActiveUsers();
+
+    UserAnalytics getUserAnalytics(int days);
 }

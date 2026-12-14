@@ -95,6 +95,10 @@ public interface ContentAdminService {
 
     List<AuditEntry> getRecentActivities(int limit);
 
+    default List<AuditEntry> getRecentActivities(int limit, boolean contentOnly) {
+        return getRecentActivities(limit);
+    }
+
     long countTotalContentItems();
 
     long countPendingReviewRevisions();
@@ -121,4 +125,6 @@ public interface ContentAdminService {
     ContentEvents.MediaAssetView archiveMediaAsset(UUID actorId, UUID assetId);
 
     void setAiProcessingPermission(UUID id, boolean allowed, String reason, UUID actorId);
+
+    ContentEvents.ContentAnalytics getContentAnalytics();
 }

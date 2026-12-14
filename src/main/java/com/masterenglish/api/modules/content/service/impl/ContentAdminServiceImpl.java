@@ -1149,13 +1149,36 @@ public class ContentAdminServiceImpl implements ContentAdminService {
         return mediaAssetRepository.countByStatus("READY");
     }
 
+    private static final List<String> CONTENT_AUDIT_ENTITY_TYPES =
+            List.of(
+                    "WORD",
+                    "DECK",
+                    "GRAMMAR_TOPIC",
+                    "GRAMMAR_LESSON",
+                    "QUESTION",
+                    "QUESTION_GROUP",
+                    "PRACTICE_SET",
+                    "CONTENT_REVISION",
+                    "CONTENT_SOURCE",
+                    "MEDIA_ASSET",
+                    "IMPORT_JOB");
+
     @Override
     @Transactional(readOnly = true)
     public List<AuditEntry> getRecentActivities(int limit) {
+        return getRecentActivities(limit, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AuditEntry> getRecentActivities(int limit, boolean contentOnly) {
         int size = Math.min(Math.max(limit, 1), 50);
+        PageRequest pageable = PageRequest.of(0, size, Sort.by(Sort.Direction.DESC, "createdAt"));
         Page<AuditLog> page =
-                auditLogRepository.findAll(
-                        PageRequest.of(0, size, Sort.by(Sort.Direction.DESC, "createdAt")));
+                contentOnly
+                        ? auditLogRepository.findByEntityTypeIn(
+                                CONTENT_AUDIT_ENTITY_TYPES, pageable)
+                        : auditLogRepository.findAll(pageable);
         var labels = actorLabels(page.getContent());
         return page.getContent().stream().map(log -> auditEntry(log, labels)).toList();
     }
@@ -1181,7 +1204,54 @@ public class ContentAdminServiceImpl implements ContentAdminService {
     @Override
     @Transactional(readOnly = true)
     public long countPendingReviewRevisions() {
-        return revisionRepository.countByStatus("IN_REVIEW");
+        return revisionRepository.countActiveByStatus("IN_REVIEW");
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ContentEvents.ContentAnalytics getContentAnalytics() {
+        List<ContentEvents.ContentCount> typeBreakdown =
+                itemRepository.countActiveByContentType().stream()
+                        .map(r -> new ContentEvents.ContentCount(r.getKey(), r.getCount()))
+                        .toList();
+
+        List<ContentEvents.ContentCount> statusBreakdown =
+                itemRepository.countByEffectiveStatus().stream()
+                        .map(r -> new ContentEvents.ContentCount(r.getKey(), r.getCount()))
+                        .toList();
+
+        long totalActiveItems = 0;
+        long publishedItems = 0;
+        long inReviewItems = 0;
+        long draftItems = 0;
+        long archivedItems = 0;
+        for (ContentEvents.ContentCount row : statusBreakdown) {
+            switch (row.key()) {
+                case "PUBLISHED" -> {
+                    publishedItems = row.count();
+                    totalActiveItems += row.count();
+                }
+                case "IN_REVIEW" -> {
+                    inReviewItems = row.count();
+                    totalActiveItems += row.count();
+                }
+                case "DRAFT" -> {
+                    draftItems = row.count();
+                    totalActiveItems += row.count();
+                }
+                case "ARCHIVED" -> archivedItems = row.count();
+                default -> totalActiveItems += row.count();
+            }
+        }
+
+        return new ContentEvents.ContentAnalytics(
+                totalActiveItems,
+                publishedItems,
+                inReviewItems,
+                draftItems,
+                archivedItems,
+                typeBreakdown,
+                statusBreakdown);
     }
 
     private static SourceView sourceView(ContentSource source) {

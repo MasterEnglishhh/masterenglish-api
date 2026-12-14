@@ -30,4 +30,8 @@ public interface AuditLogRepository extends JpaRepository<AuditLog, UUID> {
             @org.springframework.data.repository.query.Param("searchPattern") String searchPattern,
             @org.springframework.data.repository.query.Param("entityType") String entityType,
             org.springframework.data.domain.Pageable pageable);
+
+    org.springframework.data.domain.Page<AuditLog> findByEntityTypeIn(
+            java.util.Collection<String> entityTypes,
+            org.springframework.data.domain.Pageable pageable);
 }

@@ -268,4 +268,15 @@ public interface ContentRevisionRepository
 
         String getSnapshot();
     }
+
+    @Query(
+            value =
+                    """
+                    SELECT count(*)
+                    FROM content_revisions r
+                    JOIN content_items i ON i.id = r.content_item_id
+                    WHERE r.status = :status AND NOT i.is_archived
+                    """,
+            nativeQuery = true)
+    long countActiveByStatus(@Param("status") String status);
 }
