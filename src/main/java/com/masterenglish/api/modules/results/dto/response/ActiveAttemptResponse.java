@@ -19,7 +19,37 @@ public record ActiveAttemptResponse(
         Instant deadlineAt,
         List<GroupResponse> groups,
         List<QuestionResponse> questions,
-        Map<UUID, SavedAnswerResponse> savedAnswers) {
+        Map<UUID, SavedAnswerResponse> savedAnswers,
+        Instant serverNow) {
+
+    public ActiveAttemptResponse(
+            UUID id,
+            String category,
+            String attemptMode,
+            String status,
+            SourceResponse source,
+            int totalCount,
+            Instant startedAt,
+            Instant lastActiveAt,
+            Instant deadlineAt,
+            List<GroupResponse> groups,
+            List<QuestionResponse> questions,
+            Map<UUID, SavedAnswerResponse> savedAnswers) {
+        this(
+                id,
+                category,
+                attemptMode,
+                status,
+                source,
+                totalCount,
+                startedAt,
+                lastActiveAt,
+                deadlineAt,
+                groups,
+                questions,
+                savedAnswers,
+                Instant.now());
+    }
 
     public record SourceResponse(
             String type, UUID practiceSetId, List<UUID> topicIds, List<UUID> mistakeIds) {

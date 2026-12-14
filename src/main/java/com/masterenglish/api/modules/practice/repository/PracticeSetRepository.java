@@ -1,6 +1,7 @@
 package com.masterenglish.api.modules.practice.repository;
 
 import com.masterenglish.api.modules.practice.entity.PracticeSet;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -140,6 +141,41 @@ public interface PracticeSetRepository extends JpaRepository<PracticeSet, UUID> 
             @Param("deckId") UUID deckId,
             @Param("limit") Integer limit,
             @Param("offset") long offset);
+
+    @Query(
+            value =
+                    """
+                    SELECT DISTINCT ps.part_number
+                    FROM practice_sets ps
+                    JOIN catalog_visible_items ci
+                        ON ci.id = ps.id AND ci.published_revision_id = ps.published_revision_id
+                    WHERE ps.category = 'TOEIC'
+                      AND ps.part_number IN (:parts)
+                      AND (
+                          ps.selection_mode = 'DYNAMIC'
+                          OR EXISTS (
+                              SELECT 1
+                              FROM set_items si
+                              LEFT JOIN question_groups g ON g.id = si.group_id
+                              LEFT JOIN catalog_visible_items vg
+                                  ON vg.id = g.id AND vg.published_revision_id = g.published_revision_id
+                              LEFT JOIN questions qs ON qs.id = si.question_id
+                              LEFT JOIN questions qg ON qg.group_id = si.group_id AND qg.in_current_group
+                              LEFT JOIN catalog_visible_items vq
+                                  ON vq.id = COALESCE(qs.id, qg.id)
+                                  AND vq.published_revision_id = COALESCE(qs.published_revision_id, qg.published_revision_id)
+                              WHERE si.set_id = ps.id
+                              GROUP BY si.set_id
+                              HAVING bool_and(
+                                  vq.id IS NOT NULL
+                                  AND COALESCE(qs.category, qg.category) = ps.category
+                                  AND (si.group_id IS NULL OR (vg.id IS NOT NULL AND g.category = 'TOEIC'))
+                              )
+                          )
+                      )
+                    """,
+            nativeQuery = true)
+    List<Integer> findAvailableToeicParts(@Param("parts") Collection<Integer> parts);
 
     @Query(
             value =

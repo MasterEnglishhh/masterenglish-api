@@ -64,11 +64,6 @@ public class DueQueueServiceImpl implements DueQueueService {
         int boundedLimit = limit;
         Instant serverNow = clock.instant();
 
-        Map<UUID, WordSenseCardDto> deckCards =
-                deckId == null
-                        ? Map.of()
-                        : vocabulary.getDeckCards(deckId).stream()
-                                .collect(Collectors.toMap(WordSenseCardDto::wordSenseId, c -> c));
         long totalDue = progressRepository.countEligibleDue(userId, deckId, serverNow);
         List<UserWordProgress> dueItems =
                 progressRepository.findEligibleDue(
@@ -83,7 +78,14 @@ public class DueQueueServiceImpl implements DueQueueService {
                         .map(sw -> sw.getId().getWordSenseId())
                         .collect(Collectors.toSet());
         Map<UUID, WordSenseCardDto> resolvedCards =
-                deckId == null ? vocabulary.getCardsBySenseIds(Set.copyOf(dueSenseIds)) : deckCards;
+                deckId == null
+                        ? vocabulary.getCardsBySenseIds(Set.copyOf(dueSenseIds))
+                        : vocabulary.getDeckCards(deckId).stream()
+                                .collect(
+                                        Collectors.toMap(
+                                                WordSenseCardDto::wordSenseId,
+                                                c -> c,
+                                                (first, second) -> first));
 
         List<WordSenseCardDto> cards = new ArrayList<>(dueItems.size());
         for (UserWordProgress p : dueItems) {

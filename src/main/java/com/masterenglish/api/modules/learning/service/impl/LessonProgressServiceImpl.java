@@ -104,9 +104,16 @@ public class LessonProgressServiceImpl implements LessonProgressService {
         for (LessonProgress progress : repository.findByIdUserIdOrderByUpdatedAtDesc(userId)) {
             byLesson.put(progress.getId().getLessonId(), progress);
         }
+        Map<UUID, List<VisibleLesson>> lessonsByTopic =
+                catalog.lessons().stream().collect(Collectors.groupingBy(VisibleLesson::topicId));
         return catalog.topics().stream()
                 .sorted(TOPIC_ORDER)
-                .map(topic -> topicProgress(topic, catalog.lessons(), byLesson))
+                .map(
+                        topic ->
+                                topicProgress(
+                                        topic,
+                                        lessonsByTopic.getOrDefault(topic.topicId(), List.of()),
+                                        byLesson))
                 .toList();
     }
 

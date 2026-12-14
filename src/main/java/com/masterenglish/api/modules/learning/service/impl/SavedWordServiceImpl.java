@@ -11,6 +11,7 @@ import com.masterenglish.api.modules.learning.repository.UserSavedWordRepository
 import com.masterenglish.api.modules.learning.service.SavedWordService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -66,7 +67,11 @@ public class SavedWordServiceImpl implements SavedWordService {
     @Transactional(readOnly = true)
     public PageResponse<SavedWordDto> getSavedWords(
             UUID userId, String cefrLevel, Pageable pageable) {
-        Page<UserSavedWord> page = savedWordRepository.findEligible(userId, cefrLevel, pageable);
+        String cleanCefr =
+                cefrLevel != null && !cefrLevel.isBlank()
+                        ? cefrLevel.trim().toUpperCase(Locale.ROOT)
+                        : null;
+        Page<UserSavedWord> page = savedWordRepository.findEligible(userId, cleanCefr, pageable);
         Set<UUID> senseIds =
                 page.getContent().stream()
                         .map(sw -> sw.getId().getWordSenseId())
@@ -78,7 +83,7 @@ public class SavedWordServiceImpl implements SavedWordService {
         for (UserSavedWord sw : page.getContent()) {
             WordSenseCardDto card = cardsBySenseId.get(sw.getId().getWordSenseId());
             if (card != null) {
-                if (cefrLevel == null || cefrLevel.equalsIgnoreCase(card.cefrLevel())) {
+                if (cleanCefr == null || cleanCefr.equalsIgnoreCase(card.cefrLevel())) {
                     dtos.add(
                             new SavedWordDto(
                                     card.wordSenseId(),

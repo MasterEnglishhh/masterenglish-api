@@ -56,8 +56,19 @@ public class LearningDeckCardServiceImpl implements LearningDeckCardService {
                                                                 c.partOfSpeech())))
                         .toList();
 
-        // Extract sense IDs for batch overlay
-        List<UUID> senseIds = filtered.stream().map(WordSenseCardDto::wordSenseId).toList();
+        // In-memory pagination before querying user saved/progress state
+        long offset = pageable.getOffset();
+        List<WordSenseCardDto> pageCards;
+        if (offset >= filtered.size()) {
+            pageCards = List.of();
+        } else {
+            int start = (int) offset;
+            int end = (int) Math.min(offset + pageable.getPageSize(), filtered.size());
+            pageCards = filtered.subList(start, end);
+        }
+
+        // Extract sense IDs only for the current page
+        List<UUID> senseIds = pageCards.stream().map(WordSenseCardDto::wordSenseId).toList();
 
         Set<UUID> savedSenseIds =
                 senseIds.isEmpty()
@@ -72,8 +83,8 @@ public class LearningDeckCardServiceImpl implements LearningDeckCardService {
                         : progressRepository.findByUserIdAndSenseIdIn(userId, senseIds).stream()
                                 .collect(Collectors.toMap(p -> p.getId().getWordSenseId(), p -> p));
 
-        List<WordSenseCardDto> personalized =
-                filtered.stream()
+        List<WordSenseCardDto> pageContent =
+                pageCards.stream()
                         .map(
                                 card -> {
                                     boolean isSaved = savedSenseIds.contains(card.wordSenseId());
@@ -92,18 +103,7 @@ public class LearningDeckCardServiceImpl implements LearningDeckCardService {
                                 })
                         .toList();
 
-        // In-memory pagination for deck cards
-        long offset = pageable.getOffset();
-        List<WordSenseCardDto> pageContent;
-        if (offset >= personalized.size()) {
-            pageContent = List.of();
-        } else {
-            int start = (int) offset;
-            int end = (int) Math.min(offset + pageable.getPageSize(), personalized.size());
-            pageContent = personalized.subList(start, end);
-        }
-
-        Page<WordSenseCardDto> page = new PageImpl<>(pageContent, pageable, personalized.size());
+        Page<WordSenseCardDto> page = new PageImpl<>(pageContent, pageable, filtered.size());
         return PageResponse.from(page);
     }
 }
