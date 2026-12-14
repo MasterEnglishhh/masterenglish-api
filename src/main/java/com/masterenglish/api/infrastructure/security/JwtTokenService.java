@@ -52,6 +52,16 @@ public class JwtTokenService {
         }
     }
 
+    public Duration effectiveAccessTokenDuration() {
+        Duration configured = jwtProperties.accessTokenDuration();
+        if (configured == null || configured.isNegative() || configured.isZero()) {
+            return MAX_ACCESS_TOKEN_DURATION;
+        }
+        return configured.compareTo(MAX_ACCESS_TOKEN_DURATION) > 0
+                ? MAX_ACCESS_TOKEN_DURATION
+                : configured;
+    }
+
     public String generateAccessToken(
             UUID userId, UUID sessionId, int authVersion, Set<String> roles) {
         return generateAccessToken(userId, sessionId, authVersion, roles, null);

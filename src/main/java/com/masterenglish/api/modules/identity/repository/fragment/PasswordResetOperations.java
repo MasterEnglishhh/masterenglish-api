@@ -24,14 +24,16 @@ public interface PasswordResetOperations extends AccountChallengeOperations {
                                         row.getStatus(),
                                         row.getAuthVersion(),
                                         row.getPasswordHash(),
-                                        row.getVerified()));
+                                        row.getVerified(),
+                                        row.getLockedUntil()));
     }
 
     @Query(
             value =
                     """
                     SELECT id, email, status, auth_version AS "authVersion",
-                           password_hash AS "passwordHash", (email_verified_at IS NOT NULL) AS verified
+                           password_hash AS "passwordHash", (email_verified_at IS NOT NULL) AS verified,
+                           locked_until AS "lockedUntil"
                     FROM users WHERE lower(email) = lower(:email) FOR UPDATE
                     """,
             nativeQuery = true)
@@ -157,6 +159,8 @@ public interface PasswordResetOperations extends AccountChallengeOperations {
             value =
                     """
                     UPDATE users SET password_hash = :passwordHash, password_changed_at = :now,
+                        status = CASE WHEN status = 'LOCKED' THEN 'ACTIVE' ELSE status END,
+                        locked_until = CASE WHEN status = 'LOCKED' THEN NULL ELSE locked_until END,
                         auth_version = auth_version + 1, version = version + 1, updated_at = :now
                     WHERE id = :userId
                     """,
@@ -222,6 +226,8 @@ public interface PasswordResetOperations extends AccountChallengeOperations {
         int getAuthVersion();
 
         String getPasswordHash();
+
+        Instant getLockedUntil();
 
         boolean getVerified();
     }

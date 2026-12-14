@@ -135,7 +135,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                         tx.execute(
                                 status -> {
                                     var user = store.lockPasswordResetUser(email).orElse(null);
-                                    if (user == null || !user.eligible()) return false;
+                                    if (user == null || !user.eligible(now)) return false;
                                     store.issue(user, id, codec.hmac(PURPOSE, id, code), now);
                                     return true;
                                 }));
@@ -157,7 +157,11 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                         }
                     };
             if (asyncExecutor != null) {
-                asyncExecutor.execute(task);
+                try {
+                    asyncExecutor.execute(task);
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    log.warn("Password reset email executor saturated; skipping send", rejected);
+                }
             } else {
                 Thread.ofVirtual().name("password-reset-mail").start(task);
             }

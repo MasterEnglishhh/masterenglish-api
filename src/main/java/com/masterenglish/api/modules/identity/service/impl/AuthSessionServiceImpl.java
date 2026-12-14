@@ -114,7 +114,7 @@ public class AuthSessionServiceImpl implements AuthSessionService {
                 new RefreshToken(session, tokenHash, session.getExpiresAt(), now);
         refreshTokenRepository.saveAndFlush(refreshToken);
 
-        Duration accessTokenDuration = ACCESS_TOKEN_DURATION;
+        Duration accessTokenDuration = jwtTokenService.effectiveAccessTokenDuration();
         String accessToken =
                 jwtTokenService.generateAccessToken(
                         user.getId(),
@@ -163,8 +163,11 @@ public class AuthSessionServiceImpl implements AuthSessionService {
 
         if (oldToken.getRevokedAt() != null) {
             boolean withinGracePeriod =
-                    Duration.between(oldToken.getRevokedAt(), now).compareTo(ROTATION_GRACE_PERIOD)
-                            <= 0;
+                    session.getRevokedAt() == null
+                            && oldToken.getReplacedById() != null
+                            && Duration.between(oldToken.getRevokedAt(), now)
+                                            .compareTo(ROTATION_GRACE_PERIOD)
+                                    <= 0;
             if (withinGracePeriod) {
                 throw new RefreshGracePeriodException();
             }
@@ -229,10 +232,11 @@ public class AuthSessionServiceImpl implements AuthSessionService {
                     ErrorCode.UNAUTHENTICATED, "Phiên làm việc không hợp lệ hoặc đã hết hạn.");
         }
 
+        Duration configuredAccessDuration = jwtTokenService.effectiveAccessTokenDuration();
         Duration accessTokenDuration =
-                remainingSessionDuration.compareTo(ACCESS_TOKEN_DURATION) < 0
+                remainingSessionDuration.compareTo(configuredAccessDuration) < 0
                         ? remainingSessionDuration
-                        : ACCESS_TOKEN_DURATION;
+                        : configuredAccessDuration;
 
         String accessToken =
                 jwtTokenService.generateAccessToken(

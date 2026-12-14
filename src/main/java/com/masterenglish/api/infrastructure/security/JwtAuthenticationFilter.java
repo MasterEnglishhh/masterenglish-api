@@ -1,5 +1,6 @@
 package com.masterenglish.api.infrastructure.security;
 
+import com.masterenglish.api.common.security.SecurityProblemHandler;
 import com.masterenglish.api.modules.identity.entity.User;
 import com.masterenglish.api.modules.identity.service.AuthSessionService;
 import jakarta.servlet.FilterChain;
@@ -9,8 +10,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
@@ -25,11 +28,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final AuthCookieHelper authCookieHelper;
     private final JwtTokenService jwtTokenService;
     private final AuthSessionService authSessionService;
+    private final SecurityProblemHandler problemHandler;
 
     public JwtAuthenticationFilter(
             AuthCookieHelper authCookieHelper,
             JwtTokenService jwtTokenService,
-            AuthSessionService authSessionService) {
+            AuthSessionService authSessionService,
+            SecurityProblemHandler problemHandler) {
+        this.problemHandler = Objects.requireNonNull(problemHandler);
         this.authCookieHelper =
                 Objects.requireNonNull(authCookieHelper, "authCookieHelper must not be null");
         this.jwtTokenService =
@@ -66,6 +72,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             } catch (Exception e) {
                 log.debug("JWT authentication filter skipped: {}", e.getMessage());
             }
+        }
+
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        String actor = request.getHeader("X-Session-User");
+        if (!Set.of("GET", "HEAD", "OPTIONS").contains(request.getMethod())
+                && actor != null
+                && authentication != null
+                && authentication.getPrincipal() instanceof UserPrincipal principal
+                && !principal.getId().toString().equals(actor)) {
+            problemHandler.handle(
+                    request, response, new AccessDeniedException("Session user changed"));
+            return;
         }
 
         filterChain.doFilter(request, response);
