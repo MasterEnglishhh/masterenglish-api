@@ -126,7 +126,10 @@ class AdminApiIntegrationTests {
                 .andExpect(jsonPath("$").isArray())
                 .andExpect(jsonPath("$[0].changePercent").doesNotExist())
                 .andExpect(jsonPath("$[1].changePercent").doesNotExist())
-                .andExpect(jsonPath("$[3]").doesNotExist());
+                .andExpect(jsonPath("$[2].id").value("practice-attempts"))
+                .andExpect(jsonPath("$[2].changePercent").doesNotExist())
+                .andExpect(jsonPath("$[3].id").value("storage-r2"))
+                .andExpect(jsonPath("$[4]").doesNotExist());
 
         mockMvc.perform(
                         get("/api/v1/admin/overview/activities")

@@ -7,12 +7,17 @@ import com.masterenglish.api.common.error.BusinessException;
 import com.masterenglish.api.common.error.ErrorCode;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
-import java.util.zip.ZipInputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import org.dhatim.fastexcel.reader.ReadableWorkbook;
 import org.dhatim.fastexcel.reader.Row;
 import org.dhatim.fastexcel.reader.Sheet;
@@ -82,18 +87,31 @@ final class XlsxImportConverter {
     }
 
     private static void verifyUncompressedSize(byte[] xlsx) throws IOException {
-        byte[] buffer = new byte[8192];
-        long totalBytes = 0;
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(xlsx))) {
-            while (zip.getNextEntry() != null) {
-                int read;
-                while ((read = zip.read(buffer)) != -1) {
-                    totalBytes += read;
-                    if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
-                        throw invalid("Tệp Excel giải nén vượt quá giới hạn cho phép.");
+        Path temp = Files.createTempFile("xlsx-check-", ".xlsx");
+        try {
+            Files.write(temp, xlsx);
+            byte[] buffer = new byte[8192];
+            long totalBytes = 0;
+            try (ZipFile zip = new ZipFile(temp.toFile())) {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (entry.isDirectory()) {
+                        continue;
+                    }
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        int read;
+                        while ((read = in.read(buffer)) != -1) {
+                            totalBytes += read;
+                            if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
+                                throw invalid("Tệp Excel giải nén vượt quá giới hạn cho phép.");
+                            }
+                        }
                     }
                 }
             }
+        } finally {
+            Files.deleteIfExists(temp);
         }
     }
 

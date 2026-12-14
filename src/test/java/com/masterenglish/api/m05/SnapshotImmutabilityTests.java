@@ -327,6 +327,7 @@ class SnapshotImmutabilityTests {
                                         .getContentAsString());
         node.remove("lastActiveAt");
         node.remove("savedAnswers");
+        node.remove("serverNow");
         return mapper.writeValueAsString(node);
     }
 
