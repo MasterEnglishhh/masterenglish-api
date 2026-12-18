@@ -1,143 +1,122 @@
+<div align="center">
+
 # MasterEnglish API
 
-Backend Java 21, Spring Boot 4.1.2, Gradle và PostgreSQL 17.
-Database baseline hiện hành: [APPROVED_BASELINE.md](docs/database/APPROVED_BASELINE.md).
+**Modular Spring Boot 4 backend powering MasterEnglish — vocabulary, grammar, TOEIC practice, AI Tutor, and voice pronunciation review.**
 
-Backend M06 (kết quả, thống kê, sổ lỗi và luyện lại lỗi): [spec](docs/m06/00-spec.md), [hợp đồng API cho frontend](docs/m06/01-api-contract.md), [bằng chứng nghiệm thu và lưu ý nâng cấp](docs/m06/02-acceptance-evidence.md).
+[![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/21/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.2-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![Spring Modulith](https://img.shields.io/badge/Spring%20Modulith-2.1.1-6DB33F?logo=spring&logoColor=white)](https://spring.io/projects/spring-modulith)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Redis](https://img.shields.io/badge/Redis-Rate%20Limit-DC382D?logo=redis&logoColor=white)](https://redis.io/)
+[![Cloudflare R2](https://img.shields.io/badge/Cloudflare%20R2-Storage-F38020?logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/r2/)
 
-## Chạy local trên Windows
+**English** | [Tiếng Việt](README.vi.md)
 
-Working directory là thư mục `masterenglish-api`. Backend đọc cấu hình local từ
-**`.env` của chính repo API** qua profile `local`. Mẫu cấu hình ở [.env.example](.env.example).
-File `.env` thật đã được Git bỏ qua; không đưa credential vào source hoặc commit.
+**[✨ Features](#features) • [🚀 Quick Start](#quick-start) • [📦 Usage & CI/CD](#usage) • [❓ FAQ](#faq) • [🛠️ Tech Stack](#tech-stack)**
 
-Trong IDE, chọn Java 21, active profile `local` và working directory là repo API.
-Nếu dùng PowerShell:
+</div>
+
+---
+
+<a id="features"></a>
+## ✨ Features
+
+| Module | Capabilities |
+| --- | --- |
+| **Identity & Security** | HttpOnly JWT cookie auth, CSRF protection, registration & password reset via 6-digit OTP, Redis-backed rate limiting |
+| **Vocabulary & Voice Review** | Word decks, flashcards, learner audio recording submissions (`POST/GET /api/v1/vocabulary/voice-submissions`), and `CONTENT_ADMIN` manual grading |
+| **Grammar & TOEIC Practice** | Practice sets, XLSX test import (`fastexcel-reader`), `serverNow`-synced attempts, idempotent answer saving, post-submit explanations |
+| **Results, Dashboard & Learning** | Attempt history, error notebook, mistake retry, overview analytics, and study progress tracking |
+| **AI Tutor & Notifications** | AI-assisted tutoring module, email/in-app notifications with quota management |
+| **Admin & Content** | Content management, media verification, user/role administration, and overview analytics APIs |
+
+---
+
+<a id="quick-start"></a>
+## 🚀 Quick Start
+
+> [!IMPORTANT]
+> Run all commands from the `masterenglish-api` directory with **Java 21** selected. Never commit real `.env` files, credentials, or local test data.
+
+1. **Configure environment variables**
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   Fill in your local database, `JWT_SECRET`, `OTP_HMAC_SECRET`, `RATE_LIMIT_SECRET`, and storage/SMTP values.
+
+2. **Start local infrastructure** (PostgreSQL 17, Redis, Mailpit, MinIO)
+
+   ```powershell
+   docker compose -f compose.local.yaml up -d
+   ```
+
+3. **Run the API with the `local` profile**
+
+   ```powershell
+   .\gradlew.bat bootRun --args='--spring.profiles.active=local'
+   ```
+
+4. **Verify the server**
+
+   - Health check: `http://127.0.0.1:8080/api/actuator/health`
+   - CSRF bootstrap: `http://127.0.0.1:8080/api/v1/auth/csrf`
+   - Local Mailpit inbox (for OTP emails): `http://127.0.0.1:8025`
+
+> [!TIP]
+> Keeping an existing local database? Keep your current PostgreSQL username/password in `.env` — changing `.env.example` values does not automatically update credentials inside an existing `postgres_local_data` volume.
+
+---
+
+<a id="usage"></a>
+## 📦 Usage, Testing & Deployment
+
+### Gradle & Formatting
 
 ```powershell
-docker compose -f compose.local.yaml up -d postgres
-.\gradlew.bat bootRun --args='--spring.profiles.active=local'
-```
-
-Compose local hiện nằm trong backend. Project `masterenglish-local` và volume
-`postgres_local_data` giữ tên của cấu hình local trước đây để dùng lại database.
-Không cần repo Infra để đọc cấu hình ứng dụng hoặc chạy database local nữa.
-Các thao tác triển khai EC2 được chuẩn bị riêng trong repo Infra.
-
-Với database đã có, giữ đúng username/password hiện tại; thay giá trị `.env`
-không tự đổi password trong PostgreSQL. `.env.example` chỉ là mẫu cho môi trường mới.
-
-Health: `http://127.0.0.1:8080/api/actuator/health`.
-CSRF bootstrap: `http://127.0.0.1:8080/api/v1/auth/csrf`.
-
-## Cấu hình và kết nối frontend
-
-[LOCAL_SECURITY_SETUP.md](docs/LOCAL_SECURITY_SETUP.md) mô tả `.env`, origin,
-cookie CSRF, header và luồng gọi qua proxy Next.js. Frontend tiếp tục dùng
-`BACKEND_URL=http://127.0.0.1:8080` trong môi trường riêng của frontend.
-
-Đăng nhập, profile, refresh/logout, đăng ký kèm OTP và quên mật khẩu qua OTP đã được triển khai.
-[REGISTRATION_SETUP.md](docs/REGISTRATION_SETUP.md) hướng dẫn `.env`, khóa JWT/OTP,
-hộp thư thử local và SMTP thật. JWT secret không còn giá trị mặc định; phải cấp
-khóa riêng qua môi trường. CSRF token không phải access token.
-
-[PASSWORD_RESET_SETUP.md](docs/PASSWORD_RESET_SETUP.md) mô tả ba bước OTP → quyền reset
-ngắn hạn → mật khẩu mới, các hạn mức và việc thu hồi toàn bộ phiên sau reset.
-
-## Kiểm thử và đóng gói
-
-```powershell
+# Run Spotless format check, full test suite (with Testcontainers), and build app.jar
 .\gradlew.bat check bootJar
-```
 
-`check` kiểm tra format Java bằng Spotless và chạy test. Khi cần tự động format:
-
-```powershell
+# Auto-format Java code with Spotless
 .\gradlew.bat spotlessApply
+
+# Check formatting only
+.\gradlew.bat spotlessCheck
 ```
 
-Chỉ kiểm tra format, không sửa file: `.\gradlew.bat spotlessCheck`.
-Quy ước và gợi ý chia commit: [FORMATTING.md](docs/FORMATTING.md).
+### Architecture & Key Endpoints
 
-Test tích hợp dùng PostgreSQL tạm của Testcontainers, cần Docker đang chạy.
-Smoke test khởi động Tomcat trên cổng ngẫu nhiên và gửi request HTTP thật để kiểm
-tra lifecycle filter, health, cookie/CSRF, lỗi MVC và giới hạn JSON.
-Không dùng database local của người phát triển. SQL thiết kế mới vẫn nằm ngoài
-Flyway; hướng dẫn/test riêng ở [docs/database/checks](docs/database/checks/README.md).
+- **Spring Modulith boundaries**: `admin`, `aitutor`, `content`, `dashboard`, `grammar`, `identity`, `learning`, `notifications`, `practice`, `results`, `vocabulary`.
+- **Auth & Frontend proxy**: Frontend connects via `BACKEND_URL=http://127.0.0.1:8080`. CSRF token is distinct from the JWT access token.
+- **Voice submissions**:
+  - Learner: `POST/GET /api/v1/vocabulary/voice-submissions`, `GET /api/v1/vocabulary/voice-submissions/{id}/audio`
+  - Teacher (`CONTENT_ADMIN`): `GET /api/v1/admin/voice-reviews`, `PUT /api/v1/admin/voice-reviews/{id}`, `GET /api/v1/admin/voice-reviews/{id}/audio`
 
-## Đóng gói Docker image
-
-Gradle tạo executable JAR tại `build/libs/app.jar`. Dockerfile dùng JAR này cùng
-Java 21 JRE; ứng dụng trong container chạy bằng user `app` (UID 10001).
-Build JAR và chạy test trước khi tạo image, từ thư mục repo API:
+### Docker & GHCR Publishing
 
 ```powershell
 .\gradlew.bat spotlessCheck check bootJar
 docker build --tag masterenglish-api:local .
 ```
 
-Docker cần đang chạy. `.dockerignore` chỉ cho phép JAR và các file cấu hình Docker
-đi vào build context; `.env`, Git history, source và tài liệu không được gửi.
-Workflow `Backend CI` cũng build image sau khi các bước kiểm tra thành công.
-Khi push `main`, workflow tự xuất bản đúng image vừa build lên GHCR như bên dưới.
+- **Production image**: Built on Java 21 JRE running as non-root user `app` (UID `10001`). `.dockerignore` excludes `.env`, Git history, source, and docs.
+- **CI/CD (`Backend CI`)**: Pushing to `main` runs Spotless, full tests, `bootJar`, Docker build, and publishes `ghcr.io/masterenglishhh/masterenglish-api:sha-<commit>` (deployable by digest in the Infra repo). Never enable the `local` profile in production.
 
-Khi chạy container, cấu hình kết nối PostgreSQL qua `SPRING_DATASOURCE_URL`,
-`SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`; cấu hình
-`APP_SECURITY_ALLOWED_ORIGINS` và `APP_SECURITY_COOKIE_SECURE` theo môi trường.
-Profile `local` dành cho chạy local và không được bật khi triển khai production.
-Cấu hình Docker Compose production và quản lý biến môi trường sẽ nằm trong repo Infra.
+### Cloudflare R2 Storage
 
-## Xuất bản image lên GHCR
+Set `R2_ENABLED=true` to enable the S3-compatible R2 client/presigner (disabled by default for local/CI):
 
-Sau mỗi push lên `main`, **Backend CI** tự kiểm tra format, chạy toàn bộ tests
-(gồm Testcontainers), tạo JAR, build Docker image và xuất bản lên GHCR. Job
-`publish` chỉ chạy nếu job `verify` thành công. Nó nhận nguyên image từ job
-kiểm tra trong cùng workflow run qua artifact, không build lại image.
-Artifact trung chuyển giữ 1 ngày; image đã xuất bản nằm trên GHCR độc lập.
-
-Pull request và lần chạy thủ công `Backend CI` chỉ kiểm tra/build, không xuất
-bản. Không cần bấm workflow Publish sau mỗi push nữa. Workflow **Publish backend
-image** thủ công vẫn giữ để xuất bản lại khi cần; workflow đó chạy lại tests và
-build, nên lần build mới có thể cho digest khác dù cùng commit.
-
-Image có dạng `ghcr.io/masterenglishhh/masterenglish-api:sha-<commit SHA đầy đủ>`.
-Job xuất bản dùng `GITHUB_TOKEN` do GitHub cấp cùng quyền `packages: write`; job
-kiểm tra chỉ có `contents: read`. Không cần
-tạo PAT hoặc thêm secret cho bước xuất bản này. Label source liên kết package với
-repo API. Nếu tổ chức hạn chế tạo package hoặc package đã có nhưng chưa liên kết
-repo, cần kiểm tra quyền tại GitHub Packages khi workflow báo lỗi quyền truy cập.
-
-Trong trang Summary của lượt chạy thành công, lấy dòng **Deploy by digest** dạng
-`ghcr.io/masterenglishhh/masterenglish-api@sha256:...` để xác định đúng image khi
-triển khai. Tag theo commit giúp truy vết source; dùng digest để cố định nội dung
-image, kể cả khi chạy lại workflow cho cùng commit. Sau khi **Backend CI** xanh,
-lấy dòng **Deploy by digest** từ Summary của job Publish, rồi chọn image này ở
-workflow **Deploy production** trong repo Infra. Production tiếp tục triển khai
-bằng nút chạy thủ công, không tự cập nhật khi push code.
-
-## Cloudflare R2
-
-Backend có cấu hình S3 client/presigner cho bucket R2 private, bật bằng
-`R2_ENABLED=true`. Mặc định tắt để local/CI không cần credential thật.
-Các biến môi trường cần thiết khi bật:
-
-| Biến | Nội dung |
+| Variable | Description |
 | --- | --- |
-| `R2_ENDPOINT` | HTTPS S3 endpoint từ Cloudflare, không thêm tên bucket vào path |
+| `R2_ENDPOINT` | Cloudflare HTTPS S3 endpoint (no bucket name in path) |
 | `R2_REGION` | `auto` |
-| `R2_BUCKET` | `masterenglish-media-production` |
-| `R2_ACCESS_KEY_ID` | Access Key ID của token giới hạn đúng bucket |
-| `R2_SECRET_ACCESS_KEY` | Secret Access Key; chỉ lưu trong cấu hình môi trường |
+| `R2_BUCKET` | Target private bucket (e.g., `masterenglish-media-production`) |
+| `R2_ACCESS_KEY_ID` | Scoped R2 token Access Key ID |
+| `R2_SECRET_ACCESS_KEY` | Scoped R2 token Secret Access Key (env-only) |
 
-Nếu bật mà thiếu thông tin hoặc endpoint không phải HTTPS origin, ứng dụng
-từ chối khởi động. Cấu hình không dùng default AWS credential chain/EC2 IAM role;
-không cần IAM/OIDC AWS cho R2. Client dùng path-style, tắt chunked encoding và
-giới hạn checksum về WHEN_REQUIRED cho khả năng tương thích S3 của R2. Khi khởi
-động chỉ kiểm tra cấu hình và tạo client, không chứng minh credential kết nối được.
-
-`R2SmokeCheck` là công cụ kiểm tra riêng trong JAR, không tự chạy khi khởi động
-và không mở HTTP endpoint. Sau khi image mới cùng các biến R2 đã được chuyển lên
-EC2 qua cấu hình Infra, chạy từ `/srv/masterenglish`:
+Verify live R2 connectivity from `/srv/masterenglish` on EC2:
 
 ```bash
 docker compose --env-file .env.prod -f compose.production.yaml -f compose.https.yaml \
@@ -146,13 +125,69 @@ docker compose --env-file .env.prod -f compose.production.yaml -f compose.https.
   -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher
 ```
 
-Lệnh tạo file text vài chục byte tại `_checks/<UUID>.txt`, tải lại, so sánh bytes
-và xóa chính file này. Nó dùng cùng S3 client factory của ứng dụng, không chạy
-Spring/Flyway hoặc kết nối database. Nếu lỗi sẽ trả exit code khác 0; nếu cleanup
-lỗi, kiểm tra object `_checks/` trong bucket để xóa file thử còn lại. Lượt kiểm
-tra sử dụng một số thao tác R2 theo mức tính phí của tài khoản.
+---
 
-Đây là nền tảng kết nối storage; API upload, phân quyền file, metadata, presigned
-URL cho trình duyệt và CORS bucket chưa được triển khai. Không bật public access
-cho bucket hoặc đưa credential vào frontend. Tests dùng credential giả và S3
-giả lập; kiểm tra R2 thật chỉ thực hiện trên EC2 bằng lệnh rõ ràng ở trên.
+<a id="faq"></a>
+## ❓ FAQ
+
+<details>
+<summary><b>1. Do I need the Infra repo to run the backend locally?</b></summary>
+<br/>
+
+No. `compose.local.yaml` and `.env.example` live directly inside `masterenglish-api` and reuse the `masterenglish-local` project and `postgres_local_data` volume.
+</details>
+
+<details>
+<summary><b>2. Why do integration tests require Docker running?</b></summary>
+<br/>
+
+Integration tests spin up ephemeral PostgreSQL instances via Testcontainers instead of touching your local development database.
+</details>
+
+<details>
+<summary><b>3. What happens if R2 is enabled with missing or non-HTTPS config?</b></summary>
+<br/>
+
+The application fails closed on startup if `R2_ENABLED=true` and required variables are missing or `R2_ENDPOINT` is not an HTTPS origin.
+</details>
+
+<details>
+<summary><b>4. How are JWT, OTP, and rate-limit secrets handled?</b></summary>
+<br/>
+
+There are no default secrets for runtime/production. You must supply `JWT_SECRET`, `OTP_HMAC_SECRET`, and `RATE_LIMIT_SECRET` via environment variables (`.env` locally).
+</details>
+
+---
+
+<a id="tech-stack"></a>
+## 🛠️ Tech Stack
+
+| Technology | Role |
+| --- | --- |
+| **Java 21 & Spring Boot 4.1.2** | Core runtime, WebMVC, Security, OAuth2 Resource Server |
+| **Spring Modulith 2.1.1** | Modular monolith boundaries, events, and architecture tests |
+| **PostgreSQL 17 & Flyway** | Primary relational database and immutable schema migrations |
+| **Redis (Lettuce)** | Distributed rate limiting and caching |
+| **Cloudflare R2 / MinIO (AWS SDK S3)** | Private media & voice audio object storage |
+| **Spotless & Testcontainers** | Code formatting enforcement and real-DB integration testing |
+
+---
+
+<a id="security"></a>
+## ⚠️ Security & Limitations
+
+> [!WARNING]
+> Never enable `--spring.profiles.active=local` in staging/production, never make the R2 bucket public, and never commit `.env` or test credentials.
+
+- `R2SmokeCheck` writes and deletes a small `_checks/<UUID>.txt` object without starting Spring/Flyway; if cleanup fails, remove leftover objects under `_checks/`.
+
+---
+
+<a id="docs"></a>
+## 📚 Documentation
+
+- **Local & Security**: [LOCAL_SETUP.md](LOCAL_SETUP.md) • [LOCAL_SECURITY_SETUP.md](docs/LOCAL_SECURITY_SETUP.md) • [REGISTRATION_SETUP.md](docs/REGISTRATION_SETUP.md) • [PASSWORD_RESET_SETUP.md](docs/PASSWORD_RESET_SETUP.md)
+- **Architecture & Conventions**: [ARCHITECTURE.md](docs/ARCHITECTURE.md) • [FORMATTING.md](docs/FORMATTING.md)
+- **Database**: [APPROVED_BASELINE.md](docs/database/APPROVED_BASELINE.md) • [Database Checks](docs/database/checks/README.md)
+- **Module Specs (M06)**: [Spec](docs/m06/00-spec.md) • [API Contract](docs/m06/01-api-contract.md) • [Acceptance Evidence](docs/m06/02-acceptance-evidence.md)
